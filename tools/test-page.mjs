@@ -869,7 +869,8 @@ check('点「扫码登录」先取 sign', !!bQrStart && /act=start/.test(bQrStar
       bQrStart && bQrStart.url);
 drain();
 const bQrImg = nodeFor('bQrImg');
-check('二维码是 <img> 直接指向百度给的地址', bQrImg.src === bQrAnswer.url, bQrImg.src);
+check('二维码由本机代理发给浏览器，不直连百度',
+      /^\/api\/baidu\/qr\.png\?t=\d+$/.test(bQrImg.src), bQrImg.src);
 check('二维码显示出来', bQrImg.style.display === 'block', bQrImg.style.display);
 /* 页面本来就常驻两个 2000ms 定时器（队列、自检），所以只看这一下新增的那个。 */
 const bQrTick = timers.slice(bTimerBefore).find((t) => t.ms === 2000);

@@ -119,6 +119,16 @@ int bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap,
               char *err, size_t errcap);
 int bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap);
 
+/* The QR image itself, fetched by this process during bd_qr_new and handed to
+ * the page from /api/baidu/qr.png.
+ *
+ * The page cannot point <img src> at passport.baidu.com: on the console that
+ * load fails while the same request from here succeeds, because the browser and
+ * this ELF do not share a TLS stack or a cookie jar. Returns NULL until a scan
+ * has been started. */
+const char *bd_qr_png(size_t *len);
+const char *bd_qr_png_type(void);
+
 /* Asks the service who we are. Fills nickname and quota when it can. */
 int bd_whoami(bd_session *s, char *err, size_t cap);
 

@@ -1839,6 +1839,34 @@ api_baidu_qr(struct MHD_Connection *conn) {
                    "{\"ok\":false,\"error\":\"act 只认 start 和 poll\"}");
 }
 
+/* The image bytes, served from this process.
+ *
+ * A separate path rather than a data: URI inside the start response: base64 of
+ * a 12 KB PNG is 16 KB of JSON string on a worker thread whose stack is small,
+ * and the browser already knows how to load an image URL. */
+static enum MHD_Result
+api_baidu_qr_png(struct MHD_Connection *conn) {
+  size_t len = 0;
+  const char *png = bd_qr_png(&len);
+  struct MHD_Response *resp;
+  enum MHD_Result ret;
+
+  if(!png || !len) {
+    return send_json(conn, MHD_HTTP_NOT_FOUND,
+                     "{\"ok\":false,\"error\":\"还没有二维码，先点扫码登录\"}");
+  }
+  resp = MHD_create_response_from_buffer(len, (void *)png, MHD_RESPMEM_MUST_COPY);
+  if(!resp) {
+    return MHD_NO;
+  }
+  MHD_add_response_header(resp, MHD_HTTP_HEADER_CONTENT_TYPE, bd_qr_png_type());
+  /* The sign changes every time, so a cached image is a dead QR code. */
+  MHD_add_response_header(resp, MHD_HTTP_HEADER_CACHE_CONTROL, "no-store");
+  ret = websrv_queue_response(conn, MHD_HTTP_OK, resp);
+  MHD_destroy_response(resp);
+  return ret;
+}
+
 static enum MHD_Result
 api_baidu_status(struct MHD_Connection *conn) {
   /* 7 KB of session, so it lives here rather than on a worker thread's stack;
@@ -2343,6 +2371,9 @@ api_request(struct MHD_Connection *conn, const char *url, const char *method,
   if(!strcmp(path, "/api/baidu/login")) {
     return is_post ? api_baidu_login(conn, body, size)
                    : api_not_found(conn, path);
+  }
+  if(!strcmp(path, "/api/baidu/qr.png")) {
+    return is_get ? api_baidu_qr_png(conn) : api_not_found(conn, path);
   }
   if(!strcmp(path, "/api/baidu/qr")) {
     return is_get ? api_baidu_qr(conn) : api_not_found(conn, path);

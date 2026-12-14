@@ -425,8 +425,8 @@ bd_cookie_keys(const char *cookie, char *out, size_t cap, int *count) {
 /* -------------------------------------------------------------- transport */
 
 static int
-fetch(const char *url, const char *cookie, const char *ua, char **out,
-      http_result *meta, char *err, size_t errcap) {
+fetch_n(const char *url, const char *cookie, const char *ua, char **out,
+        size_t *outlen, http_result *meta, char *err, size_t errcap) {
   http_req req;
   body_buf buf;
   char *hdr = NULL;
@@ -437,6 +437,9 @@ fetch(const char *url, const char *cookie, const char *ua, char **out,
   memset(meta, 0, sizeof(*meta));
   if(out) {
     *out = NULL;
+  }
+  if(outlen) {
+    *outlen = 0;
   }
 
   /* Heap, not stack: the header is a few kilobytes of credential on a worker
@@ -477,10 +480,21 @@ fetch(const char *url, const char *cookie, const char *ua, char **out,
   }
   if(out) {
     *out = buf.p;
+    if(outlen) {
+      *outlen = buf.len;
+    }
   } else {
     free(buf.p);
   }
   return 0;
+}
+
+/* The text-only callers keep their old signature: a body that is parsed as
+ * JSON never needs its length, and it is already NUL-terminated. */
+static int
+fetch(const char *url, const char *cookie, const char *ua, char **out,
+      http_result *meta, char *err, size_t errcap) {
+  return fetch_n(url, cookie, ua, out, NULL, meta, err, errcap);
 }
 
 /* ---------------------------------------------------------------- request */
@@ -681,6 +695,81 @@ bd_url_dec(const char *in, char *out, size_t cap) {
   out[o] = 0;
 }
 
+/* The QR image, fetched by the console rather than by the browser.
+ *
+ * Putting the passport URL straight into <img src> was the first attempt, and
+ * it failed on the console: the page's browser could not load it while the ELF
+ * reached the same host without any trouble. Different TLS stack, empty cookie
+ * jar, and no way to ask either of them why. One proxied request removes the
+ * whole class, and costs a static buffer. */
+#define BD_QR_PNG_MAX (64 * 1024)
+static char g_png[BD_QR_PNG_MAX];
+static size_t g_png_len;
+static char g_png_type[40];
+
+static int
+bd_qr_image(const char *imgurl, char *err, size_t errcap) {
+  char *body = NULL;
+  size_t len = 0;
+  http_result meta;
+  const char *type = "image/png";
+
+  g_png_len = 0;
+  g_png_type[0] = 0;
+  if(fetch_n(imgurl, NULL, BD_WEB_UA, &body, &len, &meta, err, errcap)) {
+    return -1;
+  }
+  if(meta.status != 200) {
+    snprintf(err, errcap, "二维码图片没取到：HTTP %d", meta.status);
+    free(body);
+    return -1;
+  }
+  if(!body || len < 64) {
+    snprintf(err, errcap, "二维码图片是空的（%d 字节）", (int)len);
+    free(body);
+    return -1;
+  }
+  if(len > sizeof(g_png)) {
+    snprintf(err, errcap, "二维码图片太大（%d 字节）", (int)len);
+    free(body);
+    return -1;
+  }
+  /* PNG and JPEG have both been served at different times, so sniff rather than
+   * pin one. Anything else is refused: an HTML login wall forwarded as an image
+   * shows up in the browser as a broken picture and says nothing. */
+  if((unsigned char)body[0] == 0x89 && body[1] == 'P') {
+    type = "image/png";
+  } else if((unsigned char)body[0] == 0xff && (unsigned char)body[1] == 0xd8) {
+    type = "image/jpeg";
+  } else if(!strncmp(body, "GIF8", 4)) {
+    type = "image/gif";
+  } else {
+    keep_raw(body, len < BD_RAW_MAX ? len : BD_RAW_MAX);
+    snprintf(err, errcap, "百度返回的不是图片：%.80s", body);
+    free(body);
+    return -1;
+  }
+  memcpy(g_png, body, len);
+  g_png_len = len;
+  snprintf(g_png_type, sizeof(g_png_type), "%s", type);
+  free(body);
+  boot_trace("百度扫码：二维码图 %d 字节 %s", (int)g_png_len, g_png_type);
+  return 0;
+}
+
+const char *
+bd_qr_png(size_t *len) {
+  if(len) {
+    *len = g_png_len;
+  }
+  return g_png_len ? g_png : NULL;
+}
+
+const char *
+bd_qr_png_type(void) {
+  return g_png_type[0] ? g_png_type : "image/png";
+}
+
 int
 bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
           size_t errcap) {
@@ -726,16 +815,27 @@ bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
     json_free(v);
     return -1;
   }
-  /* The image address is sometimes absolute and sometimes a bare path; the page
-   * puts whatever comes back into <img src>, so a bare path would resolve
-   * against the console and show a broken image. */
-  if(img[0] == '/') {
+  /* What the live service actually returns here is neither an absolute URL nor
+   * a path: imgurl comes back as "passport.baidu.com/v2/api/qrcode?sign=..."
+   * with no scheme at all. Handed to <img src> that resolves against the console
+   * itself ("http://192.168.x.x:8520/passport.baidu.com/..."), which is exactly
+   * the "image failed to load" the first build showed. Three shapes, one rule:
+   * never return something a browser would resolve relative to this page. */
+  if(!strncmp(img, "https://", 8) || !strncmp(img, "http://", 7)) {
+    snprintf(imgurl, urlcap, "%s", img);
+  } else if(img[0] == '/') {
     snprintf(imgurl, urlcap, BD_PASSPORT "%s", img);
   } else {
-    snprintf(imgurl, urlcap, "%s", img);
+    snprintf(imgurl, urlcap, "https://%s", img);
   }
   snprintf(sign, signcap, "%s", sg);
   json_free(v);
+  /* Fetched here, while the sign is still fresh, so the page can show the image
+   * immediately and a failure is reported as a failure to start - not as a
+   * broken picture on a page that pretends everything is fine. */
+  if(bd_qr_image(imgurl, err, errcap)) {
+    return -1;
+  }
   boot_trace("百度扫码：拿到 sign %d 字节", (int)strlen(sign));
   return 0;
 }

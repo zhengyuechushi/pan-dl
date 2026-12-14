@@ -456,6 +456,18 @@ jobs:
               'restored baidu queue gets no cookie at boot'
           # 页面：二维码是 <img> 指向百度，且扫码区必须排在粘贴 cookie 之前。
           assert '/api/baidu/qr' in api and 'api_baidu_qr' in api, 'qr endpoint is not routed'
+          # 图必须由本进程取再发：控制台上的浏览器加载不了 passport 那张图，
+          # 而本进程能取到。直连的写法在真机上是被证伪过的。
+          assert '/api/baidu/qr.png' in api and 'api_baidu_qr_png' in api, \
+              'QR image is not proxied'
+          assert 'bd_qr_png(' in hdr and 'bd_qr_png_type(' in hdr, \
+              'proxied image is not exposed'
+          assert 'img.src = \'/api/baidu/qr.png?t=\'' in page, \
+              'page does not use the proxied image'
+          assert 'img.src = d.url' not in page, 'page loads the QR straight from baidu'
+          # 线上返回的 imgurl 不带 scheme（passport.baidu.com/v2/api/qrcode?...），
+          # 交给浏览器就会被解析成这台机器的相对路径，真机上正是这样挂的。
+          assert 'https://%s' in bd, 'imgurl without a scheme is not fixed up'
           assert 'id="bQrImg"' in page, 'page has no QR image element'
           assert 'act=poll&sign=' in page, 'page never polls the scan'
           assert page.index('id="bQrImg"') < page.index('id="bCookie"'), \

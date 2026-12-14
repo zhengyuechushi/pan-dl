@@ -299,7 +299,7 @@
         <!-- 百度给的是二维码**图片地址**，不是夸克那种内容串，所以这里是一张
              <img>，不在浏览器里画。PS5 直接去 passport.baidu.com 取图。 -->
         <div class="qr-box">
-          <img id="bQrImg" alt="百度登录二维码" style="display:none;width:180px;height:180px">
+          <img id="bQrImg" alt="百度登录二维码" style="display:none;max-width:200px">
           <p class="note" id="bQrHint" style="margin:8px 0 0">点下面的「扫码登录」，然后用手机上的百度 App 扫这个码。</p>
         </div>
         <div class="toolbar">
@@ -1617,15 +1617,15 @@
       if (!d.ok) { text('bQrMsg', '取二维码失败'); bShowRaw(d.error || ''); return; }
       var img = el('bQrImg');
       bQrSign = d.sign;
-      /* 图是百度给的地址，PS5 直接去取；取不到就说明这台机器连不上
-         passport.baidu.com，此时只剩粘贴 Cookie 这条路。 */
+      /* 图是本进程取好再发过来的，不让浏览器自己去 passport.baidu.com：
+         控制台上那张图加载不出来，而本进程能取到。 */
       img.onerror = function () {
         bQrClear();
-        text('bQrMsg', '二维码图片加载失败：这台机器连不上 passport.baidu.com');
+        text('bQrMsg', '二维码图片没显示出来');
         text('bQrHint', '改用下面折叠里的「粘贴 Cookie」。');
       };
       img.onload = function () { text('bQrMsg', '等待扫码'); };
-      img.src = d.url;
+      img.src = '/api/baidu/qr.png?t=' + Date.now();
       img.style.display = 'block';
       text('bQrHint', '用手机上的百度 App 扫码，扫完在手机上点「确认登录」。');
       bQrDeadline = Date.now() + 120000;
