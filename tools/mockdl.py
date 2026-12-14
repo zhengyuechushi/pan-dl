@@ -30,6 +30,25 @@ def payload(size):
     return bytes(out[:size])
 
 
+_BLOCK = bytes((i * 31 + 7) & 0xFF for i in range(4096))
+
+
+def payload_at(start, length):
+    """The same bytes as payload()[start:start+length], without building the
+    whole file first. The pattern repeats every 4096 bytes, so any slice can be
+    produced from the block itself - which is what lets a test serve a
+    multi-hundred-megabyte file from a script that must not allocate it."""
+    out = bytearray()
+    pos = start
+    while length > 0:
+        off = pos % len(_BLOCK)
+        n = min(len(_BLOCK) - off, length)
+        out += _BLOCK[off:off + n]
+        pos += n
+        length -= n
+    return bytes(out)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -135,8 +154,8 @@ class Handler(BaseHTTPRequestHandler):
         # /nest/... serves the same bytes at any depth: a stand-in for a CDN
         # link whose path has directories in it, so the test can prove the saved
         # name is the last segment and not the whole path.
-        if (path not in ('/file', '/slow', '/chunked', '/hotlink', '/hotlink-long',
-                         '/hotlink-r')
+        if (path not in ('/file', '/slow', '/slowseg', '/chunked', '/hotlink',
+                         '/hotlink-long', '/hotlink-r')
                 and not path.startswith('/nest/')):
             self.send_response(404)
             self.send_header('Content-Length', '0')
@@ -145,7 +164,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         size = int(q.get('size', ['1048576'])[0])
-        data = payload(size)
+        # /slowseg serves a few hundred megabytes; materialising that per
+        # request would cost more memory than the machine running the test has,
+        # so its bytes are generated slice by slice below.
+        data = None if path == '/slowseg' else payload(size)
         start = 0
         rng = self.headers.get('Range')
         if rng and rng.startswith('bytes='):
@@ -187,6 +209,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Connection', 'close')
         self.end_headers()
         if head_only:
+            return
+
+        if path == '/slowseg':
+            # A big file, ranged, at a rate slow enough that a test can pause a
+            # download that is genuinely mid-flight. Localhost otherwise
+            # delivers a gigabyte before the pause request is even parsed, which
+            # is why the bug this endpoint exists to catch never showed up in
+            # the smoke test.
+            rate = float(q.get('mbps', ['4'])[0]) * 1024 * 1024
+            step = 65536
+            dt = step / rate
+            for pos in range(start, size, step):
+                self.wfile.write(payload_at(pos, min(step, size - pos)))
+                self.wfile.flush()
+                time.sleep(dt)
             return
 
         body = data[start:]

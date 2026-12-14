@@ -734,6 +734,7 @@ typedef struct seg_pool seg_pool;
 typedef struct {
   dl_task *t;          /* owning task, for done/cancel and the shared .part fd */
   int fd;              /* shared, open .part descriptor (pwrite is atomic-ish) */
+  int idx;             /* which range of the file this is (0-based) */
   long long begin;     /* inclusive first byte of this range */
   long long end;       /* inclusive last byte of this range */
   long long offset;    /* next write offset within the range (== bytes written) */
@@ -861,6 +862,7 @@ seg_fetch(seg_range *r) {
 typedef struct {
   seg_range r;
   int rc;
+  int started;          /* a thread was created for this range */
   pthread_t th;
   volatile int done;    /* 1 once the thread has recorded its result */
 } seg_thread;
@@ -871,7 +873,139 @@ typedef struct seg_pool {
   pthread_cond_t cond;
   int in_flight;        /* threads running, guarded by lock */
   int cancelled;        /* set when the whole file is cancelled */
+  /* Which ranges of this file are really on disk.
+   *
+   * One bit per range, persisted next to the .part. This is the difference
+   * between "resume" and "start over": ranges finish out of order, so neither
+   * the file length (it is preallocated to the full size) nor the contiguous
+   * prefix (range 0 can be the slowest of the eight) says what is there. The
+   * map does, exactly. */
+  unsigned char *bits;
+  int nbits;
+  int complete;         /* ranges marked done in bits */
+  long long total;
+  char mapfile[1024];
 } seg_pool;
+
+/* ------------------------------------------------------- the range map ----
+ *
+ * "Which ranges are on disk" used to be answered two ways, both wrong:
+ *
+ *   - the .part's length (0.12.10 and earlier). It is preallocated to the whole
+ *     file, so it answers "finished" from the first second on and 继续 jumped
+ *     straight to 完成 on a hollow file;
+ *   - the contiguous prefix (0.12.11). Ranges land out of order, so the prefix
+ *     stops at the first range that has not written yet - and when that range
+ *     is number zero, the answer is "nothing", every byte is thrown away and
+ *     the next 继续 starts from zero. With eight connections that is not an
+ *     edge case, it is the common one; it is why the same pause behaved the
+ *     same way on both drives.
+ *
+ * A bit per range is the honest answer. It is written next to the .part, so it
+ * survives a pause, a kill and a reboot, and a resume only fetches the ranges
+ * that are genuinely missing. The .part stays exactly the shape 0.12.8 gave it
+ * (preallocated, written in place), which is also what keeps pwrite cheap. */
+
+static void
+map_path(char *out, size_t cap, const dl_task *t) {
+  if(path_join(out, cap, t->dir, t->name, ".part.map") != 0) {
+    out[0] = 0;
+  }
+}
+
+static void
+map_save(const char *path, long long total, const unsigned char *bits, int n) {
+  char tmp[1100];
+  FILE *f;
+  int i;
+
+  if(!path[0]) {
+    return;
+  }
+  snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+  f = fopen(tmp, "w");
+  if(!f) {
+    return;
+  }
+  fprintf(f, "PanDLMAP 1\n%lld %d\n", total, n);
+  for(i = 0; i < (n + 7) / 8; i++) {
+    fprintf(f, "%02x", bits[i]);
+  }
+  fprintf(f, "\n");
+  /* Flushed and synced before the rename: a map that promises a range the disk
+   * does not hold would make a later resume skip real bytes. */
+  (void)fflush(f);
+  (void)fsync(fileno(f));
+  fclose(f);
+  if(rename(tmp, path) != 0) {
+    unlink(tmp);
+  }
+}
+
+/* Number of complete ranges, or -1 when there is no map this run can trust.
+ * `disk` is the .part's length as found before preallocation: a map that claims
+ * bytes past it describes a file that is no longer there, and is discarded. */
+static int
+map_load(const char *path, long long total, long long disk,
+         unsigned char *bits, int n) {
+  char line[160];
+  long long mt = 0;
+  int mn = 0;
+  int i;
+  int complete = 0;
+  int hi = -1;
+  int idx = 0;
+  int c;
+  FILE *f;
+
+  if(!path[0]) {
+    return -1;
+  }
+  f = fopen(path, "r");
+  if(!f) {
+    return -1;
+  }
+  if(!fgets(line, sizeof(line), f) || strncmp(line, "PanDLMAP 1", 10) ||
+     fscanf(f, "%lld %d", &mt, &mn) != 2 || mt != total || mn != n) {
+    fclose(f);
+    return -1;
+  }
+  while((c = fgetc(f)) != EOF && idx < (n + 7) / 8) {
+    int d;
+
+    if(c >= '0' && c <= '9') {
+      d = c - '0';
+    } else if(c >= 'a' && c <= 'f') {
+      d = c - 'a' + 10;
+    } else if(c >= 'A' && c <= 'F') {
+      d = c - 'A' + 10;
+    } else {
+      continue;
+    }
+    if(hi < 0) {
+      hi = d;
+    } else {
+      bits[idx++] = (unsigned char)((hi << 4) | d);
+      hi = -1;
+    }
+  }
+  fclose(f);
+  for(i = 0; i < n; i++) {
+    if(bits[i >> 3] & (1u << (i & 7))) {
+      long long e = (long long)(i + 1) * SEG_BYTES;
+
+      if(e > total) {
+        e = total;
+      }
+      if(e > disk) {
+        memset(bits, 0, (size_t)((n + 7) / 8));
+        return -1;
+      }
+      complete++;
+    }
+  }
+  return complete;
+}
 
 static void *
 seg_worker(void *arg) {
@@ -895,6 +1029,17 @@ seg_worker(void *arg) {
     }
   }
   pthread_mutex_lock(&pool->lock);
+  if(st->rc == 0 && r->idx >= 0 && r->idx < pool->nbits &&
+     r->offset == r->end - r->begin + 1 &&
+     !(pool->bits[r->idx >> 3] & (1u << (r->idx & 7)))) {
+    /* One bit, written per range rather than once at the end: the map is the
+     * only record of what the preallocated .part really contains, and losing it
+     * to a power cut is the same as losing the download. A kilobyte of write
+     * against a 32 MB range is not a cost worth optimising. */
+    pool->bits[r->idx >> 3] |= (unsigned char)(1u << (r->idx & 7));
+    pool->complete++;
+    map_save(pool->mapfile, pool->total, pool->bits, pool->nbits);
+  }
   pool->in_flight--;
   st->done = 1;
   pthread_cond_signal(&pool->cond);
@@ -902,54 +1047,23 @@ seg_worker(void *arg) {
   return NULL;
 }
 
-/* How much of the .part is real, as opposed to preallocation.
- *
- * Ranges are launched in ascending order but land out of order, so the only
- * answer a later resume can use is the contiguous run starting at `base`, which
- * is the byte the first range of this run begins on: walk them in that order and
- * stop at the first range that has written nothing, because everything behind a
- * hole is unreachable to a resume.
- *
- * `base` is why this takes an argument. A resumed run does not start at zero -
- * the first range begins at `have` - and a walk that insists on starting from
- * byte 0 breaks on the very first range and answers 0. That answer was then
- * used to truncate the .part, so every pause of an already-resumed download
- * threw the whole file away and the next resume began from nothing: three
- * resumes became three full downloads.
- *
- * A pause needs this. The file was pre-sized to `total` with ftruncate, so its
- * length claims "finished" from the first second on - and a resume that trusts
- * the length asks for the bytes after EOF, gets 416 or an empty 206, and calls
- * a hollow file done. This is the number that keeps that from happening. */
-static long long
-seg_prefix(const seg_thread *st, int launched, long long base) {
-  long long p = base;
-  int i;
-
-  for(i = 0; i < launched; i++) {
-    long long b = st[i].r.begin;
-    long long e = b + st[i].r.offset;
-
-    if(b > p) {
-      break;
-    }
-    if(e > p) {
-      p = e;
-    }
-  }
-  return p;
-}
-
 /* Segmented download of one file. Returns the same codes as dl_attempt.
- * `have` is the number of contiguous bytes already on disk; ranges wholly below
- * it are skipped, and the first partial range resumes from its offset. */
+ *
+ * The .part keeps the shape 0.12.8 gave it: preallocated to the file's full
+ * size, each range written in place with pwrite, resumed in place. What is new
+ * is the range map - it, and not the file's length, says which ranges still
+ * have to be fetched, so a pause costs at most the ranges that were in flight
+ * at that moment instead of everything.
+ *
+ * `disk` is the .part's length before preallocation. It is only used to reject
+ * a map that claims bytes the file no longer holds. */
 static int
-dl_segmented(dl_task *t, int fd, long long have, long long total) {
-  long long span = total - have;
-  int n = (int)((span + SEG_BYTES - 1) / SEG_BYTES);
-  int next = 0;           /* next range index to launch */
-  int launched = 0;       /* ranges whose thread was started */
-  int result = 0;         /* aggregate: 0 ok, -2 cancelled, -3 permanent */
+dl_segmented(dl_task *t, int fd, long long disk, long long total) {
+  int n = (int)((total + SEG_BYTES - 1) / SEG_BYTES);
+  int next = 0;
+  int result = 0;
+  long long done_bytes = 0;
+  long long keep = 0;
   int i;
   seg_pool pool;
   seg_thread *st;
@@ -979,23 +1093,74 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
     snprintf(t->err, sizeof(t->err), "内存不足");
     return -3;
   }
+  memset(&pool, 0, sizeof(pool));
   pthread_mutex_init(&pool.lock, NULL);
   pthread_cond_init(&pool.cond, NULL);
-  pool.in_flight = 0;
-  pool.cancelled = 0;
+  pool.total = total;
+  pool.nbits = n;
+  pool.bits = (unsigned char *)calloc((size_t)((n + 7) / 8), 1);
+  if(!pool.bits) {
+    free(st);
+    snprintf(t->err, sizeof(t->err), "内存不足");
+    return -3;
+  }
+  map_path(pool.mapfile, sizeof(pool.mapfile), t);
+  pool.complete = map_load(pool.mapfile, total, disk, pool.bits, n);
+  if(pool.complete < 0) {
+    /* No map, or one this run cannot trust. The only thing still known to be
+     * real is a contiguous run from byte 0: that is what a single-connection
+     * download writes, and what a .part truncated by an older version leaves
+     * behind. Ranges entirely inside it are adopted rather than fetched again.
+     * A .part as long as the file is excluded here - it is preallocation, and
+     * nothing about it can be trusted. */
+    pool.complete = 0;
+    if(disk > 0 && disk < total) {
+      for(i = 0; i < n; i++) {
+        long long e = (long long)(i + 1) * SEG_BYTES;
 
-  boot_trace("下载 %s：分片 %d 片（每片 %lld 字节），续传 %lld 字节，登录头=%s",
-             t->name, n, SEG_BYTES, have,
+        if(e > total) {
+          e = total;
+        }
+        if(e > disk) {
+          break;
+        }
+        pool.bits[i >> 3] |= (unsigned char)(1u << (i & 7));
+        pool.complete++;
+      }
+      if(pool.complete > 0) {
+        boot_trace("下载 %s：没有位图，沿用已有的前 %d 片（.part %lld 字节）",
+                   t->name, pool.complete, disk);
+      }
+    }
+  }
+  for(i = 0; i < n; i++) {
+    if(pool.bits[i >> 3] & (1u << (i & 7))) {
+      long long b = (long long)i * SEG_BYTES;
+      long long e = b + SEG_BYTES;
+
+      if(e > total) {
+        e = total;
+      }
+      done_bytes += e - b;
+    }
+  }
+  t->done = done_bytes;
+  boot_trace("下载 %s：分片 %d 片（每片 %lld 字节），已完成 %d 片 / %lld 字节，登录头=%s",
+             t->name, n, SEG_BYTES, pool.complete, done_bytes,
              ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
-  /* Launch ranges, at most seg_conns() in flight, until all are started. When
-   * the pool is full, wait for one to finish before launching the next. */
+  /* Launch only the missing ranges, at most seg_conns() in flight. The slot
+   * wait is per candidate, so a file whose map is already full costs nothing. */
   while(next < n) {
     long long begin;
     long long end;
     seg_range *r;
     seg_thread *s;
 
+    if(pool.bits[next >> 3] & (1u << (next & 7))) {
+      next++;
+      continue;
+    }
     pthread_mutex_lock(&pool.lock);
     while(pool.in_flight >= seg_conns(t) && !t->cancel) {
       pthread_cond_wait(&pool.cond, &pool.lock);
@@ -1003,24 +1168,22 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
     if(t->cancel) {
       pool.cancelled = 1;
       pthread_mutex_unlock(&pool.lock);
+      result = -2;
       break;
     }
     pthread_mutex_unlock(&pool.lock);
 
-    begin = have + (long long)next * SEG_BYTES;
+    begin = (long long)next * SEG_BYTES;
     end = begin + SEG_BYTES - 1;
     if(end >= total) {
       end = total - 1;
-    }
-    if(begin > end) {
-      next++;
-      continue;
     }
     s = &st[next];
     memset(s, 0, sizeof(*s));
     r = &s->r;
     r->t = t;
     r->fd = fd;
+    r->idx = next;
     r->begin = begin;
     r->end = end;
     r->offset = 0;
@@ -1032,8 +1195,7 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
     pthread_mutex_lock(&pool.lock);
     if(pool.cancelled) {
       pthread_mutex_unlock(&pool.lock);
-      next++;
-      continue;
+      break;
     }
     pool.in_flight++;
     pthread_mutex_unlock(&pool.lock);
@@ -1046,14 +1208,17 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
       result = -3;
       break;
     }
-    launched++;
+    s->started = 1;
     next++;
   }
 
-  /* Join every launched thread and fold its result. */
-  for(i = 0; i < launched; i++) {
+  /* Join every thread that was started and fold its result. */
+  for(i = 0; i < n; i++) {
     seg_thread *s = &st[i];
 
+    if(!s->started) {
+      continue;
+    }
     pthread_join(s->th, NULL);
     if(s->rc == -2) {
       result = -2;
@@ -1061,36 +1226,63 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
       result = -3;
     } else if(s->rc == -1 && result == 0) {
       /* A range that exhausted its retries but was not cancelled or refused is
-       * a transport failure; retry the whole file once at the dl_attempt level. */
+       * a transport failure; retry the whole file at the dl_attempt level. */
       result = -1;
     }
   }
 
-  /* Not finished - paused, cancelled, or a range gave up - so the .part must
-   * stop claiming a length it does not have. Cut it at the last contiguous
-   * byte: the next attempt reads that length as its resume point, and leaving
-   * the preallocation behind is exactly what made 继续 finish instantly on a
-   * file that was barely a third downloaded. It also hands the untouched space
-   * back, so a paused download no longer occupies its full size on disk. */
-  if(result != 0) {
-    long long p = seg_prefix(st, launched, have);
+  /* Recomputed from the map after the joins: a range that finished while the
+   * fold was running still counts, and this is the only number a resume can
+   * trust - not the length (preallocated) and not the prefix (ranges land out
+   * of order, and range zero is often the last one to write). */
+  done_bytes = 0;
+  keep = 0;
+  pool.complete = 0;
+  for(i = 0; i < n; i++) {
+    long long b = (long long)i * SEG_BYTES;
+    long long e = b + SEG_BYTES;
 
-    if(ftruncate(fd, (off_t)p) != 0) {
-      boot_trace("下载 %s：.part 截到 %lld 字节失败：%s", t->name, p,
+    if(e > total) {
+      e = total;
+    }
+    if(pool.bits[i >> 3] & (1u << (i & 7))) {
+      pool.complete++;
+      done_bytes += e - b;
+      keep = e;
+    }
+  }
+  t->done = done_bytes;
+
+  if(pool.complete == n) {
+    /* Every range reported its full span before its bit was set, so the file
+     * holds all of it. The map stays until the rename lands: if the rename
+     * fails, the next attempt must still know what is on disk. */
+    result = 0;
+  } else if(result == 0) {
+    /* The launch loop ended with ranges unfetched and nothing to report. Not a
+     * success: a hollow file renamed as 完成 is the bug this whole mechanism
+     * exists to make impossible. */
+    result = -1;
+  }
+  if(result != 0) {
+    /* Hand back the space above the last complete range and keep everything
+     * below it. A range's bytes are addressed by its offset, so dropping the
+     * tail costs nothing that a resume could have used. */
+    if(ftruncate(fd, (off_t)keep) != 0) {
+      boot_trace("下载 %s：.part 截到 %lld 字节失败：%s", t->name, keep,
                  strerror(errno));
     }
-    t->done = p;
-    boot_trace("下载 %s：未完成（rc=%d），保留 %lld/%lld 字节（本轮从 %lld 起）",
-               t->name, result, p, total, have);
+    map_save(pool.mapfile, total, pool.bits, n);
+    boot_trace("下载 %s：未完成（rc=%d），%d/%d 片已完成，保留 %lld/%lld 字节",
+               t->name, result, pool.complete, n, keep, total);
   }
 
+  free(pool.bits);
   free(st);
   pthread_cond_destroy(&pool.cond);
   pthread_mutex_destroy(&pool.lock);
   return result;
 }
-
-/* 0 done, -1 retry, -2 cancelled, -3 permanent. */
 
 /* Asks the server for the file's total size without downloading the file. A
  * one-byte Range probe learns the size from Content-Range and proves the server
@@ -1188,8 +1380,19 @@ finish_file(dl_task *t, const char *part, const char *final) {
     snprintf(t->err, sizeof(t->err), "重命名失败: %s", strerror(errno));
     return -1;
   }
+  /* The range map described a .part that no longer exists under that name.
+   * Left behind it would make a later download of the same file skip ranges. */
+  {
+    char mpath[1024];
+
+    map_path(mpath, sizeof(mpath), t);
+    if(mpath[0]) {
+      unlink(mpath);
+    }
+  }
   return 0;
 }
+
 
 /* 0 done, -1 retry, -2 cancelled, -3 permanent. */
 static int
@@ -1325,32 +1528,13 @@ dl_attempt(dl_task *t) {
     if(total > 0) {
       t->total = total;
     }
-    if(total > 0 && have >= total) {
-      /* A .part that already covers the whole file cannot be a finished
-       * download: finished ones are renamed out of the way. What is left at
-       * full length is the preallocation of a segmented run that stopped -
-       * paused, killed, or failed mid-way - and there is no way to tell how
-       * much of it is real. Resuming at its end is what turned 继续 into an
-       * instant 完成 on a barely-downloaded file, so start this one over.
-       *
-       * The bytes are already lost either way; the difference is that this
-       * says so instead of silently keeping the holes. */
-      boot_trace("下载 %s：.part 有 %lld 字节，文件 %lld 字节，按预分配重置",
-                 t->name, have, total);
-      if(ftruncate(fd, 0) != 0) {
-        snprintf(t->err, sizeof(t->err), "重置 .part 失败: %s",
-                 strerror(errno));
-        close(fd);
-        return -3;
-      }
-      have = 0;
-    }
     if(total >= SEG_MIN_BYTES && prc == 0) {
       /* Big file and the server ranges: segmented download. It writes straight
-       * into this fd, so nothing here touches the single-connection sink. */
+       * into this fd, so nothing here touches the single-connection sink, and
+       * `have` is passed only as "how long the .part was before this run" - the
+       * range map decides what actually has to be fetched. */
       int seg;
 
-      t->done = have;
       seg = dl_segmented(t, fd, have, total);
 
       if(seg == 0) {
@@ -1382,7 +1566,24 @@ dl_attempt(dl_task *t) {
     }
   }
 
-  /* Single connection: seek to the resume offset and stream the rest. */
+  /* Single connection: seek to the resume offset and stream the rest.
+   *
+   * A .part as long as the whole file cannot be a finished download - finished
+   * ones are renamed out of the way - so what is left at full length is the
+   * preallocation of a segmented run that stopped before its map existed, or
+   * one whose ranges the server will no longer serve. Its bytes cannot be told
+   * apart from holes here, and resuming at its end is what once turned 继续 into
+   * an instant 完成, so this path starts over and says so. */
+  if(total > 0 && have >= total) {
+    boot_trace("下载 %s：.part 有 %lld 字节，文件 %lld 字节，按预分配重置",
+               t->name, have, total);
+    if(ftruncate(fd, 0) != 0) {
+      snprintf(t->err, sizeof(t->err), "重置 .part 失败: %s", strerror(errno));
+      close(fd);
+      return -3;
+    }
+    have = 0;
+  }
   if(lseek(fd, have, SEEK_SET) < 0) {
     snprintf(t->err, sizeof(t->err), "定位失败: %s", strerror(errno));
     close(fd);
@@ -1510,7 +1711,8 @@ dl_attempt(dl_task *t) {
 }
 
 static void *
-dl_worker(void *arg) {  dl_task *t = (dl_task *)arg;
+dl_worker(void *arg) {
+  dl_task *t = (dl_task *)arg;
   int rc = -1;
   int attempt;
 
@@ -2104,6 +2306,11 @@ dl_cancel(int id, int src) {
       continue;
     }
     if(path_join(part, sizeof(part), t->dir, t->name, ".part") == 0) {
+      unlink(part);
+    }
+    /* The map describes the .part that was just deleted. Keeping it would make
+     * a re-added download skip ranges that are no longer on disk. */
+    if(path_join(part, sizeof(part), t->dir, t->name, ".part.map") == 0) {
       unlink(part);
     }
   }

@@ -405,25 +405,30 @@ jobs:
           print('ok')
           PY
 
-      # 「暂停后继续」直接完成：分片的 .part 是 ftruncate 预分配到整份大小的，
-      # 它的长度从第一秒起就等于 total。恢复时拿 st_size 当续传点 → 从 EOF 开始
-      # → 没有东西可下 → 改名 → 页面显示完成，磁盘上却是一个满是空洞的整份文件。
-      # 三处要同时成立才算修好：未完成时把 .part 截回连续前缀、.part 不小于整份
-      # 时按预分配重置、改名之前核对长度。
-      - name: Resume does not finish a hollow file
+      # 「暂停后继续」的两副面孔：一模一样的进度，可能是"立刻完成"（空文件占用
+      # 整份空间），也可能是"从头再下"。前者的根源是把 .part 的长度当续传点——
+      # 它是 ftruncate 预分配到整份大小的；后者是把"连续前缀"当续传点——八条连接
+      # 乱序回写，0 号分片没写就等于什么都没有，真机上两个源都栽在这上面。
+      # 现在只有一张分片位图说得清"哪些片是真的"，位图落在 .part 旁边。
+      - name: Resume does not restart and does not finish a hollow file
         run: |
           set -e
           python3 - <<'PY'
           import io
           dl = io.open('src/dl.c', encoding='utf-8').read()
-          assert 'seg_prefix(const seg_thread *st, int launched, long long base)' in dl, \
-              'nothing computes the real byte count of a pre-sized .part'
-          # 基准点是 have，不是 0：续传后第一个分片从 have 起，从 0 走第一步就
-          # break，答案永远是 0，于是"续传过的下载再暂停"会把 .part 截成 0。
-          assert 'seg_prefix(st, launched, have)' in dl, \
-              'the prefix walk starts below the range it was given'
-          assert 'ftruncate(fd, (off_t)p)' in dl, \
-              'an unfinished .part keeps claiming the full size'
+          # 续传点来自位图，不来自长度，也不来自前缀。
+          assert 'seg_prefix' not in dl, 'the contiguous-prefix rule is back'
+          assert 'PanDLMAP 1' in dl and 'map_save(' in dl and 'map_load(' in dl, \
+              'nothing records which ranges are really on disk'
+          assert 'map_load(pool.mapfile, total, disk, pool.bits, n)' in dl, \
+              'the resume point is not read from the range map'
+          assert 'r->offset == r->end - r->begin + 1' in dl, \
+              'a range is marked complete without proving its span'
+          assert 'if(pool.complete == n)' in dl, \
+              'the file can be declared finished with ranges still missing'
+          assert 'ftruncate(fd, (off_t)keep)' in dl, \
+              'an unfinished .part keeps the space above its last complete range'
+          # 单连接那条路仍然不能用 EOF 当续传点。
           assert 'if(total > 0 && have >= total)' in dl, \
               'a .part as large as the file is resumed at EOF again'
           assert 'finish_file(dl_task *t, const char *part, const char *final)' in dl, \
@@ -911,6 +916,13 @@ jobs:
       # can be run against a server that misbehaves on purpose.
       - name: Download engine and TLS
         run: bash tools/test-stage2.sh
+
+      # Pause and continue, on a file big enough to be split into ranges and slow
+      # enough that the pause lands while it is running. The .part is preallocated
+      # and written in place, so neither its length nor its prefix says what is on
+      # disk - this test is the only thing that can tell a resume from a restart.
+      - name: Pause and continue
+        run: bash tools/test-resume.sh
 
       # The JSON reader cannot be exercised against the real service without a
       # cookie, and a broken parser fails exactly like a wrong field name does:
