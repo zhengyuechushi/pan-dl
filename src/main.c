@@ -210,6 +210,17 @@ main(int argc, char **argv) {
   boot_trace("api_init 完成");
 
   while(1) {
+    /* 8520 is not a preference, it is the address every bookmark already has.
+     * When it looks taken, the usual occupant is the previous copy of this
+     * payload: SIGKILL closes the listener, but the kernel needs a moment, and
+     * a reload issued straight after a reload hits that window. Waiting once
+     * and looking again is the difference between "icon still works" and
+     * "notification says 8521, page says connection refused" - the old process
+     * was killed but its port had already been written into the icon. */
+    if(!port_available(DEFAULT_PORT)) {
+      boot_trace("端口 %u 被占用，等 2 秒后重试", DEFAULT_PORT);
+      sleep(2);
+    }
     port = find_available_port(DEFAULT_PORT, PORT_SPAN);
     if(!port) {
       fprintf(stderr, "no available port in %u..%u\n", DEFAULT_PORT,
@@ -225,7 +236,12 @@ main(int argc, char **argv) {
 
     printf("listening on port %u\n", (unsigned)port);
     fflush(stdout);
-    boot_trace("监听端口 %u", (unsigned)port);
+    if(port == DEFAULT_PORT) {
+      boot_trace("监听端口 %u", (unsigned)port);
+    } else {
+      boot_trace("监听端口 %u（%u 被别的进程占着，不是本 payload 的旧实例）",
+                 (unsigned)port, DEFAULT_PORT);
+    }
     api_set_port(port);
 
     /* 图标挂到 /icon0.png（页面 favicon）。这一步只是往 asset 链表插一个
@@ -239,8 +255,9 @@ main(int argc, char **argv) {
      * 来，屏幕上什么都没有 —— 加载成功和加载失败在用户眼里完全一样。现在
      * "端口是多少"永远是第一条能看见的信息，也是日志对不上的时候唯一的锚点。 */
     if(notified_port != port) {
-      notify_user("Pan-DL %s\n端口: %u\n进程: %s",
-                  BUILD_ID, (unsigned)port, PROCESS_NAME);
+      notify_user("Pan-DL %s\n端口: %u%s\n进程: %s",
+                  BUILD_ID, (unsigned)port,
+                  port == DEFAULT_PORT ? "" : "（8520 被占用）", PROCESS_NAME);
       notified_port = port;
       boot_trace("通知已发出");
     }

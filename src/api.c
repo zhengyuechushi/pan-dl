@@ -401,11 +401,15 @@ api_boot_log(struct MHD_Connection *conn) {
   size_t len = 0;
   FILE *f;
 
-  /* boot.log.old is the previous generation, written by boot_reset when the
-   * current one passes 120 KB - a crash that only shows in the rotated file is
-   * still worth reading, so it is offered behind ?old=1. */
-  snprintf(path, sizeof(path), "%s/boot.log%s", data_dir(),
-           (old_arg && *old_arg && strcmp(old_arg, "0")) ? ".old" : "");
+  /* One file now. boot_reset keeps the last few starts inside boot.log, so the
+   * old two-generation pair is gone; ?old=1 is honoured with an explanation
+   * rather than an empty page, because a bookmark that still asks for it should
+   * not look like "the log stopped being written". */
+  if(old_arg && *old_arg && strcmp(old_arg, "0") != 0) {
+    return send_body(conn, MHD_HTTP_OK, API_TEXT,
+                     "[boot.log.old 已取消：最近几次启动都在 boot.log 里]\n");
+  }
+  snprintf(path, sizeof(path), "%s/boot.log", data_dir());
 
   f = fopen(path, "rb");
   if(f) {

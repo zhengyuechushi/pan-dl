@@ -22,13 +22,15 @@
 
 #include <stddef.h>
 
-/* One line, with a timestamp and the pid. Safe to call before anything else is
+/* One line, with a readable timestamp. Safe to call before anything else is
  * initialised: it creates the directory if it has to. Never aborts on failure —
  * a payload that cannot write its own log still has work to do. */
 void boot_trace(const char *fmt, ...);
 
-/* Called once from main: if the previous run left a large file behind, keep it
- * as boot.log.old so the run before this one is still readable. */
+/* Called once from main, before the first line is written. Returns the file as
+ * "the newest few starts, this one included": each start writes a header line,
+ * and anything older than the last four sections is cut away. A pre-0.13.5
+ * boot.log.old is folded in and removed here, so there is exactly one file. */
 void boot_reset(void);
 
 /* Called once from main, before boot_reset: renames the 0.12 data directory to

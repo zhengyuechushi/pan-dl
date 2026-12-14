@@ -935,6 +935,15 @@ jobs:
       - name: Pause and continue
         run: bash tools/test-resume.sh
 
+      # boot.log is the only evidence a user has, and it used to grow forever:
+      # one rotation at 120 KB, no deletion, so months of loads buried the run
+      # that just failed. Now each start is a section and only the newest four
+      # survive. Both halves are executed: an upgrade merges the old
+      # boot.log.old instead of losing it, and every line carries a readable
+      # time - "1797269160" is not a time anyone reads.
+      - name: Boot log keeps the newest loads
+        run: bash tools/test-bootlog.sh
+
       # The JSON reader cannot be exercised against the real service without a
       # cookie, and a broken parser fails exactly like a wrong field name does:
       # an empty directory. So it gets tested on its own, against the shapes the

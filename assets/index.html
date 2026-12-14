@@ -436,11 +436,10 @@
     <!-- 日志：boot.log -->
     <section class="pane" id="pane-log">
       <div class="card">
-        <h2>日志（boot.log）</h2>
+        <h2>日志（boot.log · 最近 4 次启动）</h2>
         <div class="toolbar" style="margin-top:0; margin-bottom:10px">
           <button id="logRefresh" class="small">刷新</button>
-          <button id="logOld" class="small">上一份（boot.log.old）</button>
-          <span class="muted" id="logState"></span>
+          <span class="muted" id="logState">每次加载写一段，只留最近 4 次</span>
         </div>
         <div class="log-box" id="logBox">正在读取…</div>
       </div>
@@ -468,7 +467,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.13.4';
+  var PAGE_V = '0.13.5';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1530,14 +1529,15 @@
   }
 
   /* ----- 日志 ----- */
-  var logOld = false;
+  /* One file, cut to the newest four starts. There is no second generation to
+   * flip to any more, so the tab has a refresh button and nothing else. */
   function pollLog() {
     var box = el('logBox');
     if (!box) return;
     /* /api/log answers text/plain, not JSON - feed it to request() so the raw
      * trail is shown as-is. json() would JSON.parse it and fail on the first
      * line that is not an object. */
-    request('GET', '/api/log' + (logOld ? '?old=1' : ''), null, function (err, data) {
+    request('GET', '/api/log', null, function (err, data) {
       if (err) { box.textContent = '读取日志失败：' + err.message; return; }
       box.textContent = data;
       /* Stay pinned to the newest line: the trail grows downward. */
@@ -1545,12 +1545,6 @@
     });
   }
   el('logRefresh').onclick = function () { pollLog(); };
-  el('logOld').onclick = function () {
-    logOld = !logOld;
-    var b = el('logOld');
-    b.textContent = logOld ? '当前这份（boot.log）' : '上一份（boot.log.old）';
-    pollLog();
-  };
 
   /* ----- 百度网盘 ----- */
 
