@@ -385,7 +385,8 @@ jobs:
           # 之后，它的预算永远是满的，之后每个百度任务都停在"等待中"——
           # 没报错、没进度、什么也不说。真机 22:16 那张截图就是它。
           assert '#define DL_SRC_SLOTS 3' in dl, 'the slot count is a bare literal again'
-          assert 'slot < DL_SRC_SLOTS && g_running[slot] > 0' in dl, \
+          assert 'if(slot >= 0 && slot < DL_SRC_SLOTS) {' in dl and \
+                 'g_running[slot]--;' in dl, \
               'a finished baidu download never gives its slot back'
           # 计数器只当优化：进 pump 先按任务状态重数一遍，漂高就不可能悄悄锁死一个来源。
           assert 'recount_running_locked();' in dl, \
