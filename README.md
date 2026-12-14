@@ -4,16 +4,16 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.13.0**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.13.0.elf`，约 1 MB（其中 ~200 KB 是根证书库）
-- 获取：[Releases](https://github.com/zhengyuechushi/quark-dl-native/releases) 直接下这个文件；
+- 当前版本：**0.13.6**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.13.6.elf`，约 1 MB（其中 ~200 KB 是根证书库）
+- 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.13.0.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL 0.13.0 / 端口: 8520 / 进程: Pan-DL.elf` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.13.6.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL 0.13.6 / 端口: 8520 / 进程: Pan-DL.elf` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -23,8 +23,10 @@
 
 ## 能做什么
 
-**登录**：扫码（默认）或粘贴 Cookie（四种粘法都认：裸值 / `Cookie:` 整行 / 整块请求头 /
-`Copy as cURL`）。扫码四个接口的实测记录见 [docs/quark-api.md](docs/quark-api.md)。
+**登录**：夸克与百度都支持扫码（默认）或粘贴 Cookie（四种粘法都认：裸值 / `Cookie:` 整行 /
+整块请求头 / `Copy as cURL`）。会话分别存在 `/data/pan-dl/quark-cookie.txt` +
+`quark-account.txt` 与 `/data/pan-dl/baidu-cookie.txt` + `baidu-account.txt`。夸克接口实测
+记录见 [docs/quark-api.md](docs/quark-api.md)。
 
 **浏览与下载**：
 
@@ -35,18 +37,22 @@
 - 队列可暂停 / 继续 / 取消 / 重试，每个文件和每个文件夹都有实时速度，文件夹分组可折叠；
 - **全部暂停 / 全部继续 / 全部取消**：一颗按钮随状态切换（本页没有在动的任务时变「继续」），
   「全部取消」要连点两下确认（会删 `.part`）；两者都只作用于本页那一半；
-- **队列只有一份，页面是两个视图**：网盘页列从网盘加的，直链页列粘链接加的；
-- **并发上限各页独立**（默认各 2 个）：网盘排 40 个文件时，直链那边照样能立刻开下自己的 2 个。
+- **队列只有一份，页面按来源分开**：夸克网盘、百度网盘、直链下载各管各的（`src` 三种取值）；
+- **并发上限各来源独立**（默认各 2 个）：网盘排 40 个文件时，直链那边照样能立刻开下自己的 2 个。
 
 **下载引擎**：
 
-- 先写 `<名字>.part`，`fsync` 后改名 —— 中断只会留下可续传的 `.part`；
-- 大文件（≥64 MiB）切 32 MiB 段、8 连接并行，突破 CDN 单连接限速；
-- 直链懒加载：队列只存 fid，下载开始才换链，排多后都不会 412；重试/重新下载都会换新链；
+- 先 `ftruncate` 预分配 `<名字>.part`，8 条连接按 **4 MiB 分片**并行写（≥8 MiB 才分段），
+  突破 CDN 单连接限速；完成且文件长度核对后改名，失败只留可续传的 `.part`；
+- 续传靠 `.part` 旁边的 `<名字>.part.map` 分片位图：每片一位，未完成的片再记片内已写偏移；
+  暂停后继续只补没写完的部分（整片重下上限 8 条在飞连接 × 4 MiB）；正常下完或取消时位图随之删除；
+- 直链懒加载：队列只存 fid / 路径，下载开始才换链，排多后都不会 412；重试/重新下载都会换新链；
+- 百度网盘任务开始前按路径换直链；被 CDN 403 时反向换一种取链形式再试一次，失败的响应体与
+  `error_code` 记进日志；
 - 同名文件已存在则跳过；剩余空间 < 64 MB 在开始前就报错。
 
-**设置**：默认保存目录（默认 `/data/homebrew/Quarkdownload`）、两页各自的并发数，都写进
-`settings.txt`，重启保留。
+**设置**：默认保存目录（默认 `/data/homebrew/Pandownload`，旧 `Quarkdownload` 目录与旧目录
+`/data/homebrew` 的队列在升级时自动迁移）、三个来源各自的并发数，都写进 `settings.txt`，重启保留。
 
 ## 页面与接口
 
@@ -66,31 +72,35 @@
 | POST | `/api/dl/resume?id=` | 继续（从断点） |
 | POST | `/api/dl/retry?id=` | 终态任务重新排队（会换新直链） |
 | POST | `/api/dl/clear?src=` | 清掉已结束任务；`drive` / `link` 只清一半 |
-| GET/POST | `/api/settings` | 目录与并发。POST 的 `dir` / `limit` 都可选，`limit` 用 `src=drive\|link` 指明哪一份 |
+| GET/POST | `/api/settings` | 目录与并发。POST 的 `dir` / `limit` 都可选，`limit` 用 `src=drive\|link\|baidu` 指明哪一份 |
 | GET | `/api/fs/list?path=` | 列目录（最多 200 条，`truncated` 标记截断） |
 | GET | `/api/quark/qr` `status` `list` `probe` | 扫码取图、会话状态、目录列表、原始 JSON |
 | POST | `/api/quark/login` `logout` `add` | 粘贴 Cookie 登录、退出、把勾选项入队 |
+| GET | `/api/baidu/qr` `qr.png` `status` `list` `probe` | 百度扫码取图、会话状态、目录列表、原始 JSON |
+| POST | `/api/baidu/login` `logout` `add` | 粘贴 Cookie 登录、退出、把勾选项入队 |
 | POST | `/api/open-ui` | 让主机浏览器打开控制页（**只认 127.0.0.1**） |
 | POST | `/api/exit` | 进程自己退出，重新加载 ELF 即可再起 |
 
 ## 项目结构
 
 ```
-quark-dl-native/
-├── src/                    纯 C，约 9900 行；除 MHD 与 mbedTLS 外无第三方依赖
+pan-dl/
+├── src/                    纯 C，约 1.2 万行；除 MHD 与 mbedTLS 外无第三方依赖
 │   ├── main.c              启动顺序、选端口、回收旧实例
 │   ├── websrv.c            MHD 封装、accept 循环、请求体收集（4 MB 上限）
 │   ├── api.c               全部 /api/*、表单解析、诊断页
 │   ├── dl.c                队列、并发槽、暂停/取消、分段下载、落盘
 │   ├── quark.c             夸克接口（扫码、目录、换直链）、会话持久化
+│   ├── baidu.c  bdqrb.c    百度接口（扫码取图、轮询换票、目录、按路径取直链）、二维码编码
 │   ├── net.c               socket、自解析 DNS、TLS 会话与证书信息
 │   ├── httpc.c             HTTP 客户端（Range / 重定向 / chunked）
 │   ├── json.c  cookie.c    极简 JSON 与 cookie jar
 │   ├── asset.c             内存资源表（页面从内存出，不碰文件系统）
 │   ├── launcher.c          主屏幕条目注册（后台线程）
-│   └── boot.c  notify.c  kern.c  shell.c   boot.log 与平台层
-├── assets/                 index.html、qrcode.js、icon0.png、param.json、ca.pem
-├── tools/                  test-stage2.sh（引擎）、test-page.mjs（页面）、mockdl.py、C 单测
+│   ├── boot.c  build.h     boot.log（按加载分段、只留最近 4 次）与程序名/进程名
+│   └── notify.c  kern.c  shell.c   platform 层
+├── assets/                 index.html、qrcode.js、icon0.png（主屏图标兼 favicon）、icon1.png（源图）、param.json、ca.pem
+├── tools/                  test-stage2.sh / test-resume.sh / test-bootlog.sh、test-page.mjs、mockdl.py、C 单测
 ├── ps5/                    Dockerfile + build.sh（唯一的正式构建入口）
 ├── docs/                   设计说明、接口事实、验证手册、归档
 ├── .github/workflows/      build-elf.yml —— 构建与全部测试都在这里
@@ -104,7 +114,7 @@ quark-dl-native/
 正式构建只能走 GitHub Actions —— PS5 SDK 只在 Linux 上，且需要 Docker：
 
 ```bash
-bash ps5/build.sh          # 产物 quark-dl_v<版本>.elf，无其他副产品
+bash ps5/build.sh          # 产物 Pan-DL_v<版本>.elf，无其他副产品
 ```
 
 镜像里做三件事：装 ps5-payload-sdk v0.43、交叉编译 libmicrohttpd、交叉编译 mbedTLS 2.28.8。
@@ -117,6 +127,8 @@ MBEDTLS_PREFIX=$HOME/mbedtls MBEDTLS_CC=cc MBEDTLS_AR=ar MBEDTLS_RANLIB=ranlib \
   bash install-mbedtls.sh
 make linux BUILD_ID=smoke TLS_PREFIX=$HOME/mbedtls
 bash tools/test-stage2.sh
+bash tools/test-resume.sh     # 真起服务、暂停/继续、断言只补未完成的片
+bash tools/test-bootlog.sh    # 日志分段与最早 4 次裁剪
 ```
 
 只改页面时，本地就能跑一部分测试，不必等构建：
@@ -141,6 +153,9 @@ CI 会比对，不一致直接失败。
 | Download directory is checked by writing into it | 探针文件判断，不用 `access(W_OK)` |
 | Pause and cancel are distinct | 暂停保留 `.part`、取消删除 |
 | Big files download over parallel ranges | 分段与并发连接 |
+| Pause and continue | 4 MiB 分片 + 位图记片内偏移；暂停不截断、续传不重下 |
+| Boot log keeps the newest loads | 日志按加载分段、只留最近 4 次、每行可读时间 |
+| Baidu is a third source / Baidu scan login is its own path | 百度槽位、扫码认票据、按路径取直链 |
 | Links are minted lazily | 队列里没有预签直链 |
 | Page behaviour / Direct-link pane layout | 页面交互与按钮位置（stub DOM） |
 | Queue is one list, two views | 两页分视图、并发按来源分预算、`?src=` 清一半 |
@@ -158,7 +173,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.12.8 的演进，以及升级注意 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.13.6 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

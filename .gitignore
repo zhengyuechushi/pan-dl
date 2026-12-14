@@ -29,3 +29,7 @@ up.json
 jobs.json
 arts.json
 .ci.log
+
+# 误入过仓库的调试抓取（ci2.txt/ci3.txt/ci4.txt、dl128.c）
+/ci*.txt
+/dl1*.c

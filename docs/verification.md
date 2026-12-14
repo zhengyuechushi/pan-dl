@@ -1,5 +1,11 @@
 # 实机验证手册
 
+> **版本提示（2026-12）**：本文主体是 0.12.8 时代写的验收手册。0.13.x 起已改名 Pan-DL、
+> 增加百度网盘、默认目录改为 `/data/homebrew/Pandownload`、大文件分片改为 4 MiB + 位图续传；
+> 文中 `quark-dl_v0.12.8.elf`、`Quark DL 0.12.8`、`/data/homebrew/Quarkdownload`、32 MiB 等
+> 字样为当时的事实，Latest 状态以 [README](../README.md) 与 [CHANGELOG](../CHANGELOG.md) 为准。
+
+
 > 当前版本 **0.12.8**。这份手册回答两个问题：**这一步该看到什么**，以及**没看到时怎么读**。
 > 每一节结尾的「验收口径」就是这一项算不算过的判定标准。
 > 版本演进与升级注意见 [../CHANGELOG.md](../CHANGELOG.md)。
