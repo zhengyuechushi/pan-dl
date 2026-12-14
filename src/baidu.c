@@ -491,8 +491,8 @@ fetch(const char *url, const char *cookie, const char *ua, char **out,
  * reports "not logged in" and "blacklisted" as errno fields inside a 200
  * response - the HTTP status alone would call those successes. */
 static int
-bd_call(const bd_session *s, const char *path, json_value **out, char *err,
-        size_t errcap) {
+bd_call_locked(const bd_session *s, const char *path, json_value **out,
+               char *err, size_t errcap) {
   char url[2048];
   http_result meta;
   char *body = NULL;
@@ -604,6 +604,25 @@ bd_call(const bd_session *s, const char *path, json_value **out, char *err,
   }
   *out = root;
   return 0;
+}
+
+/* Everything below goes through this one entry point, and it is the only place
+ * that takes the lock.
+ *
+ * httpc is not re-entrant - its request scratch buffers are shared - and two
+ * threads now reach it: the API thread listing a folder, and a download worker
+ * minting a link the moment its file starts. quark.c solves the same problem
+ * the same way; putting the lock here rather than around the callers is what
+ * makes it impossible to add a third caller that forgets. */
+static int
+bd_call(const bd_session *s, const char *path, json_value **out, char *err,
+        size_t errcap) {
+  int rc;
+
+  pthread_mutex_lock(&g_call_lock);
+  rc = bd_call_locked(s, path, out, err, errcap);
+  pthread_mutex_unlock(&g_call_lock);
+  return rc;
 }
 
 /* ------------------------------------------------------------------ calls */
@@ -725,7 +744,7 @@ bd_list(const bd_session *s, const char *dir, int start, int size,
  * because an fs_id is a numeric string that a restored queue would read as a
  * quark fid. */
 static int
-direct_locked(const bd_session *s, const char *file_path, char *url, size_t cap,
+mint_link(const bd_session *s, const char *file_path, char *url, size_t cap,
               char *err, size_t errcap) {
   char enc[BD_PATH_MAX * 3];
   char path[2048];
@@ -776,34 +795,30 @@ direct_locked(const bd_session *s, const char *file_path, char *url, size_t cap,
 int
 bd_direct(const bd_session *s, const char *file_path, char *url, size_t cap,
           char *err, size_t errcap) {
-  int rc;
-
-  pthread_mutex_lock(&g_call_lock);
-  rc = direct_locked(s, file_path, url, cap, err, errcap);
-  pthread_mutex_unlock(&g_call_lock);
-  return rc;
+  /* No lock here: bd_call takes it. Holding it around this would deadlock the
+   * moment bd_call tried to take it again. */
+  return mint_link(s, file_path, url, cap, err, errcap);
 }
 
 int
 bd_direct_fresh(const char *file_path, char *url, size_t cap, char *err,
                 size_t errcap) {
   bd_session s;
-  int rc;
 
-  pthread_mutex_lock(&g_call_lock);
+  /* Reads the stored session on the calling thread, then mints through bd_call.
+   * The read is a file open plus a memcpy, and the queue holds the only writer
+   * off until its own copy is published. */
   bd_load(&s);
-  rc = direct_locked(&s, file_path, url, cap, err, errcap);
-  pthread_mutex_unlock(&g_call_lock);
-  return rc;
+  return mint_link(&s, file_path, url, cap, err, errcap);
 }
 
 /* Prints whatever an API path answers, as-is. Not prettified on purpose: when
  * a field name turns out to be wrong, the raw answer is what makes it obvious.
  * Unlike bd_call this does not interpret errno at all - the point is to see
  * the bytes even when they describe a refusal. */
-int
-bd_probe(const bd_session *s, const char *path, char *out, size_t cap,
-         char *err, size_t errcap) {
+static int
+probe_locked(const bd_session *s, const char *path, char *out, size_t cap,
+             char *err, size_t errcap) {
   char url[2048];
   http_result meta;
   char *body = NULL;
@@ -842,6 +857,17 @@ bd_probe(const bd_session *s, const char *path, char *out, size_t cap,
   }
   free(body);
   return 0;
+}
+
+int
+bd_probe(const bd_session *s, const char *path, char *out, size_t cap,
+         char *err, size_t errcap) {
+  int rc;
+
+  pthread_mutex_lock(&g_call_lock);
+  rc = probe_locked(s, path, out, cap, err, errcap);
+  pthread_mutex_unlock(&g_call_lock);
+  return rc;
 }
 
 /* ------------------------------------------------------------------- walk */
