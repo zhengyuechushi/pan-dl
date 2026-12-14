@@ -134,6 +134,64 @@ find_pid(const char *name) {
   free(buf);
   return pid;
 }
+
+/* The address a phone or PC on the same LAN has to open. A UDP connect sends
+ * no packet: it only asks the kernel which source address the default route
+ * would use, which is the console's LAN address. Falls back to 本机IP when the
+ * console has no route yet — the port in the URL is still right. */
+static void
+lan_address(char *out, size_t cap) {
+  int fd;
+  struct sockaddr_in sa;
+  socklen_t slen = sizeof(sa);
+
+  snprintf(out, cap, "%s", "本机IP");
+  fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if(fd < 0) {
+    return;
+  }
+  memset(&sa, 0, sizeof(sa));
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons(53);
+  inet_pton(AF_INET, "8.8.8.8", &sa.sin_addr);
+  if(connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0 &&
+     getsockname(fd, (struct sockaddr *)&sa, &slen) == 0 &&
+     sa.sin_family == AF_INET && sa.sin_addr.s_addr != htonl(INADDR_ANY)) {
+    char ip[INET_ADDRSTRLEN];
+
+    if(inet_ntop(AF_INET, &sa.sin_addr, ip, sizeof(ip))) {
+      snprintf(out, cap, "%s", ip);
+    }
+  }
+  close(fd);
+}
+
+/* 启动通知，插件样式：名字、版本、作者、可点的地址（IP:端口）。
+ * "Debug:" 标题是系统给 payload 通知的分类，不由这里决定。
+ * boot.log 里同步记一行同样的内容，通知没弹出来时至少还能对上号。 */
+static void
+notify_startup(unsigned short port) {
+  char ip[64];
+  char tail[64];
+  char msg[256];
+
+  lan_address(ip, sizeof(ip));
+  if(port == DEFAULT_PORT) {
+    tail[0] = 0;
+  } else {
+    snprintf(tail, sizeof(tail), "（%u 被占用）", (unsigned)DEFAULT_PORT);
+  }
+  snprintf(msg, sizeof(msg), "%s v%s (c) %s\nhttp://%s:%u%s",
+           APP_NAME, APP_VERSION, APP_AUTHOR, ip, (unsigned)port, tail);
+  notify_user("%s", msg);
+
+  for(char *p = msg; *p; p++) {
+    if(*p == '\n') {
+      *p = ' ';
+    }
+  }
+  boot_trace("通知已发出: %s", msg);
+}
 #endif
 
 int
@@ -232,8 +290,9 @@ main(int argc, char **argv) {
       boot_trace("端口 %u..%u 全被占用", DEFAULT_PORT, DEFAULT_PORT + PORT_SPAN);
       /* Nothing to serve on: say so out loud instead of retrying forever with
        * no evidence, then keep trying in case the other plugin exits. */
-      notify_user("Pan-DL %s\n端口 %u..%u 全被占用\n无法启动服务",
-                  BUILD_ID, DEFAULT_PORT, DEFAULT_PORT + PORT_SPAN);
+      notify_user("%s v%s (c) %s\n端口 %u..%u 全被占用\n无法启动服务",
+                  APP_NAME, APP_VERSION, APP_AUTHOR, DEFAULT_PORT,
+                  DEFAULT_PORT + PORT_SPAN);
       sleep(5);
       continue;
     }
@@ -259,11 +318,8 @@ main(int argc, char **argv) {
      * 来，屏幕上什么都没有 —— 加载成功和加载失败在用户眼里完全一样。现在
      * "端口是多少"永远是第一条能看见的信息，也是日志对不上的时候唯一的锚点。 */
     if(notified_port != port) {
-      notify_user("Pan-DL %s\n端口: %u%s\n进程: %s",
-                  BUILD_ID, (unsigned)port,
-                  port == DEFAULT_PORT ? "" : "（8520 被占用）", PROCESS_NAME);
+      notify_startup(port);
       notified_port = port;
-      boot_trace("通知已发出");
     }
 #endif
 

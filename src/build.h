@@ -11,6 +11,7 @@
  * 自己在干什么。改名很容易漏，所以三个名字只在这里出现一次：
  *
  *   APP_NAME        默认 UA（"Pan-DL/0.13.0"）和通知标题
+ *   APP_AUTHOR      启动通知第二行的署名
  *   PROCESS_NAME    写进内核的线程名，也就是进程列表里看到的那个
  *   LEGACY_PROCESS  上一个名字
  *
@@ -21,6 +22,9 @@
 #define APP_NAME "Pan-DL"
 #define PROCESS_NAME "Pan-DL.elf"
 #define LEGACY_PROCESS_NAME "quark-dl.elf"
+
+/* 启动通知里的署名，和仓库/GitHub 账号保持一致。 */
+#define APP_AUTHOR "zhengyuechushi"
 
 #ifndef APP_VERSION
 #define APP_VERSION "0.1.0"
