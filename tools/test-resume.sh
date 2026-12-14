@@ -21,9 +21,9 @@
 set -euo pipefail
 
 BIN=${BIN:-./quark-dl-linux}
-WEB_PORT=${WEB_PORT:-8531}
+WEB_PORT=${WEB_PORT:-8520}   # the app's own port; it does not take one from env
 SEG_PORT=${SEG_PORT:-9152}
-SIZE=$((288 * 1024 * 1024))     # nine ranges of 32 MB, eight in flight
+SIZE=$((288 * 1024 * 1024))     # nine ranges of 32 MB, eight in flight, 8 s per range
 RANGE_EDGE=$((32 * 1024 * 1024))  # the first range, which must not be re-fetched
 BASE="http://127.0.0.1:${WEB_PORT}"
 
@@ -64,13 +64,13 @@ first_range_done() {
   python3 - "$1" <<'PY'
 import sys
 try:
-    parts = open(sys.argv[1]).read().split()
+    lines = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 except OSError:
     sys.exit(1)
-if len(parts) < 3:
+if len(lines) < 3 or lines[0] != 'PanDLMAP 1':
     sys.exit(1)
 try:
-    bits = bytes.fromhex(parts[2])
+    bits = bytes.fromhex(lines[-1])
 except ValueError:
     sys.exit(1)
 sys.exit(0 if bits and (bits[0] & 1) else 1)
@@ -114,7 +114,7 @@ curl -fsS "$BASE/api/health" >/dev/null || fail "app did not start"
 
 say "queue a 288 MB download and pause it once the first range is complete"
 add=$(curl -fsS -X POST \
-  --data-urlencode "url=http://127.0.0.1:${SEG_PORT}/slowseg?size=${SIZE}&mbps=8" \
+  --data-urlencode "url=http://127.0.0.1:${SEG_PORT}/slowseg?size=${SIZE}&mbps=4" \
   --data-urlencode "name=big.bin" \
   --data-urlencode "dir=$DEST" \
   "$BASE/api/dl/add")
