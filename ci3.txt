@@ -1,0 +1,1685 @@
+﻿2026-12-14T17:01:42.6748497Z Current runner version: '2.338.2'
+2026-12-14T17:01:42.6771917Z ##[group]Runner Image Provisioner
+2026-12-14T17:01:42.6772749Z Hosted Compute Agent
+2026-12-14T17:01:42.6773346Z Version: 20261111.635
+2026-12-14T17:01:42.6773950Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-14T17:01:42.6774621Z Build Date: 2026-11-11T01:49:01Z
+2026-12-14T17:01:42.6775330Z Worker ID: {f75d5cb4-ae25-4699-af99-02fb4898b000}
+2026-12-14T17:01:42.6776017Z Region: us-east-1
+2026-12-14T17:01:42.6776803Z Cloud: AWS
+2026-12-14T17:01:42.6777322Z ##[endgroup]
+2026-12-14T17:01:42.6778790Z ##[group]Operating System
+2026-12-14T17:01:42.6779478Z Ubuntu
+2026-12-14T17:01:42.6779957Z 24.04.5
+2026-12-14T17:01:42.6780445Z LTS
+2026-12-14T17:01:42.6780921Z ##[endgroup]
+2026-12-14T17:01:42.6781674Z ##[group]Runner Image
+2026-12-14T17:01:42.6782333Z Image: ubuntu-24.04
+2026-12-14T17:01:42.6782856Z Version: 20261129.29.1
+2026-12-14T17:01:42.6784082Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+2026-12-14T17:01:42.6785592Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+2026-12-14T17:01:42.6786533Z ##[endgroup]
+2026-12-14T17:01:42.6787735Z ##[group]GITHUB_TOKEN Permissions
+2026-12-14T17:01:42.6790042Z Contents: read
+2026-12-14T17:01:42.6790575Z Metadata: read
+2026-12-14T17:01:42.6791165Z Packages: read
+2026-12-14T17:01:42.6791934Z ##[endgroup]
+2026-12-14T17:01:42.6794613Z Secret source: Actions
+2026-12-14T17:01:42.6795487Z Cache mode: write
+2026-12-14T17:01:42.6796286Z Prepare workflow directory
+2026-12-14T17:01:42.7121112Z Prepare all required actions
+2026-12-14T17:01:42.7172405Z Getting action download info
+2026-12-14T17:01:42.9886838Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-14T17:01:44.8209321Z Complete job name: linux-smoke
+2026-12-14T17:01:44.8946024Z ##[group]Run actions/checkout@v4
+2026-12-14T17:01:44.8946711Z with:
+2026-12-14T17:01:44.8947156Z   repository: zhengyuechushi/quark-dl-native
+2026-12-14T17:01:44.8950555Z   token: ***
+2026-12-14T17:01:44.8950950Z   ssh-strict: true
+2026-12-14T17:01:44.8951619Z   ssh-user: git
+2026-12-14T17:01:44.8952086Z   persist-credentials: true
+2026-12-14T17:01:44.8952539Z   clean: true
+2026-12-14T17:01:44.8952993Z   sparse-checkout-cone-mode: true
+2026-12-14T17:01:44.8953466Z   fetch-depth: 1
+2026-12-14T17:01:44.8953903Z   fetch-tags: false
+2026-12-14T17:01:44.8954342Z   show-progress: true
+2026-12-14T17:01:44.8954880Z   lfs: false
+2026-12-14T17:01:44.8955379Z   submodules: false
+2026-12-14T17:01:44.8955820Z   set-safe-directory: true
+2026-12-14T17:01:44.8956285Z   allow-unsafe-pr-checkout: false
+2026-12-14T17:01:44.8956993Z ##[endgroup]
+2026-12-14T17:01:47.8342953Z Syncing repository: zhengyuechushi/quark-dl-native
+2026-12-14T17:01:47.8344200Z ##[group]Getting Git version info
+2026-12-14T17:01:47.8344809Z Working directory is '/home/runner/work/quark-dl-native/quark-dl-native'
+2026-12-14T17:01:47.8345440Z [command]/usr/bin/git version
+2026-12-14T17:01:48.0537230Z git version 2.56.1
+2026-12-14T17:01:48.0559255Z ##[endgroup]
+2026-12-14T17:01:48.0572851Z Temporarily overriding HOME='/home/runner/work/_temp/f512cc5f-4b88-45ff-9f45-b0b51e9b2863' before making global git config changes
+2026-12-14T17:01:48.0573946Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-14T17:01:48.0578898Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/quark-dl-native/quark-dl-native
+2026-12-14T17:01:48.0627344Z Deleting the contents of '/home/runner/work/quark-dl-native/quark-dl-native'
+2026-12-14T17:01:48.0629928Z ##[group]Initializing the repository
+2026-12-14T17:01:48.0633790Z [command]/usr/bin/git init /home/runner/work/quark-dl-native/quark-dl-native
+2026-12-14T17:01:48.1803970Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-14T17:01:48.1804568Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-14T17:01:48.1805498Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-14T17:01:48.1805917Z hint: call:
+2026-12-14T17:01:48.1806154Z hint:
+2026-12-14T17:01:48.1806505Z hint: 	git config --global init.defaultBranch <name>
+2026-12-14T17:01:48.1806800Z hint:
+2026-12-14T17:01:48.1807191Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-14T17:01:48.1807615Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-14T17:01:48.1807945Z hint:
+2026-12-14T17:01:48.1808185Z hint: 	git branch -m <name>
+2026-12-14T17:01:48.1808432Z hint:
+2026-12-14T17:01:48.1808758Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-14T17:01:48.1815231Z Initialized empty Git repository in /home/runner/work/quark-dl-native/quark-dl-native/.git/
+2026-12-14T17:01:48.1823914Z [command]/usr/bin/git remote add origin https://github.com/zhengyuechushi/quark-dl-native
+2026-12-14T17:01:48.1876638Z ##[endgroup]
+2026-12-14T17:01:48.1877204Z ##[group]Disabling automatic garbage collection
+2026-12-14T17:01:48.1879124Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-14T17:01:48.1901948Z ##[endgroup]
+2026-12-14T17:01:48.1906942Z ##[group]Setting up auth
+2026-12-14T17:01:48.1907340Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-14T17:01:48.1932468Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-14T17:01:48.5020871Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-14T17:01:48.5046878Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-14T17:01:48.5196805Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-14T17:01:48.5224109Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-14T17:01:48.5374522Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-14T17:01:48.5402035Z ##[endgroup]
+2026-12-14T17:01:48.5402776Z ##[group]Fetching the repository
+2026-12-14T17:01:48.5414845Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +077f9bfd4b15ce41e551dcec6e55bae268ab7134:refs/remotes/origin/feat/baidu
+2026-12-14T17:01:48.9132256Z From https://github.com/zhengyuechushi/quark-dl-native
+2026-12-14T17:01:48.9132852Z  * [new ref]         077f9bfd4b15ce41e551dcec6e55bae268ab7134 -> origin/feat/baidu
+2026-12-14T17:01:48.9136606Z ##[endgroup]
+2026-12-14T17:01:48.9137167Z ##[group]Determining the checkout info
+2026-12-14T17:01:48.9139126Z ##[endgroup]
+2026-12-14T17:01:48.9144180Z [command]/usr/bin/git sparse-checkout disable
+2026-12-14T17:01:48.9203888Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-14T17:01:48.9226380Z ##[group]Checking out the ref
+2026-12-14T17:01:48.9237704Z [command]/usr/bin/git checkout --progress --force -B feat/baidu refs/remotes/origin/feat/baidu
+2026-12-14T17:01:48.9357874Z Switched to a new branch 'feat/baidu'
+2026-12-14T17:01:48.9365345Z branch 'feat/baidu' set up to track 'origin/feat/baidu'.
+2026-12-14T17:01:48.9368795Z ##[endgroup]
+2026-12-14T17:01:48.9400861Z [command]/usr/bin/git log -1 --format=%H
+2026-12-14T17:01:48.9418377Z 077f9bfd4b15ce41e551dcec6e55bae268ab7134
+2026-12-14T17:01:48.9587636Z ##[group]Run sudo apt-get update
+2026-12-14T17:01:48.9587992Z [36;1msudo apt-get update[0m
+2026-12-14T17:01:48.9588335Z [36;1msudo apt-get install -y libmicrohttpd-dev openssl[0m
+2026-12-14T17:01:49.6315444Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:01:49.6316028Z ##[endgroup]
+2026-12-14T17:01:49.7979676Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [152 B]
+2026-12-14T17:01:49.8206189Z Hit:2 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble InRelease
+2026-12-14T17:01:49.8250194Z Get:3 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates InRelease [126 kB]
+2026-12-14T17:01:49.8302666Z Get:4 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-backports InRelease [126 kB]
+2026-12-14T17:01:49.8696970Z Get:5 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security InRelease [126 kB]
+2026-12-14T17:01:49.8713864Z Get:6 https://packages.microsoft.com/ubuntu/24.04/prod noble InRelease [3600 B]
+2026-12-14T17:01:49.9739349Z Get:7 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages [1549 kB]
+2026-12-14T17:01:49.9995228Z Get:8 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main Translation-en [329 kB]
+2026-12-14T17:01:50.0049672Z Get:9 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages [1757 kB]
+2026-12-14T17:01:50.0208791Z Get:10 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/universe Translation-en [363 kB]
+2026-12-14T17:01:50.0267602Z Get:11 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/restricted amd64 Packages [2082 kB]
+2026-12-14T17:01:50.0377061Z Get:12 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/restricted Translation-en [471 kB]
+2026-12-14T17:01:50.0434507Z Get:13 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/multiverse amd64 Packages [50.7 kB]
+2026-12-14T17:01:50.0460410Z Get:14 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/multiverse Translation-en [14.9 kB]
+2026-12-14T17:01:50.0507718Z Get:15 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-backports/universe amd64 Packages [31.2 kB]
+2026-12-14T17:01:50.0540596Z Get:16 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security/main amd64 Packages [1312 kB]
+2026-12-14T17:01:50.0649260Z Get:17 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security/main Translation-en [259 kB]
+2026-12-14T17:01:50.0679355Z Get:18 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security/universe amd64 Packages [1291 kB]
+2026-12-14T17:01:50.0761947Z Get:19 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security/universe Translation-en [274 kB]
+2026-12-14T17:01:50.0812605Z Get:20 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security/restricted amd64 Packages [1979 kB]
+2026-12-14T17:01:50.0908773Z Get:21 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security/restricted Translation-en [451 kB]
+2026-12-14T17:01:50.0976163Z Get:22 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security/multiverse amd64 Packages [54.3 kB]
+2026-12-14T17:01:50.0990973Z Get:24 https://packages.microsoft.com/ubuntu/24.04/prod noble/main amd64 Packages [942 kB]
+2026-12-14T17:01:50.1005163Z Get:23 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-security/multiverse Translation-en [13.5 kB]
+2026-12-14T17:01:50.1185931Z Get:25 https://packages.microsoft.com/ubuntu/24.04/prod noble/main arm64 Packages [865 kB]
+2026-12-14T17:01:50.1321802Z Get:26 https://packages.microsoft.com/ubuntu/24.04/prod noble/main armhf Packages [12.7 kB]
+2026-12-14T17:02:04.4148368Z Fetched 14.5 MB in 1s (11.5 MB/s)
+2026-12-14T17:02:05.6888971Z Reading package lists...
+2026-12-14T17:02:05.7189293Z Reading package lists...
+2026-12-14T17:02:06.0023169Z Building dependency tree...
+2026-12-14T17:02:06.0027748Z Reading state information...
+2026-12-14T17:02:06.1570352Z The following additional packages will be installed:
+2026-12-14T17:02:06.1571311Z   libevent-2.1-7t64 libevent-core-2.1-7t64 libevent-pthreads-2.1-7t64
+2026-12-14T17:02:06.1572862Z   libgnutls-dane0t64 libgnutls-openssl27t64 libgnutls28-dev libidn2-dev
+2026-12-14T17:02:06.1573750Z   libmicrohttpd12t64 libp11-kit-dev libssl-dev libssl3t64 libtasn1-6-dev
+2026-12-14T17:02:06.1578305Z   libtasn1-doc libunbound8 nettle-dev
+2026-12-14T17:02:06.1584413Z Suggested packages:
+2026-12-14T17:02:06.1584778Z   dns-root-data gnutls-bin gnutls-doc p11-kit-doc libssl-doc
+2026-12-14T17:02:06.2543754Z The following NEW packages will be installed:
+2026-12-14T17:02:06.2544979Z   libevent-2.1-7t64 libgnutls-dane0t64 libgnutls-openssl27t64 libgnutls28-dev
+2026-12-14T17:02:06.2546394Z   libidn2-dev libmicrohttpd-dev libmicrohttpd12t64 libp11-kit-dev
+2026-12-14T17:02:06.2550063Z   libtasn1-6-dev libtasn1-doc libunbound8 nettle-dev
+2026-12-14T17:02:06.2555606Z The following packages will be upgraded:
+2026-12-14T17:02:06.2560124Z   libevent-core-2.1-7t64 libevent-pthreads-2.1-7t64 libssl-dev libssl3t64
+2026-12-14T17:02:06.2561418Z   openssl
+2026-12-14T17:02:06.2720937Z 5 upgraded, 12 newly installed, 0 to remove and 174 not upgraded.
+2026-12-14T17:02:06.2721607Z Need to get 9261 kB of archives.
+2026-12-14T17:02:06.2722135Z After this operation, 12.2 MB of additional disk space will be used.
+2026-12-14T17:02:06.2722547Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [152 B]
+2026-12-14T17:02:06.2868076Z Get:2 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libssl-dev amd64 3.0.13-0ubuntu3.18 [2410 kB]
+2026-12-14T17:02:06.3316844Z Get:3 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libssl3t64 amd64 3.0.13-0ubuntu3.18 [1945 kB]
+2026-12-14T17:02:06.3549300Z Get:4 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 openssl amd64 3.0.13-0ubuntu3.18 [1002 kB]
+2026-12-14T17:02:06.3666826Z Get:5 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libevent-2.1-7t64 amd64 2.1.12-stable-9ubuntu2.3 [145 kB]
+2026-12-14T17:02:06.3717786Z Get:6 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libevent-pthreads-2.1-7t64 amd64 2.1.12-stable-9ubuntu2.3 [7984 B]
+2026-12-14T17:02:06.3738589Z Get:7 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libevent-core-2.1-7t64 amd64 2.1.12-stable-9ubuntu2.3 [92.0 kB]
+2026-12-14T17:02:06.3765930Z Get:8 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libunbound8 amd64 1.19.2-1ubuntu3.12 [450 kB]
+2026-12-14T17:02:06.3833172Z Get:9 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libgnutls-dane0t64 amd64 3.8.3-1.1ubuntu3.6 [23.5 kB]
+2026-12-14T17:02:06.3854091Z Get:10 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libgnutls-openssl27t64 amd64 3.8.3-1.1ubuntu3.6 [23.8 kB]
+2026-12-14T17:02:06.3878021Z Get:11 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libidn2-dev amd64 2.3.7-2build1.1 [121 kB]
+2026-12-14T17:02:06.3917913Z Get:12 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libp11-kit-dev amd64 0.25.3-4ubuntu2.2 [22.7 kB]
+2026-12-14T17:02:06.3943693Z Get:13 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libtasn1-6-dev amd64 4.19.0-3ubuntu0.24.04.2 [90.8 kB]
+2026-12-14T17:02:06.3979876Z Get:14 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 nettle-dev amd64 3.9.1-2.2build1.1 [1154 kB]
+2026-12-14T17:02:06.4131715Z Get:15 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libgnutls28-dev amd64 3.8.3-1.1ubuntu3.6 [1058 kB]
+2026-12-14T17:02:06.4250728Z Get:16 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble/universe amd64 libmicrohttpd12t64 amd64 1.0.0-2.1ubuntu2 [107 kB]
+2026-12-14T17:02:06.4294030Z Get:17 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble/universe amd64 libmicrohttpd-dev amd64 1.0.0-2.1ubuntu2 [292 kB]
+2026-12-14T17:02:06.4363487Z Get:18 http://us-east-1.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libtasn1-doc all 4.19.0-3ubuntu0.24.04.2 [318 kB]
+2026-12-14T17:02:07.6510908Z Fetched 9261 kB in 0s (52.4 MB/s)
+2026-12-14T17:02:08.1971073Z (Reading database ... 
+2026-12-14T17:02:08.1971620Z (Reading database ... 5%
+2026-12-14T17:02:08.1972287Z (Reading database ... 10%
+2026-12-14T17:02:08.1972749Z (Reading database ... 15%
+2026-12-14T17:02:08.1973014Z (Reading database ... 20%
+2026-12-14T17:02:08.1973252Z (Reading database ... 25%
+2026-12-14T17:02:08.1973524Z (Reading database ... 30%
+2026-12-14T17:02:08.1973761Z (Reading database ... 35%
+2026-12-14T17:02:08.1974010Z (Reading database ... 40%
+2026-12-14T17:02:08.1974319Z (Reading database ... 45%
+2026-12-14T17:02:08.1974546Z (Reading database ... 50%
+2026-12-14T17:02:08.3177894Z (Reading database ... 55%
+2026-12-14T17:02:08.7417663Z (Reading database ... 60%
+2026-12-14T17:02:08.9031763Z (Reading database ... 65%
+2026-12-14T17:02:09.0590524Z (Reading database ... 70%
+2026-12-14T17:02:09.1210078Z (Reading database ... 75%
+2026-12-14T17:02:09.8108285Z (Reading database ... 80%
+2026-12-14T17:02:10.2148669Z (Reading database ... 85%
+2026-12-14T17:02:11.2013465Z (Reading database ... 90%
+2026-12-14T17:02:12.6479902Z (Reading database ... 95%
+2026-12-14T17:02:12.6480331Z (Reading database ... 100%
+2026-12-14T17:02:12.6480883Z (Reading database ... 216822 files and directories currently installed.)
+2026-12-14T17:02:12.6523257Z Preparing to unpack .../libssl-dev_3.0.13-0ubuntu3.18_amd64.deb ...
+2026-12-14T17:02:12.6548558Z Unpacking libssl-dev:amd64 (3.0.13-0ubuntu3.18) over (3.0.13-0ubuntu3.16) ...
+2026-12-14T17:02:12.8103758Z Preparing to unpack .../libssl3t64_3.0.13-0ubuntu3.18_amd64.deb ...
+2026-12-14T17:02:12.8439198Z Unpacking libssl3t64:amd64 (3.0.13-0ubuntu3.18) over (3.0.13-0ubuntu3.16) ...
+2026-12-14T17:02:12.8914502Z Setting up libssl3t64:amd64 (3.0.13-0ubuntu3.18) ...
+2026-12-14T17:02:12.9114708Z (Reading database ... 
+2026-12-14T17:02:12.9115159Z (Reading database ... 5%
+2026-12-14T17:02:12.9115468Z (Reading database ... 10%
+2026-12-14T17:02:12.9115797Z (Reading database ... 15%
+2026-12-14T17:02:12.9116045Z (Reading database ... 20%
+2026-12-14T17:02:12.9116358Z (Reading database ... 25%
+2026-12-14T17:02:12.9116647Z (Reading database ... 30%
+2026-12-14T17:02:12.9116952Z (Reading database ... 35%
+2026-12-14T17:02:12.9117277Z (Reading database ... 40%
+2026-12-14T17:02:12.9117593Z (Reading database ... 45%
+2026-12-14T17:02:12.9117887Z (Reading database ... 50%
+2026-12-14T17:02:12.9121797Z (Reading database ... 55%
+2026-12-14T17:02:12.9137597Z (Reading database ... 60%
+2026-12-14T17:02:12.9165690Z (Reading database ... 65%
+2026-12-14T17:02:12.9179788Z (Reading database ... 70%
+2026-12-14T17:02:12.9192943Z (Reading database ... 75%
+2026-12-14T17:02:12.9298693Z (Reading database ... 80%
+2026-12-14T17:02:12.9316634Z (Reading database ... 85%
+2026-12-14T17:02:12.9452297Z (Reading database ... 90%
+2026-12-14T17:02:12.9702612Z (Reading database ... 95%
+2026-12-14T17:02:12.9703015Z (Reading database ... 100%
+2026-12-14T17:02:12.9703359Z (Reading database ... 216822 files and directories currently installed.)
+2026-12-14T17:02:12.9739338Z Preparing to unpack .../00-openssl_3.0.13-0ubuntu3.18_amd64.deb ...
+2026-12-14T17:02:12.9752442Z Unpacking openssl (3.0.13-0ubuntu3.18) over (3.0.13-0ubuntu3.16) ...
+2026-12-14T17:02:13.1690197Z Selecting previously unselected package libevent-2.1-7t64:amd64.
+2026-12-14T17:02:13.1800491Z Preparing to unpack .../01-libevent-2.1-7t64_2.1.12-stable-9ubuntu2.3_amd64.deb ...
+2026-12-14T17:02:13.1804062Z Unpacking libevent-2.1-7t64:amd64 (2.1.12-stable-9ubuntu2.3) ...
+2026-12-14T17:02:13.2074964Z Preparing to unpack .../02-libevent-pthreads-2.1-7t64_2.1.12-stable-9ubuntu2.3_amd64.deb ...
+2026-12-14T17:02:13.2090852Z Unpacking libevent-pthreads-2.1-7t64:amd64 (2.1.12-stable-9ubuntu2.3) over (2.1.12-stable-9ubuntu2.2) ...
+2026-12-14T17:02:13.2348518Z Preparing to unpack .../03-libevent-core-2.1-7t64_2.1.12-stable-9ubuntu2.3_amd64.deb ...
+2026-12-14T17:02:13.2364039Z Unpacking libevent-core-2.1-7t64:amd64 (2.1.12-stable-9ubuntu2.3) over (2.1.12-stable-9ubuntu2.2) ...
+2026-12-14T17:02:13.2517873Z Selecting previously unselected package libunbound8:amd64.
+2026-12-14T17:02:13.2610353Z Preparing to unpack .../04-libunbound8_1.19.2-1ubuntu3.12_amd64.deb ...
+2026-12-14T17:02:13.2614390Z Unpacking libunbound8:amd64 (1.19.2-1ubuntu3.12) ...
+2026-12-14T17:02:13.3104697Z Selecting previously unselected package libgnutls-dane0t64:amd64.
+2026-12-14T17:02:13.3198508Z Preparing to unpack .../05-libgnutls-dane0t64_3.8.3-1.1ubuntu3.6_amd64.deb ...
+2026-12-14T17:02:13.3202204Z Unpacking libgnutls-dane0t64:amd64 (3.8.3-1.1ubuntu3.6) ...
+2026-12-14T17:02:13.3339706Z Selecting previously unselected package libgnutls-openssl27t64:amd64.
+2026-12-14T17:02:13.3431145Z Preparing to unpack .../06-libgnutls-openssl27t64_3.8.3-1.1ubuntu3.6_amd64.deb ...
+2026-12-14T17:02:13.3435799Z Unpacking libgnutls-openssl27t64:amd64 (3.8.3-1.1ubuntu3.6) ...
+2026-12-14T17:02:13.3568975Z Selecting previously unselected package libidn2-dev:amd64.
+2026-12-14T17:02:13.3663728Z Preparing to unpack .../07-libidn2-dev_2.3.7-2build1.1_amd64.deb ...
+2026-12-14T17:02:13.3667131Z Unpacking libidn2-dev:amd64 (2.3.7-2build1.1) ...
+2026-12-14T17:02:13.3873324Z Selecting previously unselected package libp11-kit-dev:amd64.
+2026-12-14T17:02:13.3963606Z Preparing to unpack .../08-libp11-kit-dev_0.25.3-4ubuntu2.2_amd64.deb ...
+2026-12-14T17:02:13.3967895Z Unpacking libp11-kit-dev:amd64 (0.25.3-4ubuntu2.2) ...
+2026-12-14T17:02:13.4103703Z Selecting previously unselected package libtasn1-6-dev:amd64.
+2026-12-14T17:02:13.4193349Z Preparing to unpack .../09-libtasn1-6-dev_4.19.0-3ubuntu0.24.04.2_amd64.deb ...
+2026-12-14T17:02:13.4197890Z Unpacking libtasn1-6-dev:amd64 (4.19.0-3ubuntu0.24.04.2) ...
+2026-12-14T17:02:13.4357218Z Selecting previously unselected package nettle-dev:amd64.
+2026-12-14T17:02:13.4446470Z Preparing to unpack .../10-nettle-dev_3.9.1-2.2build1.1_amd64.deb ...
+2026-12-14T17:02:13.4450110Z Unpacking nettle-dev:amd64 (3.9.1-2.2build1.1) ...
+2026-12-14T17:02:13.4715659Z Selecting previously unselected package libgnutls28-dev:amd64.
+2026-12-14T17:02:13.4806067Z Preparing to unpack .../11-libgnutls28-dev_3.8.3-1.1ubuntu3.6_amd64.deb ...
+2026-12-14T17:02:13.4811035Z Unpacking libgnutls28-dev:amd64 (3.8.3-1.1ubuntu3.6) ...
+2026-12-14T17:02:13.5109883Z Selecting previously unselected package libmicrohttpd12t64:amd64.
+2026-12-14T17:02:13.5200364Z Preparing to unpack .../12-libmicrohttpd12t64_1.0.0-2.1ubuntu2_amd64.deb ...
+2026-12-14T17:02:13.5204647Z Unpacking libmicrohttpd12t64:amd64 (1.0.0-2.1ubuntu2) ...
+2026-12-14T17:02:13.5347951Z Selecting previously unselected package libmicrohttpd-dev:amd64.
+2026-12-14T17:02:13.5438279Z Preparing to unpack .../13-libmicrohttpd-dev_1.0.0-2.1ubuntu2_amd64.deb ...
+2026-12-14T17:02:13.5442487Z Unpacking libmicrohttpd-dev:amd64 (1.0.0-2.1ubuntu2) ...
+2026-12-14T17:02:13.5602271Z Selecting previously unselected package libtasn1-doc.
+2026-12-14T17:02:13.5692196Z Preparing to unpack .../14-libtasn1-doc_4.19.0-3ubuntu0.24.04.2_all.deb ...
+2026-12-14T17:02:13.5696267Z Unpacking libtasn1-doc (4.19.0-3ubuntu0.24.04.2) ...
+2026-12-14T17:02:13.5963133Z Setting up libgnutls-openssl27t64:amd64 (3.8.3-1.1ubuntu3.6) ...
+2026-12-14T17:02:13.5979488Z Setting up nettle-dev:amd64 (3.9.1-2.2build1.1) ...
+2026-12-14T17:02:13.5990040Z Setting up libtasn1-doc (4.19.0-3ubuntu0.24.04.2) ...
+2026-12-14T17:02:13.6001796Z Setting up libevent-2.1-7t64:amd64 (2.1.12-stable-9ubuntu2.3) ...
+2026-12-14T17:02:13.6012535Z Setting up libunbound8:amd64 (1.19.2-1ubuntu3.12) ...
+2026-12-14T17:02:13.6022843Z Setting up libgnutls-dane0t64:amd64 (3.8.3-1.1ubuntu3.6) ...
+2026-12-14T17:02:13.6033888Z Setting up libssl-dev:amd64 (3.0.13-0ubuntu3.18) ...
+2026-12-14T17:02:13.6044807Z Setting up libidn2-dev:amd64 (2.3.7-2build1.1) ...
+2026-12-14T17:02:13.6054992Z Setting up libmicrohttpd12t64:amd64 (1.0.0-2.1ubuntu2) ...
+2026-12-14T17:02:13.6065703Z Setting up libevent-core-2.1-7t64:amd64 (2.1.12-stable-9ubuntu2.3) ...
+2026-12-14T17:02:13.6075034Z Setting up libtasn1-6-dev:amd64 (4.19.0-3ubuntu0.24.04.2) ...
+2026-12-14T17:02:13.6085257Z Setting up openssl (3.0.13-0ubuntu3.18) ...
+2026-12-14T17:02:13.6107749Z Setting up libp11-kit-dev:amd64 (0.25.3-4ubuntu2.2) ...
+2026-12-14T17:02:13.6117840Z Setting up libgnutls28-dev:amd64 (3.8.3-1.1ubuntu3.6) ...
+2026-12-14T17:02:13.6128028Z Setting up libevent-pthreads-2.1-7t64:amd64 (2.1.12-stable-9ubuntu2.3) ...
+2026-12-14T17:02:13.6137161Z Setting up libmicrohttpd-dev:amd64 (1.0.0-2.1ubuntu2) ...
+2026-12-14T17:02:13.6150185Z Processing triggers for libc-bin (2.39-0ubuntu8.12) ...
+2026-12-14T17:02:19.5230778Z Processing triggers for man-db (2.12.0-4build2) ...
+2026-12-14T17:02:19.5251874Z Not building database; man-db/auto-update is not 'true'.
+2026-12-14T17:02:19.5260937Z Processing triggers for install-info (7.1-3build2) ...
+2026-12-14T17:02:20.5972347Z 
+2026-12-14T17:02:20.5973264Z Running kernel seems to be up-to-date.
+2026-12-14T17:02:20.5973594Z 
+2026-12-14T17:02:20.5973696Z Restarting services...
+2026-12-14T17:02:20.6255276Z  /etc/needrestart/restart.d/systemd-manager
+2026-12-14T17:02:20.7964125Z  systemctl restart packagekit.service php8.3-fpm.service systemd-journald.service systemd-networkd.service systemd-resolved.service systemd-udevd.service udisks2.service
+2026-12-14T17:02:20.9008990Z 
+2026-12-14T17:02:20.9012917Z Service restarts being deferred:
+2026-12-14T17:02:20.9013626Z  systemctl restart hosted-compute-agent.service
+2026-12-14T17:02:20.9014280Z  systemctl restart systemd-logind.service
+2026-12-14T17:02:20.9014630Z 
+2026-12-14T17:02:20.9014938Z No containers need to be restarted.
+2026-12-14T17:02:20.9015165Z 
+2026-12-14T17:02:20.9015443Z User sessions running outdated binaries:
+2026-12-14T17:02:20.9015919Z  runner @ user manager service: systemd[1119]
+2026-12-14T17:02:20.9082334Z 
+2026-12-14T17:02:20.9083286Z No VM guests are running outdated hypervisor (qemu) binaries on this host.
+2026-12-14T17:02:21.8188155Z ##[group]Run MBEDTLS_PREFIX="$HOME/mbedtls" MBEDTLS_CC=cc MBEDTLS_AR=ar \
+2026-12-14T17:02:21.8188682Z [36;1mMBEDTLS_PREFIX="$HOME/mbedtls" MBEDTLS_CC=cc MBEDTLS_AR=ar \[0m
+2026-12-14T17:02:21.8189088Z [36;1m  MBEDTLS_RANLIB=ranlib bash install-mbedtls.sh[0m
+2026-12-14T17:02:21.8189390Z [36;1mls -l "$HOME/mbedtls/lib"[0m
+2026-12-14T17:02:21.8217373Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:21.8218032Z ##[endgroup]
+2026-12-14T17:02:21.8292170Z fetching mbedTLS 2.28.8
+2026-12-14T17:02:22.7427610Z building with cc (4 jobs)
+2026-12-14T17:02:22.7907879Z make: Entering directory '/tmp/mbedtls-build/mbedtls-2.28.8'
+2026-12-14T17:02:22.7914478Z make[1]: Entering directory '/tmp/mbedtls-build/mbedtls-2.28.8/library'
+2026-12-14T17:02:22.7933680Z   CC    aes.c
+2026-12-14T17:02:22.7934670Z   CC    aesni.c
+2026-12-14T17:02:22.7936644Z   CC    arc4.c
+2026-12-14T17:02:22.7938717Z   CC    aria.c
+2026-12-14T17:02:23.8767550Z   CC    asn1parse.c
+2026-12-14T17:02:24.1582867Z   CC    asn1write.c
+2026-12-14T17:02:24.1935687Z   CC    base64.c
+2026-12-14T17:02:24.1992500Z   CC    bignum.c
+2026-12-14T17:02:24.2657741Z   CC    blowfish.c
+2026-12-14T17:02:24.2782186Z   CC    camellia.c
+2026-12-14T17:02:24.3492926Z   CC    ccm.c
+2026-12-14T17:02:24.3984203Z   CC    chacha20.c
+2026-12-14T17:02:24.4572755Z   CC    chachapoly.c
+2026-12-14T17:02:24.4912609Z   CC    cipher.c
+2026-12-14T17:02:24.5254197Z   CC    cipher_wrap.c
+2026-12-14T17:02:24.5316573Z   CC    cmac.c
+2026-12-14T17:02:24.5447060Z   CC    constant_time.c
+2026-12-14T17:02:24.6252925Z   CC    ctr_drbg.c
+2026-12-14T17:02:24.6752812Z   CC    des.c
+2026-12-14T17:02:24.6787787Z   CC    dhm.c
+2026-12-14T17:02:24.7404820Z   CC    ecdh.c
+2026-12-14T17:02:24.7502305Z   CC    ecdsa.c
+2026-12-14T17:02:24.7902719Z   CC    ecjpake.c
+2026-12-14T17:02:24.8022419Z   CC    ecp.c
+2026-12-14T17:02:24.8032177Z   CC    ecp_curves.c
+2026-12-14T17:02:24.8502521Z   CC    entropy.c
+2026-12-14T17:02:24.8942547Z   CC    entropy_poll.c
+2026-12-14T17:02:24.9371787Z   CC    error.c
+2026-12-14T17:02:24.9994977Z   CC    gcm.c
+2026-12-14T17:02:25.1002977Z   CC    havege.c
+2026-12-14T17:02:25.1132478Z   CC    hkdf.c
+2026-12-14T17:02:25.1150899Z   CC    hmac_drbg.c
+2026-12-14T17:02:25.1170233Z   CC    md.c
+2026-12-14T17:02:25.1582015Z   CC    md2.c
+2026-12-14T17:02:25.1702107Z   CC    md4.c
+2026-12-14T17:02:25.1822033Z   CC    md5.c
+2026-12-14T17:02:25.2152202Z   CC    memory_buffer_alloc.c
+2026-12-14T17:02:25.2237384Z   CC    mps_reader.c
+2026-12-14T17:02:25.2262105Z   CC    mps_trace.c
+2026-12-14T17:02:25.2291906Z   CC    nist_kw.c
+2026-12-14T17:02:25.2329303Z   CC    oid.c
+2026-12-14T17:02:25.2389140Z   CC    padlock.c
+2026-12-14T17:02:25.2420846Z   CC    pem.c
+2026-12-14T17:02:25.2541803Z   CC    pk.c
+2026-12-14T17:02:25.3089546Z   CC    pk_wrap.c
+2026-12-14T17:02:25.3322276Z   CC    pkcs12.c
+2026-12-14T17:02:25.3452191Z   CC    pkcs5.c
+2026-12-14T17:02:25.3502127Z   CC    pkparse.c
+2026-12-14T17:02:25.3978248Z   CC    pkwrite.c
+2026-12-14T17:02:25.4272384Z   CC    platform.c
+2026-12-14T17:02:25.4367423Z   CC    platform_util.c
+2026-12-14T17:02:25.4552302Z   CC    poly1305.c
+2026-12-14T17:02:25.4677388Z   CC    psa_crypto.c
+2026-12-14T17:02:25.4932171Z   CC    psa_crypto_aead.c
+2026-12-14T17:02:25.5472421Z   CC    psa_crypto_cipher.c
+2026-12-14T17:02:25.5502344Z   CC    psa_crypto_client.c
+2026-12-14T17:02:25.5657961Z   CC    psa_crypto_driver_wrappers.c
+2026-12-14T17:02:25.5892173Z   CC    psa_crypto_ecp.c
+2026-12-14T17:02:25.6462064Z   CC    psa_crypto_hash.c
+2026-12-14T17:02:25.6602355Z   CC    psa_crypto_mac.c
+2026-12-14T17:02:25.6802177Z   CC    psa_crypto_rsa.c
+2026-12-14T17:02:25.7139622Z   CC    psa_crypto_se.c
+2026-12-14T17:02:25.7297462Z   CC    psa_crypto_slot_management.c
+2026-12-14T17:02:25.7522059Z   CC    psa_crypto_storage.c
+2026-12-14T17:02:25.7762076Z   CC    psa_its_file.c
+2026-12-14T17:02:25.8197760Z   CC    ripemd160.c
+2026-12-14T17:02:25.8247955Z   CC    rsa.c
+2026-12-14T17:02:25.8328673Z   CC    rsa_internal.c
+2026-12-14T17:02:25.9131206Z   CC    sha1.c
+2026-12-14T17:02:26.0518075Z   CC    sha256.c
+2026-12-14T17:02:26.1202712Z   CC    sha512.c
+2026-12-14T17:02:26.1812532Z   CC    threading.c
+2026-12-14T17:02:26.1932391Z   CC    timing.c
+2026-12-14T17:02:26.2431251Z   CC    version.c
+2026-12-14T17:02:26.2622340Z   CC    version_features.c
+2026-12-14T17:02:26.2637412Z   CC    xtea.c
+2026-12-14T17:02:26.2782232Z   CC    ../3rdparty/everest/library/everest.c
+2026-12-14T17:02:26.2842140Z   CC    ../3rdparty/everest/library/x25519.c
+2026-12-14T17:02:26.2952164Z   CC    ../3rdparty/everest/library/Hacl_Curve25519_joined.c
+2026-12-14T17:02:26.2992089Z   CC    certs.c
+2026-12-14T17:02:26.3082748Z   CC    pkcs11.c
+2026-12-14T17:02:26.3112087Z   CC    x509.c
+2026-12-14T17:02:26.3189294Z   CC    x509_create.c
+2026-12-14T17:02:26.3208819Z   CC    x509_crl.c
+2026-12-14T17:02:26.3312168Z   CC    x509_crt.c
+2026-12-14T17:02:26.3952489Z   CC    x509_csr.c
+2026-12-14T17:02:26.4372633Z   CC    x509write_crt.c
+2026-12-14T17:02:26.4742451Z   CC    x509write_csr.c
+2026-12-14T17:02:26.4895949Z   CC    debug.c
+2026-12-14T17:02:26.5412367Z   CC    net_sockets.c
+2026-12-14T17:02:26.5507808Z   CC    ssl_cache.c
+2026-12-14T17:02:26.5962421Z   CC    ssl_ciphersuites.c
+2026-12-14T17:02:26.6152456Z   CC    ssl_cli.c
+2026-12-14T17:02:26.6542267Z   CC    ssl_cookie.c
+2026-12-14T17:02:26.6647745Z   CC    ssl_msg.c
+2026-12-14T17:02:26.7142540Z   CC    ssl_srv.c
+2026-12-14T17:02:26.7462529Z   CC    ssl_ticket.c
+2026-12-14T17:02:26.8177988Z   CC    ssl_tls.c
+2026-12-14T17:02:27.0422654Z   CC    ssl_tls13_keys.c
+2026-12-14T17:02:27.0553832Z   AR    libmbedcrypto.a
+2026-12-14T17:02:27.2021984Z   AR    libmbedx509.a
+2026-12-14T17:02:27.3512369Z   AR    libmbedtls.a
+2026-12-14T17:02:36.6724560Z make[1]: Leaving directory '/tmp/mbedtls-build/mbedtls-2.28.8/library'
+2026-12-14T17:02:36.6725360Z make: Leaving directory '/tmp/mbedtls-build/mbedtls-2.28.8'
+2026-12-14T17:02:36.6780388Z mbedTLS 2.28.8 installed in /home/runner/mbedtls
+2026-12-14T17:02:36.6791607Z total 1264
+2026-12-14T17:02:36.6792041Z -rw-r--r-- 1 runner runner 818106 Dec 14 17:02 libmbedcrypto.a
+2026-12-14T17:02:36.6792564Z -rw-r--r-- 1 runner runner 308042 Dec 14 17:02 libmbedtls.a
+2026-12-14T17:02:36.6793051Z -rw-r--r-- 1 runner runner 163016 Dec 14 17:02 libmbedx509.a
+2026-12-14T17:02:36.6823901Z ##[group]Run make linux BUILD_ID=smoke TLS_PREFIX="$HOME/mbedtls"
+2026-12-14T17:02:36.6824312Z [36;1mmake linux BUILD_ID=smoke TLS_PREFIX="$HOME/mbedtls"[0m
+2026-12-14T17:02:36.6852398Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:36.6852687Z ##[endgroup]
+2026-12-14T17:02:36.6942778Z mkdir -p gen
+2026-12-14T17:02:36.6949010Z python3 gen-asset-module.py --path index.html assets/index.html > gen/index.html.c
+2026-12-14T17:02:36.7309098Z python3 gen-asset-module.py --path qrcode.js assets/qrcode.js > gen/qrcode.js.c
+2026-12-14T17:02:36.7587746Z python3 gen-ca-module.py assets/ca.pem -o gen/ca_bundle.c
+2026-12-14T17:02:36.7842713Z assets/ca.pem: 118 certificates
+2026-12-14T17:02:36.7877419Z cc -O1 -g -Wall -Werror -Wno-format-truncation -Isrc -DAPP_VERSION=\"0.13.2\" -DBUILD_ID=\"smoke\" -DTITLE_ID=\"QDLK85200\" `pkg-config libmicrohttpd --cflags` -I/home/runner/mbedtls/include -DQDL_TLS -o quark-dl-linux src/main.c src/websrv.c src/api.c src/kern.c src/asset.c src/notify.c src/net.c src/httpc.c src/dl.c src/json.c src/cookie.c src/quark.c src/baidu.c src/bdqrb.c src/boot.c src/shell.c src/launcher.c gen/index.html.c gen/qrcode.js.c gen/ca_bundle.c `pkg-config libmicrohttpd --libs` -pthread -L/home/runner/mbedtls/lib -lmbedtls -lmbedx509 -lmbedcrypto
+2026-12-14T17:02:38.7359008Z ##[group]Run set -e
+2026-12-14T17:02:38.7359302Z [36;1mset -e[0m
+2026-12-14T17:02:38.7359575Z [36;1mif grep -n "quark_load(&s)" src/api.c; then[0m
+2026-12-14T17:02:38.7359981Z [36;1m  echo "a handler loads the session without publishing it"[0m
+2026-12-14T17:02:38.7360319Z [36;1m  exit 1[0m
+2026-12-14T17:02:38.7360542Z [36;1mfi[0m
+2026-12-14T17:02:38.7360774Z [36;1mgrep -q "session_load(&s)" src/api.c[0m
+2026-12-14T17:02:38.7361083Z [36;1mgrep -q "quark_download_cookie" src/dl.c[0m
+2026-12-14T17:02:38.7361582Z [36;1mgrep -q "dl_set_cookie" src/dl.c[0m
+2026-12-14T17:02:38.7361865Z [36;1mgrep -q "quark_direct_fresh" src/dl.c[0m
+2026-12-14T17:02:38.7362170Z [36;1mecho ok[0m
+2026-12-14T17:02:38.7389842Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.7390144Z ##[endgroup]
+2026-12-14T17:02:38.7479109Z ok
+2026-12-14T17:02:38.7503876Z ##[group]Run set -e
+2026-12-14T17:02:38.7504166Z [36;1mset -e[0m
+2026-12-14T17:02:38.7504472Z [36;1m# call() gains a client_ua flag and the two direct-link call sites[0m
+2026-12-14T17:02:38.7504906Z [36;1m# (quark_direct and dl_fetch) must pass 1 as its final argument.[0m
+2026-12-14T17:02:38.7505253Z [36;1mgrep -q "int client_ua" src/quark.c[0m
+2026-12-14T17:02:38.7505561Z [36;1mn=$(grep -c 'errcap, 1)' src/quark.c)[0m
+2026-12-14T17:02:38.7505849Z [36;1mtest "$n" = "2"[0m
+2026-12-14T17:02:38.7506070Z [36;1mecho ok[0m
+2026-12-14T17:02:38.7529211Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.7529536Z ##[endgroup]
+2026-12-14T17:02:38.7587722Z ok
+2026-12-14T17:02:38.7612011Z ##[group]Run set -e
+2026-12-14T17:02:38.7612327Z [36;1mset -e[0m
+2026-12-14T17:02:38.7612603Z [36;1mgrep -q "int dl_pause(int id, int src)" src/dl.h[0m
+2026-12-14T17:02:38.7613013Z [36;1mgrep -q "int dl_resume(int id, int src)" src/dl.h[0m
+2026-12-14T17:02:38.7613383Z [36;1mgrep -q "int dl_cancel(int id, int src)" src/dl.h[0m
+2026-12-14T17:02:38.7613704Z [36;1mgrep -q "DL_PAUSED" src/dl.h[0m
+2026-12-14T17:02:38.7614000Z [36;1mgrep -q "unlink(part)" src/dl.c[0m
+2026-12-14T17:02:38.7614308Z [36;1mgrep -q '"/api/dl/pause"' src/api.c[0m
+2026-12-14T17:02:38.7614791Z [36;1mgrep -q '"/api/dl/resume"' src/api.c[0m
+2026-12-14T17:02:38.7615150Z [36;1mgrep -q "int dl_set_limit(int src, int n)" src/dl.h[0m
+2026-12-14T17:02:38.7615475Z [36;1mecho ok[0m
+2026-12-14T17:02:38.7636501Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.7636793Z ##[endgroup]
+2026-12-14T17:02:38.7734807Z ok
+2026-12-14T17:02:38.7757800Z ##[group]Run set -e
+2026-12-14T17:02:38.7758068Z [36;1mset -e[0m
+2026-12-14T17:02:38.7758364Z [36;1mgrep -q "unsigned char body\[256 \* 1024\]" src/httpc.c[0m
+2026-12-14T17:02:38.7758735Z [36;1mgrep -q "r.cap = sizeof(sc->body)" src/httpc.c[0m
+2026-12-14T17:02:38.7759040Z [36;1mgrep -q "while(got < len)" src/net.c[0m
+2026-12-14T17:02:38.7759337Z [36;1mgrep -q "got += (size_t)rc" src/net.c[0m
+2026-12-14T17:02:38.7759614Z [36;1mgrep -q "SO_RCVBUF" src/net.c[0m
+2026-12-14T17:02:38.7759893Z [36;1mgrep -q "1024 \* 1024" src/net.c[0m
+2026-12-14T17:02:38.7760197Z [36;1mecho ok[0m
+2026-12-14T17:02:38.7780140Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.7780435Z ##[endgroup]
+2026-12-14T17:02:38.7862905Z ok
+2026-12-14T17:02:38.7885522Z ##[group]Run set -e
+2026-12-14T17:02:38.7885780Z [36;1mset -e[0m
+2026-12-14T17:02:38.7886135Z [36;1mgrep -q "SEG_BYTES" src/dl.h[0m
+2026-12-14T17:02:38.7886403Z [36;1mgrep -q "SEG_CONNS" src/dl.h[0m
+2026-12-14T17:02:38.7886673Z [36;1mgrep -q "SEG_MIN_BYTES" src/dl.h[0m
+2026-12-14T17:02:38.7886958Z [36;1mgrep -q "dl_segmented" src/dl.c[0m
+2026-12-14T17:02:38.7887237Z [36;1mgrep -q "dl_probe_total" src/dl.c[0m
+2026-12-14T17:02:38.7887550Z [36;1mgrep -q "range_end" src/httpc.h[0m
+2026-12-14T17:02:38.7887841Z [36;1mgrep -q "pwrite(r->fd, p, len" src/dl.c[0m
+2026-12-14T17:02:38.7888186Z [36;1mgrep -q "Range: bytes=%lld-%lld" src/httpc.c[0m
+2026-12-14T17:02:38.7888480Z [36;1mecho ok[0m
+2026-12-14T17:02:38.7908149Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.7908422Z ##[endgroup]
+2026-12-14T17:02:38.8004324Z ok
+2026-12-14T17:02:38.8026128Z ##[group]Run set -e
+2026-12-14T17:02:38.8026541Z [36;1mset -e[0m
+2026-12-14T17:02:38.8026809Z [36;1mgrep -q "char fid\[QUARK_FID_MAX\]" src/dl.c[0m
+2026-12-14T17:02:38.8027175Z [36;1mgrep -q "quark_direct_fresh" src/quark.c[0m
+2026-12-14T17:02:38.8027527Z [36;1mgrep -q "pthread_mutex_lock(&g_call_lock)" src/quark.c[0m
+2026-12-14T17:02:38.8027874Z [36;1mgrep -q "quark_direct_fresh(t->fid" src/dl.c[0m
+2026-12-14T17:02:38.8028246Z [36;1m# the add handler queues by fid, never pre-resolves the whole folder[0m
+2026-12-14T17:02:38.8028637Z [36;1mgrep -q "dl_add(NULL, arr\[i\].fid" src/api.c[0m
+2026-12-14T17:02:38.8028993Z [36;1m# the persisted queue carries the fid field[0m
+2026-12-14T17:02:38.8029293Z [36;1mgrep -q "t->fid, t->url" src/dl.c[0m
+2026-12-14T17:02:38.8029556Z [36;1mecho ok[0m
+2026-12-14T17:02:38.8049130Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.8049486Z ##[endgroup]
+2026-12-14T17:02:38.8133937Z ok
+2026-12-14T17:02:38.8157700Z ##[group]Run set -e
+2026-12-14T17:02:38.8158024Z [36;1mset -e[0m
+2026-12-14T17:02:38.8158356Z [36;1mgrep -q "src/launcher.c" Makefile[0m
+2026-12-14T17:02:38.8158686Z [36;1mgrep -q 'LAUNCH_DIR "/sce_sys"' src/launcher.c[0m
+2026-12-14T17:02:38.8159034Z [36;1mgrep -q "libSceAppInstUtil.sprx" src/launcher.c[0m
+2026-12-14T17:02:38.8159366Z [36;1mgrep -q "Wudg3Xe3heE" src/launcher.c[0m
+2026-12-14T17:02:38.8159756Z [36;1mgrep -q "sceAppInstUtilInitialize" src/launcher.c[0m
+2026-12-14T17:02:38.8160118Z [36;1mgrep -q "assets/param.json" src/launcher.c[0m
+2026-12-14T17:02:38.8160455Z [36;1mgrep -q "assets/icon0.png" src/launcher.c[0m
+2026-12-14T17:02:38.8160786Z [36;1mgrep -q '^TITLE_ID    := QDLK85200' Makefile[0m
+2026-12-14T17:02:38.8161101Z [36;1mgrep -q '"titleId": "QDLK85200"' assets/param.json[0m
+2026-12-14T17:02:38.8161816Z [36;1mgrep -q '"deeplinkUri": "http://127.0.0.1:8520/"' assets/param.json[0m
+2026-12-14T17:02:38.8162188Z [36;1m[0m
+2026-12-14T17:02:38.8162577Z [36;1m# 0.12.0 把注册同步放在 websrv_listen() 之前，真机上的结果是整个[0m
+2026-12-14T17:02:38.8162904Z [36;1m# payload 都没起来：没有通知、8520 不通。安装器是系统调用，可能几十[0m
+2026-12-14T17:02:38.8163191Z [36;1m# 秒不返回，所以只能跑在后台线程里，而且要排在"端口是多少"之后。[0m
+2026-12-14T17:02:38.8163537Z [36;1mgrep -q "pthread_create" src/launcher.c[0m
+2026-12-14T17:02:38.8163876Z [36;1mgrep -q "PTHREAD_CREATE_DETACHED" src/launcher.c[0m
+2026-12-14T17:02:38.8164236Z [36;1mgrep -q "launcher_start(port)" src/main.c[0m
+2026-12-14T17:02:38.8164548Z [36;1mgrep -q "launcher_serve_icon()" src/main.c[0m
+2026-12-14T17:02:38.8164906Z [36;1m! grep -q "launcher_install_if_needed" src/main.c src/launcher.c[0m
+2026-12-14T17:02:38.8165248Z [36;1m[0m
+2026-12-14T17:02:38.8165557Z [36;1m# The serving path, in order: bind the port, tell the user, register[0m
+2026-12-14T17:02:38.8166020Z [36;1m# the icon off-thread, then serve. Nothing blocking may sit between[0m
+2026-12-14T17:02:38.8166388Z [36;1m# the port being chosen and websrv_listen.[0m
+2026-12-14T17:02:38.8166799Z [36;1mawk '/api_set_port\(port\)/,/websrv_listen\(port\)/' src/main.c > /tmp/serve_path.c[0m
+2026-12-14T17:02:38.8167211Z [36;1mgrep -q "notify_user" /tmp/serve_path.c[0m
+2026-12-14T17:02:38.8167556Z [36;1mgrep -q "launcher_start(port)" /tmp/serve_path.c[0m
+2026-12-14T17:02:38.8167943Z [36;1mN=$(grep -n "notify_user" /tmp/serve_path.c | head -1 | cut -d: -f1)[0m
+2026-12-14T17:02:38.8168466Z [36;1mL=$(grep -n "launcher_start(port)" /tmp/serve_path.c | cut -d: -f1)[0m
+2026-12-14T17:02:38.8168979Z [36;1mtest "$N" -lt "$L" || { echo "notification must precede the launcher"; exit 1; }[0m
+2026-12-14T17:02:38.8169357Z [36;1mecho ok[0m
+2026-12-14T17:02:38.8189058Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.8189333Z ##[endgroup]
+2026-12-14T17:02:38.8395317Z ok
+2026-12-14T17:02:38.8418479Z ##[group]Run set -e
+2026-12-14T17:02:38.8418734Z [36;1mset -e[0m
+2026-12-14T17:02:38.8419053Z [36;1mgrep -q '#define DL_DEFAULT_DIR "/data/homebrew/Pandownload"' src/dl.h[0m
+2026-12-14T17:02:38.8419476Z [36;1mgrep -q '#define DL_LEGACY_DIR "/data/homebrew"' src/dl.h[0m
+2026-12-14T17:02:38.8419815Z [36;1m# 老 settings.txt 里恰好等于旧默认值的要迁移；用户自己填过的目录不动。[0m
+2026-12-14T17:02:38.8420349Z [36;1mgrep -q 'strcmp(v, DL_LEGACY_DIR)' src/dl.c[0m
+2026-12-14T17:02:38.8420633Z [36;1m# 迁移结果要落盘，否则每次启动都得再算一遍。[0m
+2026-12-14T17:02:38.8420931Z [36;1mgrep -q '^  save_settings();' src/dl.c[0m
+2026-12-14T17:02:38.8421236Z [36;1m# 页面上不能再出现旧的默认值（新的那个是它的子目录，所以要比全串）。[0m
+2026-12-14T17:02:38.8421895Z [36;1m! grep -q "placeholder=\"/data/homebrew\"" assets/index.html[0m
+2026-12-14T17:02:38.8422344Z [36;1m! grep -q "'/data/homebrew'" assets/index.html[0m
+2026-12-14T17:02:38.8422672Z [36;1mgrep -q '/data/homebrew/Pandownload' assets/index.html[0m
+2026-12-14T17:02:38.8422970Z [36;1mecho ok[0m
+2026-12-14T17:02:38.8443515Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.8443799Z ##[endgroup]
+2026-12-14T17:02:38.8533015Z ok
+2026-12-14T17:02:38.8555367Z ##[group]Run set -e
+2026-12-14T17:02:38.8555630Z [36;1mset -e[0m
+2026-12-14T17:02:38.8555866Z [36;1m! grep -q 'access(dir, W_OK)' src/dl.c[0m
+2026-12-14T17:02:38.8556224Z [36;1mgrep -q 'dir_writable(dir, &why)' src/dl.c[0m
+2026-12-14T17:02:38.8556548Z [36;1mgrep -q 'O_WRONLY | O_CREAT | O_EXCL' src/dl.c[0m
+2026-12-14T17:02:38.8556859Z [36;1mgrep -q 'chmod(dir, 0777)' src/dl.c[0m
+2026-12-14T17:02:38.8557195Z [36;1mgrep -q 'fchmod(fd, 0777)' src/dl.c[0m
+2026-12-14T17:02:38.8557469Z [36;1mgrep -q 'mkdir(tmp, 0777)' src/dl.c[0m
+2026-12-14T17:02:38.8557776Z [36;1mecho ok[0m
+2026-12-14T17:02:38.8577531Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.8577801Z ##[endgroup]
+2026-12-14T17:02:38.8660264Z ok
+2026-12-14T17:02:38.8682678Z ##[group]Run node tools/test-page.mjs
+2026-12-14T17:02:38.8683052Z [36;1mnode tools/test-page.mjs[0m
+2026-12-14T17:02:38.8702414Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:38.8702688Z ##[endgroup]
+2026-12-14T17:02:42.8692044Z 列表渲染
+2026-12-14T17:02:42.8692532Z   ok   三条记录都渲染出来
+2026-12-14T17:02:42.8692904Z   ok   第一行有复选框和文件名
+2026-12-14T17:02:42.8693195Z   ok   未选中时行没有高亮
+2026-12-14T17:02:42.8693307Z 
+2026-12-14T17:02:42.8693452Z 未勾选就点「加入下载队列」
+2026-12-14T17:02:42.8693810Z   ok   提示元素在网盘卡里（不是账号卡的 qMsg）
+2026-12-14T17:02:42.8694867Z   ok   立刻给出可见提示
+2026-12-14T17:02:42.8695258Z   ok   提示是显示状态
+2026-12-14T17:02:42.8695719Z   ok   提示用错误色
+2026-12-14T17:02:42.8699448Z   ok   没有发请求
+2026-12-14T17:02:42.8699683Z 
+2026-12-14T17:02:42.8699850Z 勾选一行（点整行，不是点小方框）
+2026-12-14T17:02:42.8700289Z   ok   复选框被勾上
+2026-12-14T17:02:42.8700580Z   ok   行有高亮
+2026-12-14T17:02:42.8700897Z   ok   已选 1 项
+2026-12-14T17:02:42.8701254Z   ok   已选数量变色
+2026-12-14T17:02:42.8701593Z 
+2026-12-14T17:02:42.8701932Z 目录行：整行只做勾选，进目录另有按钮
+2026-12-14T17:02:42.8702248Z   ok   目录行右边有「进入」按钮
+2026-12-14T17:02:42.8702576Z   ok   目录名后面不带斜杠
+2026-12-14T17:02:42.8702934Z   ok   点目录名只是勾选它（不再进去）
+2026-12-14T17:02:42.8703266Z   ok   点名字没有顺手列一次目录
+2026-12-14T17:02:42.8703651Z   ok   勾上目录是在原有勾选上追加（这里 f1 + 目录 = 2）
+2026-12-14T17:02:42.8704071Z   ok   取消勾选后回到 1 项
+2026-12-14T17:02:42.8704221Z 
+2026-12-14T17:02:42.8704379Z 勾选后点「加入下载队列」
+2026-12-14T17:02:42.8704714Z   ok   按钮被禁用
+2026-12-14T17:02:42.8705047Z   ok   按钮显示进度而不是静止
+2026-12-14T17:02:42.8705371Z   ok   请求发到了 /api/quark/add
+2026-12-14T17:02:42.8705765Z   ok   items 带上了勾选的文件 id
+2026-12-14T17:02:42.8706145Z   ok   items 带上了 d/f 标记
+2026-12-14T17:02:42.8706491Z   ok   请求里带了保存目录
+2026-12-14T17:02:42.8707288Z   ok   等待时也告诉用户在干什么
+2026-12-14T17:02:42.8707607Z   ok   按钮恢复原样
+2026-12-14T17:02:42.8707970Z   ok   结果写在按钮旁边
+2026-12-14T17:02:42.8708272Z   ok   成功用绿色
+2026-12-14T17:02:42.8708570Z   ok   勾选被清空
+2026-12-14T17:02:42.8708731Z 
+2026-12-14T17:02:42.8708840Z 后端一个都没换到直链
+2026-12-14T17:02:42.8709090Z   ok   第二次请求已发出
+2026-12-14T17:02:42.8709334Z   ok   失败原因显示出来
+2026-12-14T17:02:42.8709562Z   ok   失败用错误色
+2026-12-14T17:02:42.8709795Z   ok   失败后按钮可用
+2026-12-14T17:02:42.8709952Z 
+2026-12-14T17:02:42.8710073Z 网络层直接失败
+2026-12-14T17:02:42.8727150Z   ok   HTTP 错误也说得出来
+2026-12-14T17:02:42.8727610Z   ok   并且带上了耗时
+2026-12-14T17:02:42.8727760Z 
+2026-12-14T17:02:42.8727929Z 队列按顶层文件夹分组
+2026-12-14T17:02:42.8743797Z   ok   两个文件夹分组
+2026-12-14T17:02:42.8744274Z   ok   第一个分组标题是「剧集」
+2026-12-14T17:02:42.8744620Z   ok   分组计数是 done/总数
+2026-12-14T17:02:42.8744982Z   ok   裸文件仍平铺
+2026-12-14T17:02:42.8745372Z   ok   分组默认折叠
+2026-12-14T17:02:42.8745761Z   ok   点击后展开
+2026-12-14T17:02:42.8746118Z   ok   刷新后展开态保持
+2026-12-14T17:02:42.8746471Z   ok   刷新后再点收起
+2026-12-14T17:02:42.8746604Z 
+2026-12-14T17:02:42.8746840Z 勾选文件夹时，文件夹名作为 d 标记一起发出
+2026-12-14T17:02:42.8747169Z   ok   只勾选了文件夹一行
+2026-12-14T17:02:42.8747526Z   ok   文件夹请求发到了 /api/quark/add
+2026-12-14T17:02:42.8747969Z   ok   items 把文件夹 id 和 d 标记一起发出
+2026-12-14T17:02:42.8748388Z   ok   items 把文件夹名当第二段发出
+2026-12-14T17:02:42.8748583Z 
+2026-12-14T17:02:42.8748804Z 暂停/继续/取消 与 速度显示
+2026-12-14T17:02:42.8749581Z   ok   下载中有暂停和取消两个按钮
+2026-12-14T17:02:42.8749924Z   ok   第一个按钮是「暂停」
+2026-12-14T17:02:42.8750221Z   ok   有「取消」按钮
+2026-12-14T17:02:42.8750462Z   ok   下载中显示速度
+2026-12-14T17:02:42.8750692Z   ok   文件夹头显示聚合速度
+2026-12-14T17:02:42.8750948Z   ok   点暂停发到 /api/dl/pause
+2026-12-14T17:02:42.8751235Z   ok   点取消发到 /api/dl/cancel
+2026-12-14T17:02:42.8751993Z   ok   暂停态显示「继续」
+2026-12-14T17:02:42.8752295Z   ok   暂停态仍有「取消」
+2026-12-14T17:02:42.8752611Z   ok   点继续发到 /api/dl/resume
+2026-12-14T17:02:42.8752796Z 
+2026-12-14T17:02:42.8752952Z 并发数选择器
+2026-12-14T17:02:42.8753290Z   ok   改网盘并发发 limit=3 到 /api/settings
+2026-12-14T17:02:42.8753693Z   ok   网盘并发带 src=drive
+2026-12-14T17:02:42.8753941Z   ok   改并发不再连带提交目录
+2026-12-14T17:02:42.8755729Z   ok   直链页也有并发选择器，改它发 limit=4
+2026-12-14T17:02:42.8756041Z   ok   直链并发带 src=link
+2026-12-14T17:02:42.8758253Z   ok   直链并发在原处回显本页那份
+2026-12-14T17:02:42.8758470Z 
+2026-12-14T17:02:42.8759090Z 直链下载页
+2026-12-14T17:02:42.8759464Z   ok   直链页的「记住这个目录」发到 /api/settings
+2026-12-14T17:02:42.8760351Z   ok   保存成功后在原处告诉用户存到哪
+2026-12-14T17:02:42.8760777Z   ok   直链页的「清掉已完成」发到 /api/dl/clear
+2026-12-14T17:02:42.8761171Z   ok   清空后在原处回显
+2026-12-14T17:02:42.8761569Z 
+2026-12-14T17:02:42.8761761Z 两个页面各看各的队列
+2026-12-14T17:02:42.8763047Z   ok   直链页清空只清直链那半（?src=link）
+2026-12-14T17:02:42.8764317Z   ok   网盘页只列网盘任务
+2026-12-14T17:02:42.8764722Z   ok   直链页只列直链任务
+2026-12-14T17:02:42.8765062Z   ok   直链页写的是本页自己的并发上限
+2026-12-14T17:02:42.8765386Z   ok   两个选择器各显示各的上限
+2026-12-14T17:02:42.8765712Z   ok   直链页数出本页有几个任务/几个在跑
+2026-12-14T17:02:42.8772667Z   ok   网盘页清空只清网盘那半（?src=drive）
+2026-12-14T17:02:42.8772979Z 
+2026-12-14T17:02:42.8773424Z 换层会清掉上一层的勾选（0.12.7）
+2026-12-14T17:02:42.8773854Z   ok   「进入」发出的是这一级的目录请求
+2026-12-14T17:02:42.8774346Z   ok   换层后勾选清零
+2026-12-14T17:02:42.8774687Z   ok   换层后没有行还亮着
+2026-12-14T17:02:42.8774993Z   ok   在子层只勾了一个文件
+2026-12-14T17:02:42.8775350Z   ok   子层提交的 items 里没有整个文件夹
+2026-12-14T17:02:42.8775738Z   ok   items 只有一行
+2026-12-14T17:02:42.8776874Z 
+2026-12-14T17:02:42.8777318Z 批量暂停 / 全部取消（0.12.8）
+2026-12-14T17:02:42.8778305Z   ok   网盘页的批量按钮写着「全部暂停」
+2026-12-14T17:02:42.8778590Z   ok   有任务时批量按钮可用
+2026-12-14T17:02:42.8778882Z   ok   直链页也有自己的一份
+2026-12-14T17:02:42.8779124Z   ok   全部暂停发到 /api/dl/pause
+2026-12-14T17:02:42.8779385Z   ok   全部暂停只动网盘那一半
+2026-12-14T17:02:42.8780030Z   ok   暂停后回显几个
+2026-12-14T17:02:42.8780282Z   ok   直链页的全部暂停带 src=link
+2026-12-14T17:02:42.8782202Z   ok   全停了之后按钮变成「全部继续」
+2026-12-14T17:02:42.8782549Z   ok   全部继续发到 /api/dl/resume
+2026-12-14T17:02:42.8782879Z   ok   全部继续也只管本页
+2026-12-14T17:02:42.8783311Z   ok   全部取消第一下不发请求
+2026-12-14T17:02:42.8783609Z   ok   第一下变成「再点一次确认」
+2026-12-14T17:02:42.8783960Z   ok   第二下才发 /api/dl/cancel
+2026-12-14T17:02:42.8784290Z   ok   全部取消带 id=all 和 src=drive
+2026-12-14T17:02:42.8784669Z   ok   取消后回显几个
+2026-12-14T17:02:42.8784977Z   ok   没有在动/暂停的任务时批量按钮变灰
+2026-12-14T17:02:42.8785272Z   ok   变灰后点它不发请求
+2026-12-14T17:02:42.8785393Z 
+2026-12-14T17:02:42.8785867Z 百度页（0.13）
+2026-12-14T17:02:42.8786179Z   ok   百度页读的是根目录
+2026-12-14T17:02:42.8786542Z   ok   百度目录列出两行
+2026-12-14T17:02:42.8786849Z   ok   百度目录行有「进入」按钮
+2026-12-14T17:02:42.8787192Z   ok   进入子目录发的是路径，不是 id
+2026-12-14T17:02:42.8787531Z   ok   进了子目录，面包屑多一级
+2026-12-14T17:02:42.8788026Z   ok   百度页已选 1 项
+2026-12-14T17:02:42.8788974Z   ok   百度提交发到 /api/baidu/add
+2026-12-14T17:02:42.8789317Z   ok   百度 items 带的是完整路径
+2026-12-14T17:02:42.8789589Z   ok   百度入队带上这一页的保存目录
+2026-12-14T17:02:42.8790391Z 
+2026-12-14T17:02:42.8790661Z 三个保存目录框是一个设置
+2026-12-14T17:02:42.8790979Z   ok   改网盘页的目录，百度页跟着走
+2026-12-14T17:02:42.8791271Z   ok   改百度页的目录，另外两页跟着走
+2026-12-14T17:02:42.8791532Z 
+2026-12-14T17:02:42.8791669Z 百度页的队列只放百度任务
+2026-12-14T17:02:42.8791960Z   ok   百度任务进了百度列表
+2026-12-14T17:02:42.8792244Z   ok   网盘任务没有跑进百度列表
+2026-12-14T17:02:42.8792550Z   ok   百度任务没有跑进网盘列表
+2026-12-14T17:02:42.8792875Z   ok   百度页并发选择器读到 limit_baidu
+2026-12-14T17:02:42.8793157Z   ok   百度页的批量按钮可用
+2026-12-14T17:02:42.8793393Z   ok   百度页的全部暂停只动百度那一半
+2026-12-14T17:02:42.8798481Z 
+2026-12-14T17:02:42.8798846Z 百度扫码登录（优先路径）
+2026-12-14T17:02:42.8799425Z   ok   点「扫码登录」先取 sign
+2026-12-14T17:02:42.8800227Z   ok   二维码由本机代理发给浏览器，不直连百度
+2026-12-14T17:02:42.8800587Z   ok   二维码显示出来
+2026-12-14T17:02:42.8800867Z   ok   起了一个两秒的轮询
+2026-12-14T17:02:42.8801109Z   ok   图加载完提示等待扫码
+2026-12-14T17:02:42.8801525Z   ok   轮询带上了 sign
+2026-12-14T17:02:42.8801905Z   ok   没人扫时不改状态
+2026-12-14T17:02:42.8802283Z   ok   扫了没确认时告诉用户去手机上点确认
+2026-12-14T17:02:42.8802831Z   ok   扫码成功后自动列一次根目录
+2026-12-14T17:02:42.8804618Z   ok   扫码成功后状态显示昵称
+2026-12-14T17:02:42.8804915Z   ok   成功后二维码收起来
+2026-12-14T17:02:42.8805211Z   ok   成功后轮询停掉
+2026-12-14T17:02:42.8805499Z   ok   取码失败时把原始返回摊开
+2026-12-14T17:02:42.8805994Z   ok   后台等待结束时提示重新扫码
+2026-12-14T17:02:42.8806260Z   ok   结束时二维码收起来
+2026-12-14T17:02:42.8806746Z   ok   过期时把服务端给的原因显示出来
+2026-12-14T17:02:42.8807008Z   ok   过期时把通道实况一起摊开
+2026-12-14T17:02:42.8807276Z   ok   过期后让用户重取一张
+2026-12-14T17:02:42.8807512Z   ok   已扫码时说的是去手机上确认
+2026-12-14T17:02:42.8807626Z 
+2026-12-14T17:02:42.8807742Z 全部通过
+2026-12-14T17:02:42.8882948Z ##[group]Run set -e
+2026-12-14T17:02:42.8883275Z [36;1mset -e[0m
+2026-12-14T17:02:42.8883521Z [36;1mpython3 - <<'PY'[0m
+2026-12-14T17:02:42.8883752Z [36;1mimport io[0m
+2026-12-14T17:02:42.8884013Z [36;1ms = io.open('assets/index.html', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.8884369Z [36;1mpane = s[s.index('id="pane-dl"'):][0m
+2026-12-14T17:02:42.8884642Z [36;1mi_urls = pane.index('id="urls"')[0m
+2026-12-14T17:02:42.8884908Z [36;1mi_add = pane.index('id="add"')[0m
+2026-12-14T17:02:42.8885222Z [36;1mi_dir = pane.index('id="dir2"')[0m
+2026-12-14T17:02:42.8885485Z [36;1mi_save = pane.index('id="saveDir2"')[0m
+2026-12-14T17:02:42.8885799Z [36;1mi_clear = pane.index('id="clear2"')[0m
+2026-12-14T17:02:42.8886113Z [36;1massert i_urls < i_add < i_dir, '加入下载队列 必须在粘贴框和 保存到 之间'[0m
+2026-12-14T17:02:42.8886484Z [36;1massert i_dir < i_save and i_dir < i_clear, '记住这个目录/清掉已完成 必须在目录框之后'[0m
+2026-12-14T17:02:42.8886827Z [36;1mprint('ok')[0m
+2026-12-14T17:02:42.8887134Z [36;1mPY[0m
+2026-12-14T17:02:42.8915670Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:42.8916029Z ##[endgroup]
+2026-12-14T17:02:42.9068756Z ok
+2026-12-14T17:02:42.9119215Z ##[group]Run set -e
+2026-12-14T17:02:42.9119565Z [36;1mset -e[0m
+2026-12-14T17:02:42.9119791Z [36;1mpython3 - <<'PY'[0m
+2026-12-14T17:02:42.9120067Z [36;1mimport io[0m
+2026-12-14T17:02:42.9120339Z [36;1mdl = io.open('src/dl.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9120680Z [36;1mapi = io.open('src/api.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9121022Z [36;1mhdr = io.open('src/dl.h', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9121667Z [36;1mhtm = io.open('assets/index.html', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9122107Z [36;1massert 'task_src(t) == DL_SRC_DRIVE   ? "drive"' in dl, 'list does not report src'[0m
+2026-12-14T17:02:42.9122621Z [36;1massert 'task_src(t) == DL_SRC_BAIDU ? "baidu"' in dl, 'list does not know the third source'[0m
+2026-12-14T17:02:42.9123143Z [36;1massert 'dl_clear_finished(which)' in api, 'clear is not restricted to one half'[0m
+2026-12-14T17:02:42.9123687Z [36;1massert 'MHD_GET_ARGUMENT_KIND, "src"' in api, 'clear does not read ?src='[0m
+2026-12-14T17:02:42.9124139Z [36;1massert "el('tasks2')" in htm, 'direct-link page has no queue container'[0m
+2026-12-14T17:02:42.9124564Z [36;1massert "all[i].src === 'link'" in htm, 'page does not split by src'[0m
+2026-12-14T17:02:42.9124954Z [36;1massert "?src=' + src" in htm, 'clear button does not name its half'[0m
+2026-12-14T17:02:42.9125307Z [36;1massert 'static int g_limit[DL_SRC_SLOTS]' in dl, \[0m
+2026-12-14T17:02:42.9125712Z [36;1m    'concurrency is one shared budget again'[0m
+2026-12-14T17:02:42.9126239Z [36;1massert 'if(g_running[slot] >= g_limit[slot])' in dl, 'pump ignores the per-source budget'[0m
+2026-12-14T17:02:42.9126770Z [36;1massert 'static int g_running[DL_SRC_SLOTS]' in dl, 'running count is global again'[0m
+2026-12-14T17:02:42.9127166Z [36;1m# 槽位数组按 task_src()-1 索引，所以边界是"来源个数"。这里曾经写死 2[0m
+2026-12-14T17:02:42.9127454Z [36;1m# （那会儿只有两个来源），百度任务下线时就不还槽位：第一次百度下载结束[0m
+2026-12-14T17:02:42.9127788Z [36;1m# 之后，它的预算永远是满的，之后每个百度任务都停在"等待中"——[0m
+2026-12-14T17:02:42.9128061Z [36;1m# 没报错、没进度、什么也不说。真机 22:16 那张截图就是它。[0m
+2026-12-14T17:02:42.9128421Z [36;1massert '#define DL_SRC_SLOTS 3' in dl, 'the slot count is a bare literal again'[0m
+2026-12-14T17:02:42.9128867Z [36;1massert 'if(slot >= 0 && slot < DL_SRC_SLOTS) {' in dl and \[0m
+2026-12-14T17:02:42.9129191Z [36;1m       'g_running[slot]--;' in dl, \[0m
+2026-12-14T17:02:42.9129550Z [36;1m    'a finished baidu download never gives its slot back'[0m
+2026-12-14T17:02:42.9129886Z [36;1m# 计数器只当优化：进 pump 先按任务状态重数一遍，漂高就不可能悄悄锁死一个来源。[0m
+2026-12-14T17:02:42.9130203Z [36;1massert 'recount_running_locked();' in dl, \[0m
+2026-12-14T17:02:42.9130549Z [36;1m    'the running count is trusted instead of recounted'[0m
+2026-12-14T17:02:42.9130941Z [36;1massert 't->state != DL_RUNNING' in dl, 'recount does not walk the tasks'[0m
+2026-12-14T17:02:42.9131486Z [36;1m# 没有会话就开百度任务是保证 412 的开法：先排队，登录到了再放。[0m
+2026-12-14T17:02:42.9131831Z [36;1massert 'task_src(t) == DL_SRC_BAIDU && !g_hdr_bd[0]' in dl, \[0m
+2026-12-14T17:02:42.9132198Z [36;1m    'baidu downloads start with no session to fetch them'[0m
+2026-12-14T17:02:42.9132579Z [36;1mseg_bd = dl[dl.index('dl_set_baidu_cookie(const char *cookie)'):][0m
+2026-12-14T17:02:42.9132966Z [36;1massert 'pump_locked();' in seg_bd[:seg_bd.index('\n}\n')], \[0m
+2026-12-14T17:02:42.9133359Z [36;1m    'a login does not release the baidu tasks waiting for it'[0m
+2026-12-14T17:02:42.9133775Z [36;1massert 'int dl_set_limit(int src, int n)' in hdr, 'set_limit lost its source argument'[0m
+2026-12-14T17:02:42.9134256Z [36;1massert 'int dl_limit(int src)' in hdr, 'limit lost its source argument'[0m
+2026-12-14T17:02:42.9134702Z [36;1massert 'id="limitSel2"' in htm, 'direct-link page has no concurrency selector'[0m
+2026-12-14T17:02:42.9135141Z [36;1massert "src=' + src + '&limit=" in htm, 'selector does not name its half'[0m
+2026-12-14T17:02:42.9135501Z [36;1mprint('ok')[0m
+2026-12-14T17:02:42.9135722Z [36;1mPY[0m
+2026-12-14T17:02:42.9162596Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:42.9162904Z ##[endgroup]
+2026-12-14T17:02:42.9321113Z ok
+2026-12-14T17:02:42.9373902Z ##[group]Run set -e
+2026-12-14T17:02:42.9374256Z [36;1mset -e[0m
+2026-12-14T17:02:42.9374501Z [36;1mpython3 - <<'PY'[0m
+2026-12-14T17:02:42.9374754Z [36;1mimport io[0m
+2026-12-14T17:02:42.9375025Z [36;1mdl = io.open('src/dl.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9375373Z [36;1m# 续传点来自位图，不来自长度，也不来自前缀。[0m
+2026-12-14T17:02:42.9375722Z [36;1massert 'seg_prefix' not in dl, 'the contiguous-prefix rule is back'[0m
+2026-12-14T17:02:42.9376199Z [36;1massert 'PanDLMAP 1' in dl and 'map_save(' in dl and 'map_load(' in dl, \[0m
+2026-12-14T17:02:42.9376607Z [36;1m    'nothing records which ranges are really on disk'[0m
+2026-12-14T17:02:42.9376982Z [36;1massert 'map_load(pool.mapfile, total, disk, pool.bits, n)' in dl, \[0m
+2026-12-14T17:02:42.9377394Z [36;1m    'the resume point is not read from the range map'[0m
+2026-12-14T17:02:42.9377760Z [36;1massert 'r->offset == r->end - r->begin + 1' in dl, \[0m
+2026-12-14T17:02:42.9378204Z [36;1m    'a range is marked complete without proving its span'[0m
+2026-12-14T17:02:42.9378581Z [36;1massert 'if(pool.complete == n)' in dl, \[0m
+2026-12-14T17:02:42.9378923Z [36;1m    'the file can be declared finished with ranges still missing'[0m
+2026-12-14T17:02:42.9379290Z [36;1massert 'ftruncate(fd, (off_t)keep)' in dl, \[0m
+2026-12-14T17:02:42.9379673Z [36;1m    'an unfinished .part keeps the space above its last complete range'[0m
+2026-12-14T17:02:42.9380102Z [36;1m# 单连接那条路仍然不能用 EOF 当续传点。[0m
+2026-12-14T17:02:42.9380433Z [36;1massert 'if(t->total > 0 && have >= t->total)' in dl, \[0m
+2026-12-14T17:02:42.9380793Z [36;1m    'a .part as large as the file is resumed at EOF again'[0m
+2026-12-14T17:02:42.9381241Z [36;1massert 'finish_file(dl_task *t, const char *part, const char *final)' in dl, \[0m
+2026-12-14T17:02:42.9381850Z [36;1m    'rename is not guarded by a length check'[0m
+2026-12-14T17:02:42.9382150Z [36;1massert '只到 %lld / %lld 字节，不当作完成' in dl, \[0m
+2026-12-14T17:02:42.9382500Z [36;1m    'a short file is still renamed into place'[0m
+2026-12-14T17:02:42.9382824Z [36;1massert dl.count('rename(part, final)') == 1, \[0m
+2026-12-14T17:02:42.9383187Z [36;1m    'a download can still be declared finished without the length check'[0m
+2026-12-14T17:02:42.9383551Z [36;1mprint('ok')[0m
+2026-12-14T17:02:42.9383771Z [36;1mPY[0m
+2026-12-14T17:02:42.9411572Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:42.9411921Z ##[endgroup]
+2026-12-14T17:02:42.9565467Z ok
+2026-12-14T17:02:42.9616922Z ##[group]Run set -e
+2026-12-14T17:02:42.9617316Z [36;1mset -e[0m
+2026-12-14T17:02:42.9617563Z [36;1mpython3 - <<'PY'[0m
+2026-12-14T17:02:42.9617791Z [36;1mimport io[0m
+2026-12-14T17:02:42.9618087Z [36;1mbld  = io.open('src/build.h', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9618495Z [36;1mmain = io.open('src/main.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9618890Z [36;1mboot = io.open('src/boot.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9619241Z [36;1mdl   = io.open('src/dl.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9619563Z [36;1mhdr  = io.open('src/dl.h', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9619938Z [36;1mpage = io.open('assets/index.html', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9620279Z [36;1m# 名字：三处只在一个头文件里定义，进程名改了，旧名字还得被清理一遍。[0m
+2026-12-14T17:02:42.9620663Z [36;1massert '#define PROCESS_NAME "Pan-DL.elf"' in bld, 'process name is not Pan-DL'[0m
+2026-12-14T17:02:42.9621261Z [36;1massert 'LEGACY_PROCESS_NAME "quark-dl.elf"' in bld, 'the old name is not remembered'[0m
+2026-12-14T17:02:42.9621938Z [36;1massert 'find_pid(name)' in main and 'LEGACY_PROCESS_NAME' in main, \[0m
+2026-12-14T17:02:42.9622380Z [36;1m    'a 0.12 payload would keep serving 8520 next to this one'[0m
+2026-12-14T17:02:42.9622688Z [36;1m# 数据目录：改名 + 一次性搬迁，否则升级等于强制重新登录。[0m
+2026-12-14T17:02:42.9623091Z [36;1massert 'boot_migrate_data_dir();' in main, 'the data directory is never migrated'[0m
+2026-12-14T17:02:42.9623576Z [36;1massert '"/data/quark-dl", "/data/pan-dl"' in boot, 'the old data directory is left behind'[0m
+2026-12-14T17:02:42.9624007Z [36;1mapi  = io.open('src/api.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9624361Z [36;1massert 'return "/data/pan-dl";' in api, \[0m
+2026-12-14T17:02:42.9624681Z [36;1m    'api still writes to the 0.12 data directory'[0m
+2026-12-14T17:02:42.9625095Z [36;1m# 夸克会话只认 quark-cookie.txt / quark-account.txt 这两个文件。改名[0m
+2026-12-14T17:02:42.9625415Z [36;1m# 必须把旧文件搬过去，否则升级一次就等于全员掉登录。[0m
+2026-12-14T17:02:42.9625732Z [36;1mqk = io.open('src/quark.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:42.9626144Z [36;1massert '"%s/quark-cookie.txt"' in qk, 'the quark cookie file lost its prefix'[0m
+2026-12-14T17:02:42.9626606Z [36;1massert '"%s/quark-account.txt"' in qk, 'the quark account file lost its prefix'[0m
+2026-12-14T17:02:42.9627069Z [36;1massert 'take_over("cookie.txt", "quark-cookie.txt")' in qk, \[0m
+2026-12-14T17:02:42.9627433Z [36;1m    'an existing login is stranded in cookie.txt'[0m
+2026-12-14T17:02:42.9627827Z [36;1massert 'take_over("account.txt", "quark-account.txt")' in qk, \[0m
+2026-12-14T17:02:42.9628219Z [36;1m    'an existing nickname is stranded in account.txt'[0m
+2026-12-14T17:02:42.9628559Z [36;1massert '/data/pan-dl/quark-cookie.txt' in page, \[0m
+2026-12-14T17:02:42.9628983Z [36;1m    'the page still points at the unprefixed session file'[0m
+2026-12-14T17:02:42.9629353Z [36;1m# 下载目录：新默认 + 旧目录整体 rename，队列里的路径跟着改。[0m
+2026-12-14T17:02:42.9629837Z [36;1massert '#define DL_DEFAULT_DIR "/data/homebrew/Pandownload"' in hdr, \[0m
+2026-12-14T17:02:42.9630247Z [36;1m    'the download directory is not Pandownload'[0m
+2026-12-14T17:02:42.9630652Z [36;1massert '#define DL_PREV_DIR "/data/homebrew/Quarkdownload"' in hdr, \[0m
+2026-12-14T17:02:42.9631050Z [36;1m    'the previous directory is not named'[0m
+2026-12-14T17:02:42.9631533Z [36;1massert 'rename(DL_PREV_DIR, DL_DEFAULT_DIR)' in dl, \[0m
+2026-12-14T17:02:42.9631878Z [36;1m    'existing downloads are not carried over'[0m
+2026-12-14T17:02:42.9632284Z [36;1massert '!strcmp(field[4], DL_PREV_DIR) ? DL_DEFAULT_DIR : field[4]' in dl, \[0m
+2026-12-14T17:02:42.9632693Z [36;1m    'a queued task keeps pointing at the old directory'[0m
+2026-12-14T17:02:42.9633096Z [36;1massert '!strcmp(v, DL_LEGACY_DIR) || !strcmp(v, DL_PREV_DIR)' in dl, \[0m
+2026-12-14T17:02:42.9633507Z [36;1m    'an old settings file keeps the old default'[0m
+2026-12-14T17:02:42.9633790Z [36;1m# 自检：两个网盘入口都要测。[0m
+2026-12-14T17:02:42.9634294Z [36;1massert "PROBE_HOSTS = ['https://pan.quark.cn/', 'https://pan.baidu.com/']" in page, \[0m
+2026-12-14T17:02:42.9634727Z [36;1m    'the self-test still checks one host'[0m
+2026-12-14T17:02:42.9635198Z [36;1massert 'function probeRun(auto)' in page and 'probeRun(true)' in page, \[0m
+2026-12-14T17:02:42.9635589Z [36;1m    'the automatic self-test is gone'[0m
+2026-12-14T17:02:42.9635871Z [36;1m# 左侧五个分类，一个不多一个不少。[0m
+2026-12-14T17:02:42.9636266Z [36;1massert page.count('class="nav-item') == 5, 'the sidebar no longer has five entries'[0m
+2026-12-14T17:02:42.9636688Z [36;1mfor label in ['状态', '夸克网盘', '百度网盘', '直链下载', '日志']:[0m
+2026-12-14T17:02:42.9637029Z [36;1m    assert ('</span>' + label + '</button>') in page, \[0m
+2026-12-14T17:02:42.9637361Z [36;1m        'sidebar entry missing: ' + label[0m
+2026-12-14T17:02:42.9637710Z [36;1massert 'data-pane="drive"' in page and 'data-pane="baidu"' in page[0m
+2026-12-14T17:02:42.9638154Z [36;1massert 'Quark DL' not in page, 'the page still shows the old product name'[0m
+2026-12-14T17:02:42.9638525Z [36;1mprint('ok')[0m
+2026-12-14T17:02:42.9638774Z [36;1mPY[0m
+2026-12-14T17:02:42.9666057Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:42.9666549Z ##[endgroup]
+2026-12-14T17:02:42.9828597Z ok
+2026-12-14T17:02:43.0010152Z ##[group]Run set -e
+2026-12-14T17:02:43.0010544Z [36;1mset -e[0m
+2026-12-14T17:02:43.0010795Z [36;1mgrep -q "src/baidu.c" Makefile[0m
+2026-12-14T17:02:43.0011101Z [36;1mpython3 - <<'PY'[0m
+2026-12-14T17:02:43.0011566Z [36;1mimport io[0m
+2026-12-14T17:02:43.0011877Z [36;1mhdr = io.open('src/baidu.h', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0012244Z [36;1mbd = io.open('src/baidu.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0012551Z [36;1mdl = io.open('src/dl.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0012843Z [36;1mapi = io.open('src/api.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0013242Z [36;1m# 两个 UA 必须都在，且互不相同：列目录用 pan.baidu.com，下载用 netdisk。[0m
+2026-12-14T17:02:43.0013892Z [36;1massert '#define BD_API_UA "pan.baidu.com"' in hdr, 'listing UA is gone'[0m
+2026-12-14T17:02:43.0014296Z [36;1massert '#define BD_DL_UA "netdisk"' in hdr, 'download UA is gone'[0m
+2026-12-14T17:02:43.0014808Z [36;1massert 'BD_API_UA' in bd, 'listing does not use the listing UA'[0m
+2026-12-14T17:02:43.0015225Z [36;1massert 'BD_DL_UA' in dl, 'download does not use the netdisk UA'[0m
+2026-12-14T17:02:43.0015541Z [36;1m# 拉黑码必须单独一支并且直接返回，不能被当成可重试的失败。[0m
+2026-12-14T17:02:43.0015879Z [36;1massert 'BD_CODE_BLACKLIST_A' in bd and 'BD_CODE_BLACKLIST_B' in bd, \[0m
+2026-12-14T17:02:43.0016267Z [36;1m    'blacklist codes are not classified'[0m
+2026-12-14T17:02:43.0016631Z [36;1massert '不要再重试' in bd, 'blacklist is reported as retryable'[0m
+2026-12-14T17:02:43.0016965Z [36;1m# 队列按路径作为百度身份，且下载时按来源取链。[0m
+2026-12-14T17:02:43.0017348Z [36;1massert 'char srcpath[BD_PATH_MAX]' in dl, 'queue has no room for a baidu path'[0m
+2026-12-14T17:02:43.0017911Z [36;1massert 'bd_direct_fresh(t->srcpath' in dl, 'baidu links are not minted lazily'[0m
+2026-12-14T17:02:43.0018426Z [36;1massert 'char *field[10]' in dl, 'queue file still holds nine fields'[0m
+2026-12-14T17:02:43.0018997Z [36;1m# 入队走 dl_add_src，不能借道 dl_add 把百度当成夸克的 fid。[0m
+2026-12-14T17:02:43.0019403Z [36;1massert 'DL_SRC_BAIDU, err' in api, 'baidu add does not name its source'[0m
+2026-12-14T17:02:43.0019908Z [36;1massert '/api/baidu/list' in api and '/api/baidu/add' in api, \[0m
+2026-12-14T17:02:43.0020333Z [36;1m    'baidu endpoints are not routed'[0m
+2026-12-14T17:02:43.0020649Z [36;1m# 百度入队不能借道 dl_add：那条路按"fid 非空"推断来源，会把路径当成[0m
+2026-12-14T17:02:43.0020968Z [36;1m# 夸克 fid，重启后整个百度队列就归到网盘页去了。[0m
+2026-12-14T17:02:43.0021515Z [36;1massert 'dl_add(NULL, arr[i].path' not in api, 'baidu add borrows dl_add'[0m
+2026-12-14T17:02:43.0021907Z [36;1mprint('ok')[0m
+2026-12-14T17:02:43.0022127Z [36;1mPY[0m
+2026-12-14T17:02:43.0059117Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:43.0059344Z ##[endgroup]
+2026-12-14T17:02:43.0230026Z ok
+2026-12-14T17:02:43.0278940Z ##[group]Run set -e
+2026-12-14T17:02:43.0279729Z [36;1mset -e[0m
+2026-12-14T17:02:43.0279887Z [36;1mpython3 - <<'PY'[0m
+2026-12-14T17:02:43.0280073Z [36;1mimport io[0m
+2026-12-14T17:02:43.0280283Z [36;1mhdr = io.open('src/baidu.h', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0280576Z [36;1mbd = io.open('src/baidu.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0280863Z [36;1mapi = io.open('src/api.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0281159Z [36;1mpage = io.open('assets/index.html', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0281672Z [36;1m# 扫码三件套必须都在。[0m
+2026-12-14T17:02:43.0281899Z [36;1massert 'int bd_qr_new(' in hdr and 'int bd_qr_poll(' in hdr, \[0m
+2026-12-14T17:02:43.0282172Z [36;1m    'scan login is not declared'[0m
+2026-12-14T17:02:43.0282441Z [36;1massert 'BD_QR_WAITING' in hdr and 'BD_QR_EXPIRED' in hdr, \[0m
+2026-12-14T17:02:43.0282709Z [36;1m    'scan states are not named'[0m
+2026-12-14T17:02:43.0283036Z [36;1massert 'passport.baidu.com' in bd, 'scan does not talk to passport'[0m
+2026-12-14T17:02:43.0283393Z [36;1massert '/v2/api/getqrcode' in bd, 'QR is not requested'[0m
+2026-12-14T17:02:43.0283708Z [36;1massert '/channel/unicast' in bd, 'scan status is not polled'[0m
+2026-12-14T17:02:43.0284029Z [36;1m# passport 是另一个服务，UA 不能复用 pan.baidu.com 那个字面主机名。[0m
+2026-12-14T17:02:43.0284318Z [36;1massert '#define BD_WEB_UA' in bd, 'passport UA is missing'[0m
+2026-12-14T17:02:43.0284661Z [36;1massert 'fetch(url, NULL, BD_WEB_UA' in bd, 'passport requests use the API UA'[0m
+2026-12-14T17:02:43.0285058Z [36;1massert 'BD_API_UA' not in bd.split('#define BD_WEB_UA')[1].split('static void')[0], \[0m
+2026-12-14T17:02:43.0285382Z [36;1m    'passport UA is the netdisk one'[0m
+2026-12-14T17:02:43.0285629Z [36;1m# BDUSS 是 base64：把 '+' 当空格解会把刚拿到的会话弄坏。[0m
+2026-12-14T17:02:43.0285894Z [36;1massert "a literal '+' is part of the credential" in bd, \[0m
+2026-12-14T17:02:43.0286199Z [36;1m    'url decoder no longer explains why + is untouched'[0m
+2026-12-14T17:02:43.0286645Z [36;1m# 会话目录不初始化，save 会写到 /baidu-cookie.txt，登录当场成功、刷新即掉。[0m
+2026-12-14T17:02:43.0286966Z [36;1massert 'bd_init(data_dir())' in api, 'baidu data dir is never initialised'[0m
+2026-12-14T17:02:43.0287306Z [36;1massert 'dl_set_baidu_cookie(boot_bd.valid' in api, \[0m
+2026-12-14T17:02:43.0287585Z [36;1m    'restored baidu queue gets no cookie at boot'[0m
+2026-12-14T17:02:43.0287840Z [36;1m# 页面：二维码是 <img> 指向百度，且扫码区必须排在粘贴 cookie 之前。[0m
+2026-12-14T17:02:43.0288158Z [36;1massert '/api/baidu/qr' in api and 'api_baidu_qr' in api, 'qr endpoint is not routed'[0m
+2026-12-14T17:02:43.0288476Z [36;1m# 图必须由本进程取再发：控制台上的浏览器加载不了 passport 那张图，[0m
+2026-12-14T17:02:43.0288697Z [36;1m# 而本进程能取到。直连的写法在真机上是被证伪过的。[0m
+2026-12-14T17:02:43.0288962Z [36;1massert '/api/baidu/qr.png' in api and 'api_baidu_qr_png' in api, \[0m
+2026-12-14T17:02:43.0289247Z [36;1m    'QR image is not proxied'[0m
+2026-12-14T17:02:43.0289506Z [36;1massert 'bd_qr_png(' in hdr and 'bd_qr_png_type(' in hdr, \[0m
+2026-12-14T17:02:43.0289784Z [36;1m    'proxied image is not exposed'[0m
+2026-12-14T17:02:43.0290042Z [36;1massert 'img.src = \'/api/baidu/qr.png?t=\'' in page, \[0m
+2026-12-14T17:02:43.0290310Z [36;1m    'page does not use the proxied image'[0m
+2026-12-14T17:02:43.0290618Z [36;1massert 'img.src = d.url' not in page, 'page loads the QR straight from baidu'[0m
+2026-12-14T17:02:43.0290974Z [36;1m# 线上返回的 imgurl 不带 scheme（passport.baidu.com/v2/api/qrcode?...），[0m
+2026-12-14T17:02:43.0291246Z [36;1m# 交给浏览器就会被解析成这台机器的相对路径，真机上正是这样挂的。[0m
+2026-12-14T17:02:43.0291685Z [36;1massert 'https://%s' in bd, 'imgurl without a scheme is not fixed up'[0m
+2026-12-14T17:02:43.0292023Z [36;1massert 'id="bQrImg"' in page, 'page has no QR image element'[0m
+2026-12-14T17:02:43.0292395Z [36;1massert 'act=poll&sign=' in page, 'page never polls the scan'[0m
+2026-12-14T17:02:43.0292727Z [36;1massert page.index('id="bQrImg"') < page.index('id="bCookie"'), \[0m
+2026-12-14T17:02:43.0293115Z [36;1m    'scan login is not the first way in'[0m
+2026-12-14T17:02:43.0293350Z [36;1m# 百度这一栏不能借用夸克的本地二维码绘制。切片按 pane 的 id 取：[0m
+2026-12-14T17:02:43.0293574Z [36;1m# 0.13 起左侧导航里也有"百度网盘"四个字，按文字找会切到导航上。[0m
+2026-12-14T17:02:43.0293854Z [36;1mseg = page[page.index('id="pane-baidu"'):page.index('id="pane-dl"')][0m
+2026-12-14T17:02:43.0294198Z [36;1massert 'qrDraw' not in seg, 'baidu QR is drawn locally like quark'[0m
+2026-12-14T17:02:43.0294549Z [36;1massert 'qrCode.encode' not in seg, 'baidu QR is encoded locally'[0m
+2026-12-14T17:02:43.0294848Z [36;1m# /channel/unicast 是长轮询：没人扫时它根本不回答，挂约 30 秒才给[0m
+2026-12-14T17:02:43.0295087Z [36;1m# {"errno":1}。在请求线程里等它，等于把控制台唯一的服务线程钉死半分钟，[0m
+2026-12-14T17:02:43.0295312Z [36;1m# 页面那头先超时——真机上"查询扫码状态失败：超时"就是它，而且扫码事件[0m
+2026-12-14T17:02:43.0295533Z [36;1m# 因为线程被占住根本没被问到。现在等待跑在自己的线程上，请求只读缓存。[0m
+2026-12-14T17:02:43.0295807Z [36;1mnetc = io.open('src/net.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0296105Z [36;1mhc = io.open('src/httpc.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0296489Z [36;1massert 'BD_QR_POLL_READ_MS' in bd, 'long poll is waited on with no bound'[0m
+2026-12-14T17:02:43.0296860Z [36;1massert 'int bd_qr_bg_start(' in hdr and 'int bd_qr_bg_fetch(' in hdr, \[0m
+2026-12-14T17:02:43.0297163Z [36;1m    'the waiter is not declared'[0m
+2026-12-14T17:02:43.0297444Z [36;1massert 'pthread_create(&th, &at, qr_worker' in bd, 'no waiter thread'[0m
+2026-12-14T17:02:43.0297798Z [36;1massert 'BD_QR_LIFETIME_S' in bd, 'a waiter nobody answers never stops'[0m
+2026-12-14T17:02:43.0298094Z [36;1m# 扫了不确认时通道永远回"没动静"，页面会一直停在"已扫码"提示上。[0m
+2026-12-14T17:02:43.0298317Z [36;1massert 'BD_QR_CONFIRM_WAIT_S' in bd, \[0m
+2026-12-14T17:02:43.0298561Z [36;1m    'an unconfirmed scan is waited on forever'[0m
+2026-12-14T17:02:43.0298843Z [36;1massert 'BD_QR_FAILED' in hdr, 'waiter failure has no state'[0m
+2026-12-14T17:02:43.0299198Z [36;1massert 'bd_qr_bg_start(sign)' in api, 'scan start does not launch the waiter'[0m
+2026-12-14T17:02:43.0299560Z [36;1massert 'bd_qr_bg_fetch(' in api, 'poll does not read the cache'[0m
+2026-12-14T17:02:43.0299829Z [36;1m# 请求线程里再等一次就是把老 bug 原样接回来。[0m
+2026-12-14T17:02:43.0300100Z [36;1massert 'bd_qr_poll(' not in api, 'the request thread still waits on the poll'[0m
+2026-12-14T17:02:43.0300399Z [36;1m# 粘贴 cookie 和退出登录都要把在等的扫码掐掉，否则一分钟后它会顶掉会话。[0m
+2026-12-14T17:02:43.0300661Z [36;1massert 'bd_qr_bg_stop()' in bd and 'bd_qr_bg_stop();' in bd, \[0m
+2026-12-14T17:02:43.0300940Z [36;1m    'a scan survives a paste or a logout'[0m
+2026-12-14T17:02:43.0301236Z [36;1massert 'req.read_ms = read_ms' in bd, 'per-request read wait is dropped'[0m
+2026-12-14T17:02:43.0301722Z [36;1massert 'net_set_read_ms(c, req->read_ms)' in hc, \[0m
+2026-12-14T17:02:43.0302011Z [36;1m    'httpc never applies the per-request read wait'[0m
+2026-12-14T17:02:43.0302297Z [36;1massert 'net_set_read_ms(net_conn *c, int ms)' in netc, \[0m
+2026-12-14T17:02:43.0302577Z [36;1m    'net has no per-connection read wait'[0m
+2026-12-14T17:02:43.0302821Z [36;1m# 重定向会重新 dial，那一跳必须也设上：否则第二次连接悄悄退回 30 秒。[0m
+2026-12-14T17:02:43.0303127Z [36;1massert hc.index('net_set_read_ms(c, req->read_ms)') > hc.index('for(;;)'), \[0m
+2026-12-14T17:02:43.0303469Z [36;1m    'read wait is set once, outside the redirect loop'[0m
+2026-12-14T17:02:43.0303714Z [36;1m# 自己掐断不是失败：报成失败页面就会停表或挂个错误。[0m
+2026-12-14T17:02:43.0303926Z [36;1massert 'strstr(err, "读取超时")' in bd, \[0m
+2026-12-14T17:02:43.0304172Z [36;1m    'a sampled timeout is reported as a failure'[0m
+2026-12-14T17:02:43.0304477Z [36;1massert 'code == 1 || code == -1' in bd, 'errno=1 is treated as an error'[0m
+2026-12-14T17:02:43.0304781Z [36;1m# 手机点「确认登录」之后 channel 给的是 status=0 加一张一次性票据，不是[0m
+2026-12-14T17:02:43.0305046Z [36;1m# BDUSS：票据要到 /v3/login/main/qrbdusslogin 换，而且必须带上取码时[0m
+2026-12-14T17:02:43.0305322Z [36;1m# 那份 cookie jar。上一版等的是 status=2，服务端从来不发，页面就一直[0m
+2026-12-14T17:02:43.0305556Z [36;1m# 停在"已扫码，在手机上点确认"；再上一版认 status=0，真机上确认完照样[0m
+2026-12-14T17:02:43.0305866Z [36;1m# 报过期。数字本身是猜的，票据在不在才是事实，所以现在认 v。[0m
+2026-12-14T17:02:43.0306127Z [36;1mqrb = io.open('src/bdqrb.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0306422Z [36;1mqrbh = io.open('src/bdqrb.h', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0306716Z [36;1massert 'if(val && val[0] && strlen(val) >= 16' in bd, \[0m
+2026-12-14T17:02:43.0307013Z [36;1m    'the confirm is still keyed on a guessed status number'[0m
+2026-12-14T17:02:43.0307285Z [36;1massert 'st == 0 || st == 2' not in bd, \[0m
+2026-12-14T17:02:43.0307543Z [36;1m    'a status number decides whether to exchange'[0m
+2026-12-14T17:02:43.0307857Z [36;1massert 'json_digit(' in bd, 'a quoted status reads as missing'[0m
+2026-12-14T17:02:43.0308259Z [36;1massert '/v3/login/main/qrbdusslogin' in bd, 'the ticket is never exchanged'[0m
+2026-12-14T17:02:43.0308821Z [36;1massert 'bd_login_body(' in qrb and 'int bd_login_body(' in qrbh, \[0m
+2026-12-14T17:02:43.0309172Z [36;1m    'no reader for the exchange body'[0m
+2026-12-14T17:02:43.0309507Z [36;1massert 'bd_login_body(body, bduss' in bd, 'the exchange ignores the body'[0m
+2026-12-14T17:02:43.0309884Z [36;1massert 'BD_BODY_BDUSS_MIN 64' in qrb, \[0m
+2026-12-14T17:02:43.0310146Z [36;1m    'the 32-character ticket can be stored as a BDUSS'[0m
+2026-12-14T17:02:43.0310515Z [36;1massert 'netdisk#' in qrb, 'stokenList is not read for the netdisk token'[0m
+2026-12-14T17:02:43.0310969Z [36;1massert 'cookie_jar_merge(g_qr_jar' in bd, 'getqrcode Set-Cookie is dropped'[0m
+2026-12-14T17:02:43.0311499Z [36;1massert 'bd_qr_poll(sign, jar,' in bd, 'the waiter does not carry the jar'[0m
+2026-12-14T17:02:43.0311859Z [36;1massert 'bd_whoami(s, werr' in bd, 'the exchanged session is not verified'[0m
+2026-12-14T17:02:43.0312151Z [36;1m# 缓存里没有"在等"这件事时，页面必须让用户重取一张，不能干等。[0m
+2026-12-14T17:02:43.0312436Z [36;1massert "d.state === 'idle'" in page, 'page keeps waiting on a dead scan'[0m
+2026-12-14T17:02:43.0312759Z [36;1massert 'setInterval(bQrPoll, 2000)' in page, \[0m
+2026-12-14T17:02:43.0313005Z [36;1m    'poll interval is gone'[0m
+2026-12-14T17:02:43.0313214Z [36;1m# 一次「扫码失败」在真机上只留下一句「二维码已过期」，三种原因分不开，[0m
+2026-12-14T17:02:43.0313426Z [36;1m# 每次都得多花一轮重装才能定位。所以：等待线程记录通道原话（问了多少次、[0m
+2026-12-14T17:02:43.0313657Z [36;1m# errno、status、票据出没出现、换票过没有），接口原样带回，页面摊开。[0m
+2026-12-14T17:02:43.0313929Z [36;1massert 'typedef struct' in hdr and 'bd_qr_probe' in hdr, \[0m
+2026-12-14T17:02:43.0314215Z [36;1m    'what the channel said is not recorded'[0m
+2026-12-14T17:02:43.0314482Z [36;1massert 'void bd_qr_probe_get(bd_qr_probe *p);' in hdr, \[0m
+2026-12-14T17:02:43.0314742Z [36;1m    'the probe is not readable'[0m
+2026-12-14T17:02:43.0315069Z [36;1massert 'probe_status((int)st, val && val[0])' in bd, \[0m
+2026-12-14T17:02:43.0315344Z [36;1m    'the channel status is never recorded'[0m
+2026-12-14T17:02:43.0315639Z [36;1massert 'bd_qr_probe_get(&pr)' in api, 'poll does not carry the probe'[0m
+2026-12-14T17:02:43.0315988Z [36;1massert '\\"probe\\":\\"%s\\"' in api, 'the probe never reaches the page'[0m
+2026-12-14T17:02:43.0316422Z [36;1massert 'd.error, d.probe' in page, 'page drops the reason for an expiry'[0m
+2026-12-14T17:02:43.0316732Z [36;1m# 页面自己的兜底窗口比服务端短，就会抢在服务端前面宣布过期，[0m
+2026-12-14T17:02:43.0316949Z [36;1m# 真正的原因永远显示不出来 —— 真机上「点了确认却说过期」有这一半。[0m
+2026-12-14T17:02:43.0317204Z [36;1massert 'bQrDeadline = Date.now() + 240000' in page, \[0m
+2026-12-14T17:02:43.0317482Z [36;1m    'the page gives up before the waiter does'[0m
+2026-12-14T17:02:43.0317720Z [36;1m# 8 秒是"别在确认那一刻把请求掐掉"：浏览器会挂满三十秒，掐得太勤，[0m
+2026-12-14T17:02:43.0317929Z [36;1m# 恰好落在确认瞬间的那次请求就白问了。[0m
+2026-12-14T17:02:43.0318148Z [36;1massert '#define BD_QR_POLL_READ_MS 8000' in bd, \[0m
+2026-12-14T17:02:43.0318439Z [36;1m    'the long poll is aborted so often it misses the confirm'[0m
+2026-12-14T17:02:43.0318706Z [36;1m# 百度页要有自己的保存目录：勾完文件却得切页去改目录，是"下到哪儿去了"[0m
+2026-12-14T17:02:43.0318911Z [36;1m# 最常见的来源；三个框改的是同一个设置。[0m
+2026-12-14T17:02:43.0319153Z [36;1massert 'id="bDir"' in page, 'baidu pane has no save path'[0m
+2026-12-14T17:02:43.0319476Z [36;1massert "&dir=' + encodeURIComponent(el('bDir')" in page, \[0m
+2026-12-14T17:02:43.0319810Z [36;1m    'baidu add does not send the path it shows'[0m
+2026-12-14T17:02:43.0320114Z [36;1massert 'id="bSaveDir"' in page, 'baidu pane cannot save the path'[0m
+2026-12-14T17:02:43.0320460Z [36;1massert "dirSync('bDir')" in page, 'the three path fields disagree'[0m
+2026-12-14T17:02:43.0320732Z [36;1mprint('ok')[0m
+2026-12-14T17:02:43.0320893Z [36;1mPY[0m
+2026-12-14T17:02:43.0347850Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:43.0348060Z ##[endgroup]
+2026-12-14T17:02:43.0514439Z ok
+2026-12-14T17:02:43.0562604Z ##[group]Run set -e
+2026-12-14T17:02:43.0562813Z [36;1mset -e[0m
+2026-12-14T17:02:43.0562972Z [36;1mpython3 - <<'PY'[0m
+2026-12-14T17:02:43.0563145Z [36;1mimport io[0m
+2026-12-14T17:02:43.0563375Z [36;1mhtm = io.open('assets/index.html', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0563768Z [36;1massert "go.textContent = '进入'" in htm, 'folder row has no explicit enter button'[0m
+2026-12-14T17:02:43.0564165Z [36;1massert 'nm.onclick' not in htm, 'the folder name navigates again'[0m
+2026-12-14T17:02:43.0564533Z [36;1massert htm.count('qPath.push') == 1, 'a second way into a folder bypasses qLoad'[0m
+2026-12-14T17:02:43.0564900Z [36;1mload = htm.split('function qLoad()', 1)[1].split('function ', 1)[0][0m
+2026-12-14T17:02:43.0565291Z [36;1massert 'qSel = {};' in load, 'qLoad does not drop the selection when the level changes'[0m
+2026-12-14T17:02:43.0565725Z [36;1massert 'pdir: qCurFid()' in htm, 'a ticked row does not remember which level it belongs to'[0m
+2026-12-14T17:02:43.0566178Z [36;1massert 'qSel[k].pdir === qCurFid()' in htm, 'submit does not filter by level'[0m
+2026-12-14T17:02:43.0566557Z [36;1massert 'keys = qCurSel()' in htm, 'submit iterates every tick ever made'[0m
+2026-12-14T17:02:43.0566835Z [36;1mprint('ok')[0m
+2026-12-14T17:02:43.0567000Z [36;1mPY[0m
+2026-12-14T17:02:43.0592202Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:43.0592439Z ##[endgroup]
+2026-12-14T17:02:43.0737741Z ok
+2026-12-14T17:02:43.0781927Z ##[group]Run set -e
+2026-12-14T17:02:43.0782173Z [36;1mset -e[0m
+2026-12-14T17:02:43.0782348Z [36;1mpython3 - <<'PY'[0m
+2026-12-14T17:02:43.0782532Z [36;1mimport io[0m
+2026-12-14T17:02:43.0782738Z [36;1mhdr = io.open('src/dl.h', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0783017Z [36;1mdl = io.open('src/dl.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0783282Z [36;1mapi = io.open('src/api.c', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0783575Z [36;1mhtm = io.open('assets/index.html', encoding='utf-8').read()[0m
+2026-12-14T17:02:43.0783935Z [36;1massert 'int dl_pause(int id, int src)' in hdr, 'pause lost its source argument'[0m
+2026-12-14T17:02:43.0784332Z [36;1massert 'int dl_resume(int id, int src)' in hdr, 'resume lost its source argument'[0m
+2026-12-14T17:02:43.0784718Z [36;1massert 'int dl_cancel(int id, int src)' in hdr, 'cancel lost its source argument'[0m
+2026-12-14T17:02:43.0785137Z [36;1massert 'in_scope(t, id, src)' in dl, 'bulk loops do not share one scope test'[0m
+2026-12-14T17:02:43.0785538Z [36;1massert dl.count('in_scope(t, id, src)') >= 4, 'a bulk loop skipped the scope test'[0m
+2026-12-14T17:02:43.0785909Z [36;1massert 'DL_ARG_BAD' in api, 'an id-less bulk request is not refused'[0m
+2026-12-14T17:02:43.0786251Z [36;1mfor bid in ('pauseAll', 'cancelAll', 'pauseAll2', 'cancelAll2'):[0m
+2026-12-14T17:02:43.0786563Z [36;1m    assert ('id="%s"' % bid) in htm, '%s is missing' % bid[0m
+2026-12-14T17:02:43.0786889Z [36;1massert "?id=all&src=' + src" in htm, 'a bulk button does not name its half'[0m
+2026-12-14T17:02:43.0787273Z [36;1massert "nm.textContent = e.name;" in htm, 'the folder name still carries a slash'[0m
+2026-12-14T17:02:43.0787571Z [36;1mprint('ok')[0m
+2026-12-14T17:02:43.0787738Z [36;1mPY[0m
+2026-12-14T17:02:43.0810078Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:43.0810278Z ##[endgroup]
+2026-12-14T17:02:43.0953484Z ok
+2026-12-14T17:02:43.0996734Z ##[group]Run set -e
+2026-12-14T17:02:43.0997389Z [36;1mset -e[0m
+2026-12-14T17:02:43.0997635Z [36;1mPORT=8520[0m
+2026-12-14T17:02:43.0997849Z [36;1mbase="http://127.0.0.1:$PORT"[0m
+2026-12-14T17:02:43.0998130Z [36;1mQDL_DATA_DIR="$PWD/.smoke-data" QDL_DEFAULT_DIR="$PWD/.smoke-dl" \[0m
+2026-12-14T17:02:43.0998434Z [36;1m  ./quark-dl-linux > server.log 2>&1 &[0m
+2026-12-14T17:02:43.0998641Z [36;1mPID=$![0m
+2026-12-14T17:02:43.0998800Z [36;1mfor i in $(seq 1 30); do[0m
+2026-12-14T17:02:43.0999050Z [36;1m  if curl -fsS "$base/api/health" > /dev/null 2>&1; then break; fi[0m
+2026-12-14T17:02:43.0999307Z [36;1m  sleep 0.5[0m
+2026-12-14T17:02:43.0999467Z [36;1mdone[0m
+2026-12-14T17:02:43.0999609Z [36;1m[0m
+2026-12-14T17:02:43.0999761Z [36;1mecho "--- health ---"[0m
+2026-12-14T17:02:43.0999983Z [36;1mcurl -fsS "$base/api/health" | tee health.json[0m
+2026-12-14T17:02:43.1000204Z [36;1mecho[0m
+2026-12-14T17:02:43.1000397Z [36;1mgrep -q '"ok":true' health.json[0m
+2026-12-14T17:02:43.1000617Z [36;1mgrep -q '"build":"smoke"' health.json[0m
+2026-12-14T17:02:43.1000845Z [36;1mgrep -q '"port":8520' health.json[0m
+2026-12-14T17:02:43.1001039Z [36;1m[0m
+2026-12-14T17:02:43.1001267Z [36;1m# Two concurrency budgets, not one. Each page's selector changes only[0m
+2026-12-14T17:02:43.1001991Z [36;1m# its own half and the choice is written to settings.txt, so a restart[0m
+2026-12-14T17:02:43.1002348Z [36;1m# does not silently drop it back to the default. A shared counter is[0m
+2026-12-14T17:02:43.1002698Z [36;1m# exactly what made a pasted link sit at 0% behind a drive batch.[0m
+2026-12-14T17:02:43.1003020Z [36;1mecho "--- concurrency budget is per source ---"[0m
+2026-12-14T17:02:43.1003372Z [36;1mcurl -fsS -X POST --data 'src=link&limit=4' "$base/api/settings" | tee set-link.json[0m
+2026-12-14T17:02:43.1003698Z [36;1mecho[0m
+2026-12-14T17:02:43.1003870Z [36;1mgrep -q '"limit_link":4' set-link.json[0m
+2026-12-14T17:02:43.1004109Z [36;1mgrep -q '"limit_drive":2' set-link.json[0m
+2026-12-14T17:02:43.1004321Z [36;1m[0m
+2026-12-14T17:02:43.1004586Z [36;1mcurl -fsS -X POST --data 'src=drive&limit=3' "$base/api/settings" > set-drive.json[0m
+2026-12-14T17:02:43.1004896Z [36;1mcat set-drive.json[0m
+2026-12-14T17:02:43.1005070Z [36;1mecho[0m
+2026-12-14T17:02:43.1005258Z [36;1mcurl -fsS "$base/api/dl/list" | tee dl-list.json[0m
+2026-12-14T17:02:43.1005482Z [36;1mecho[0m
+2026-12-14T17:02:43.1005648Z [36;1mgrep -q '"limit_drive":3' dl-list.json[0m
+2026-12-14T17:02:43.1005874Z [36;1mgrep -q '"limit_link":4' dl-list.json[0m
+2026-12-14T17:02:43.1006126Z [36;1mgrep -q '^limit_drive=3$' .smoke-data/settings.txt[0m
+2026-12-14T17:02:43.1006401Z [36;1mgrep -q '^limit_link=4$' .smoke-data/settings.txt[0m
+2026-12-14T17:02:43.1006633Z [36;1m[0m
+2026-12-14T17:02:43.1006844Z [36;1mecho "--- a settings post that changes nothing is refused ---"[0m
+2026-12-14T17:02:43.1007227Z [36;1mcode=$(curl -sS -o /dev/null -w '%{http_code}' -X POST --data 'x=1' "$base/api/settings")[0m
+2026-12-14T17:02:43.1007542Z [36;1mecho "status $code"[0m
+2026-12-14T17:02:43.1007728Z [36;1mtest "$code" = 400[0m
+2026-12-14T17:02:43.1007894Z [36;1m[0m
+2026-12-14T17:02:43.1008071Z [36;1mecho "--- diag as json (what scripts get) ---"[0m
+2026-12-14T17:02:43.1008344Z [36;1mcurl -fsS "$base/api/diag?format=json" | tee diag.json[0m
+2026-12-14T17:02:43.1008584Z [36;1mecho[0m
+2026-12-14T17:02:43.1008776Z [36;1mgrep -q '"expected":"Pan-DL.elf"' diag.json[0m
+2026-12-14T17:02:43.1009006Z [36;1mgrep -q '"port":8520' diag.json[0m
+2026-12-14T17:02:43.1009229Z [36;1mgrep -q '"host":"127.0.0.1:8520"' diag.json[0m
+2026-12-14T17:02:43.1009454Z [36;1mgrep -q '"tls":"mbedtls' diag.json[0m
+2026-12-14T17:02:43.1009710Z [36;1mcurl -sS -D ct-json.txt -o /dev/null "$base/api/diag"[0m
+2026-12-14T17:02:43.1010010Z [36;1mgrep -qi '^content-type: application/json' ct-json.txt[0m
+2026-12-14T17:02:43.1010248Z [36;1m[0m
+2026-12-14T17:02:43.1010592Z [36;1m# The console run had this exact split: the page worked, typing the URL[0m
+2026-12-14T17:02:43.1010959Z [36;1m# did not. Content type and path normalisation are what differ.[0m
+2026-12-14T17:02:43.1011454Z [36;1mecho "--- diag as a page (what a browser gets) ---"[0m
+2026-12-14T17:02:43.1011761Z [36;1mcurl -fsS -H 'Accept: text/html' "$base/api/diag" > diag.html[0m
+2026-12-14T17:02:43.1012111Z [36;1mcurl -sS -D ct-html.txt -o /dev/null -H 'Accept: text/html' "$base/api/diag"[0m
+2026-12-14T17:02:43.1012425Z [36;1mgrep -qi '^content-type: text/html' ct-html.txt[0m
+2026-12-14T17:02:43.1012671Z [36;1mgrep -q '<title>Pan-DL' diag.html[0m
+2026-12-14T17:02:43.1012888Z [36;1mgrep -q 'Pan-DL.elf' diag.html[0m
+2026-12-14T17:02:43.1013074Z [36;1m[0m
+2026-12-14T17:02:43.1013298Z [36;1mecho "--- diag keeps working with a query or a trailing slash ---"[0m
+2026-12-14T17:02:43.1013594Z [36;1mcurl -fsS "$base/api/diag?x=1" > /dev/null[0m
+2026-12-14T17:02:43.1013815Z [36;1mcurl -fsS "$base/api/diag/" > /dev/null[0m
+2026-12-14T17:02:43.1014139Z [36;1mcurl -fsS -H 'Accept: text/html' "$base/api/diag?format=json" | head -c 20 | grep -q '{'[0m
+2026-12-14T17:02:43.1014447Z [36;1m[0m
+2026-12-14T17:02:43.1014604Z [36;1mecho "--- diag as plain text ---"[0m
+2026-12-14T17:02:43.1014840Z [36;1mcurl -fsS "$base/api/diag.txt" | tee diag.txt[0m
+2026-12-14T17:02:43.1015069Z [36;1mgrep -q 'Pan-DL.elf' diag.txt[0m
+2026-12-14T17:02:43.1015256Z [36;1m[0m
+2026-12-14T17:02:43.1015450Z [36;1mecho "--- unknown endpoint is a 404, not a hang ---"[0m
+2026-12-14T17:02:43.1015758Z [36;1mcode=$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/nope")[0m
+2026-12-14T17:02:43.1016021Z [36;1mecho "status $code"[0m
+2026-12-14T17:02:43.1016203Z [36;1mtest "$code" = 404[0m
+2026-12-14T17:02:43.1016366Z [36;1m[0m
+2026-12-14T17:02:43.1016583Z [36;1m# Two hardening checks, one request each. The long-target one is the[0m
+2026-12-14T17:02:43.1016943Z [36;1m# regression test for a stack overflow: asset_request copied the whole[0m
+2026-12-14T17:02:43.1017300Z [36;1m# target into char path[PATH_MAX] with no bound, so a request with a[0m
+2026-12-14T17:02:43.1017642Z [36;1m# very long path ran off the stack. The second keeps the API from[0m
+2026-12-14T17:02:43.1018000Z [36;1m# granting cross-origin reads again - the page is same-origin and never[0m
+2026-12-14T17:02:43.1018354Z [36;1m# needed it, while a "*" let any other open page read the queue and the[0m
+2026-12-14T17:02:43.1018625Z [36;1m# signed CDN links.[0m
+2026-12-14T17:02:43.1018861Z [36;1mecho "--- a very long request target is a 404, not a crash ---"[0m
+2026-12-14T17:02:43.1019135Z [36;1mLONG=$(python3 -c 'print("a" * 5000)')[0m
+2026-12-14T17:02:43.1019396Z [36;1mcode=$(curl -sS -o /dev/null -w '%{http_code}' "$base/$LONG")[0m
+2026-12-14T17:02:43.1019657Z [36;1mecho "status $code"[0m
+2026-12-14T17:02:43.1019832Z [36;1mtest "$code" = 404[0m
+2026-12-14T17:02:43.1020030Z [36;1mcurl -fsS "$base/api/health" > /dev/null[0m
+2026-12-14T17:02:43.1020242Z [36;1mecho "still alive"[0m
+2026-12-14T17:02:43.1020411Z [36;1m[0m
+2026-12-14T17:02:43.1020598Z [36;1mecho "--- the API grants no cross-origin access ---"[0m
+2026-12-14T17:02:43.1020882Z [36;1mcurl -sS -D acao.txt -o /dev/null "$base/api/health"[0m
+2026-12-14T17:02:43.1021185Z [36;1mif grep -qi '^access-control-allow-origin' acao.txt; then[0m
+2026-12-14T17:02:43.1021613Z [36;1m  echo "API grants cross-origin access again"[0m
+2026-12-14T17:02:43.1021843Z [36;1m  cat acao.txt[0m
+2026-12-14T17:02:43.1022013Z [36;1m  exit 1[0m
+2026-12-14T17:02:43.1022163Z [36;1mfi[0m
+2026-12-14T17:02:43.1022306Z [36;1m[0m
+2026-12-14T17:02:43.1022455Z [36;1mecho "--- index ---"[0m
+2026-12-14T17:02:43.1022647Z [36;1mcurl -fsS "$base/" | head -c 120[0m
+2026-12-14T17:02:43.1022847Z [36;1mecho[0m
+2026-12-14T17:02:43.1022990Z [36;1m[0m
+2026-12-14T17:02:43.1023207Z [36;1m# The QR renderer is a second script; a 404 here is a blank scan panel[0m
+2026-12-14T17:02:43.1023492Z [36;1m# with no error anywhere in sight.[0m
+2026-12-14T17:02:43.1023789Z [36;1mecho "--- qrcode.js ---"[0m
+2026-12-14T17:02:43.1024053Z [36;1m# --compressed matters: assets are stored gzipped and served with[0m
+2026-12-14T17:02:43.1024468Z [36;1m# Content-Encoding, so a plain curl writes bytes that grep cannot see.[0m
+2026-12-14T17:02:43.1024834Z [36;1mcurl -fsS --compressed -D qr-ct.txt -o qrcode.js "$base/qrcode.js"[0m
+2026-12-14T17:02:43.1025126Z [36;1mgrep -qi "javascript" qr-ct.txt[0m
+2026-12-14T17:02:43.1025347Z [36;1mgrep -q "window.qrCode" qrcode.js[0m
+2026-12-14T17:02:43.1025585Z [36;1mcurl -fsS --compressed "$base/" > index.html[0m
+2026-12-14T17:02:43.1025820Z [36;1mgrep -q '/qrcode.js' index.html[0m
+2026-12-14T17:02:43.1026012Z [36;1m[0m
+2026-12-14T17:02:43.1026230Z [36;1m# The scan card was reported missing by a user who was looking at a[0m
+2026-12-14T17:02:43.1026567Z [36;1m# page the browser had cached from an older build. Both halves are[0m
+2026-12-14T17:02:43.1026910Z [36;1m# asserted now: the card is in the page, and the page cannot be cached.[0m
+2026-12-14T17:02:43.1027217Z [36;1mecho "--- scan card and cache headers ---"[0m
+2026-12-14T17:02:43.1027455Z [36;1mgrep -q '<h2>夸克账号</h2>' index.html[0m
+2026-12-14T17:02:43.1027665Z [36;1mgrep -q 'id="qQr"' index.html[0m
+2026-12-14T17:02:43.1027869Z [36;1mgrep -q 'var PAGE_V' index.html[0m
+2026-12-14T17:02:43.1028105Z [36;1mcurl -sS -D index-hdr.txt -o /dev/null "$base/"[0m
+2026-12-14T17:02:43.1028387Z [36;1mgrep -qi '^cache-control: no-store' index-hdr.txt[0m
+2026-12-14T17:02:43.1028687Z [36;1mcurl -sS -D diag-hdr.txt -o /dev/null "$base/api/diag?format=json"[0m
+2026-12-14T17:02:43.1028985Z [36;1mgrep -qi '^cache-control: no-store' diag-hdr.txt[0m
+2026-12-14T17:02:43.1029208Z [36;1m[0m
+2026-12-14T17:02:43.1029426Z [36;1m# The page carries its own version so it can tell a stale copy from a[0m
+2026-12-14T17:02:43.1029774Z [36;1m# build that really lacks a feature. If it drifts from the binary the[0m
+2026-12-14T17:02:43.1030105Z [36;1m# warning turns into noise, so the drift fails the build.[0m
+2026-12-14T17:02:43.1030399Z [36;1mecho "--- page version matches the binary ---"[0m
+2026-12-14T17:02:43.1030681Z [36;1mWANT=$(sed -n 's/^APP_VERSION := //p' Makefile | tr -d ' ')[0m
+2026-12-14T17:02:43.1030967Z [36;1mgrep -qF "var PAGE_V = '$WANT'" index.html || {[0m
+2026-12-14T17:02:43.1031278Z [36;1m  echo "index.html PAGE_V does not match APP_VERSION=$WANT"; exit 1; }[0m
+2026-12-14T17:02:43.1031758Z [36;1m[0m
+2026-12-14T17:02:43.1031913Z [36;1mecho "--- boot log ---"[0m
+2026-12-14T17:02:43.1032180Z [36;1m# The start-up trail is the only evidence a user has when the console[0m
+2026-12-14T17:02:43.1032521Z [36;1m# shows no process. If it stops being written, that report becomes[0m
+2026-12-14T17:02:43.1032812Z [36;1m# unanswerable again.[0m
+2026-12-14T17:02:43.1033012Z [36;1mtest -f .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1033216Z [36;1mcat .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1033431Z [36;1mgrep -q "ELF 已加载" .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1033669Z [36;1mgrep -q "main 进入" .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1033903Z [36;1mgrep -q "api_init 完成" .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1034148Z [36;1mgrep -q "监听端口 8520" .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1034425Z [36;1m# Smoke has no login, so the queue must say so out loud. A silent[0m
+2026-12-14T17:02:43.1034751Z [36;1m# "no cookie" is what produced 412s that took a build to diagnose.[0m
+2026-12-14T17:02:43.1035168Z [36;1mgrep -q "下载登录头：没有会话" .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1035377Z [36;1m[0m
+2026-12-14T17:02:43.1035598Z [36;1m# The 日志 tab reads the same trail over HTTP. If the endpoint stops[0m
+2026-12-14T17:02:43.1035920Z [36;1m# serving it, the tab shows "还没有日志" and the trail is useless.[0m
+2026-12-14T17:02:43.1036211Z [36;1mecho "--- log endpoint serves the trail ---"[0m
+2026-12-14T17:02:43.1036462Z [36;1mcurl -fsS "$base/api/log" | tee api-log.txt[0m
+2026-12-14T17:02:43.1036691Z [36;1mgrep -q "ELF 已加载" api-log.txt[0m
+2026-12-14T17:02:43.1036951Z [36;1m[0m
+2026-12-14T17:02:43.1037182Z [36;1m# The queue button used to fail silently: the handler wrote no trace,[0m
+2026-12-14T17:02:43.1037578Z [36;1m# and the page printed its answer into a different card. Both halves[0m
+2026-12-14T17:02:43.1037925Z [36;1m# are asserted here - the request reaches the handler, and the handler[0m
+2026-12-14T17:02:43.1038267Z [36;1m# says where it stopped. Not logged in is the expected answer in[0m
+2026-12-14T17:02:43.1038608Z [36;1m# smoke, which makes it a stable, cookie-free check of the whole path[0m
+2026-12-14T17:02:43.1038952Z [36;1m# (routing, body collection, url-decoding of tab-separated items).[0m
+2026-12-14T17:02:43.1039254Z [36;1mecho "--- add endpoint reaches the handler ---"[0m
+2026-12-14T17:02:43.1039572Z [36;1mcurl -sS -X POST --data 'items=abc%09file.bin%09f' "$base/api/quark/add"[0m
+2026-12-14T17:02:43.1039845Z [36;1mecho[0m
+2026-12-14T17:02:43.1040018Z [36;1mgrep -q "add: 收到请求" .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1040248Z [36;1mgrep -q "add: 会话无效" .smoke-data/boot.log[0m
+2026-12-14T17:02:43.1040450Z [36;1m[0m
+2026-12-14T17:02:43.1040640Z [36;1mecho "--- queue feedback lives in the browse card ---"[0m
+2026-12-14T17:02:43.1040893Z [36;1mgrep -q 'id="qAddMsg"' index.html[0m
+2026-12-14T17:02:43.1041110Z [36;1mgrep -q 'function qaMsg' index.html[0m
+2026-12-14T17:02:43.1041428Z [36;1m[0m
+2026-12-14T17:02:43.1041580Z [36;1mecho "--- exit ---"[0m
+2026-12-14T17:02:43.1041777Z [36;1mcurl -fsS -X POST "$base/api/exit"[0m
+2026-12-14T17:02:43.1041966Z [36;1mecho[0m
+2026-12-14T17:02:43.1042110Z [36;1m[0m
+2026-12-14T17:02:43.1042254Z [36;1mfor i in $(seq 1 20); do[0m
+2026-12-14T17:02:43.1042516Z [36;1m  if ! kill -0 "$PID" 2>/dev/null; then echo "process exited"; exit 0; fi[0m
+2026-12-14T17:02:43.1042788Z [36;1m  sleep 0.5[0m
+2026-12-14T17:02:43.1042948Z [36;1mdone[0m
+2026-12-14T17:02:43.1043125Z [36;1mecho "process did not exit after /api/exit"[0m
+2026-12-14T17:02:43.1043348Z [36;1mcat server.log[0m
+2026-12-14T17:02:43.1043527Z [36;1mexit 1[0m
+2026-12-14T17:02:43.1065792Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:43.1066011Z ##[endgroup]
+2026-12-14T17:02:43.1168023Z --- health ---
+2026-12-14T17:02:43.1228608Z {"ok":true,"app":"Pan-DL","version":"0.13.2","build":"smoke","pid":3553,"port":8520,"uptime_ms":9,"name":"Pan-DL.elf","host":"127.0.0.1:8520"}
+2026-12-14T17:02:43.1253599Z --- concurrency budget is per source ---
+2026-12-14T17:02:43.1314310Z {"ok":true,"dir":"/home/runner/work/quark-dl-native/quark-dl-native/.smoke-dl","limit_drive":2,"limit_link":4,"limit_baidu":1,"tasks":0,"running":0}
+2026-12-14T17:02:43.1390310Z {"ok":true,"dir":"/home/runner/work/quark-dl-native/quark-dl-native/.smoke-dl","limit_drive":3,"limit_link":4,"limit_baidu":1,"tasks":0,"running":0}
+2026-12-14T17:02:43.1449917Z {"dir":"/home/runner/work/quark-dl-native/quark-dl-native/.smoke-dl","limit_drive":3,"limit_link":4,"limit_baidu":1,"running_drive":0,"running_link":0,"running_baidu":0,"tasks":[]}
+2026-12-14T17:02:43.1481108Z --- a settings post that changes nothing is refused ---
+2026-12-14T17:02:43.1532907Z status 400
+2026-12-14T17:02:43.1533195Z --- diag as json (what scripts get) ---
+2026-12-14T17:02:43.1587859Z {"app":"Pan-DL","version":"0.13.2","build":"smoke","pid":3553,"ppid":3552,"port":8520,"uptime_ms":45,"name":{"expected":"Pan-DL.elf","kernel":"Pan-DL.elf","readable":true,"ok":true,"instances":1},"host":"127.0.0.1:8520","requests":7,"last_request":"GET /api/diag","exiting":false,"net":{"tls":"mbedtls, 118 个根证书","resolver":"-"},"dl":{"running":0,"tasks":0,"dir":"/home/runner/work/quark-dl-native/quark-dl-native/.smoke-dl"}}
+2026-12-14T17:02:43.1676646Z --- diag as a page (what a browser gets) ---
+2026-12-14T17:02:43.1792386Z --- diag keeps working with a query or a trailing slash ---
+2026-12-14T17:02:43.1934945Z --- diag as plain text ---
+2026-12-14T17:02:43.1980363Z app       Pan-DL 0.13.2
+2026-12-14T17:02:43.1980797Z build     smoke
+2026-12-14T17:02:43.1981095Z pid       3553 (parent 3552)
+2026-12-14T17:02:43.1981763Z port      8520
+2026-12-14T17:02:43.1982063Z host      127.0.0.1:8520
+2026-12-14T17:02:43.1982511Z name      Pan-DL.elf  (expected Pan-DL.elf)
+2026-12-14T17:02:43.1982863Z instances 1
+2026-12-14T17:02:43.1983159Z uptime    84 ms
+2026-12-14T17:02:43.1983477Z requests  14, last GET /api/diag.txt
+2026-12-14T17:02:43.1983798Z exiting   no
+2026-12-14T17:02:43.1986334Z tls       mbedtls, 118 个根证书
+2026-12-14T17:02:43.1986649Z resolver  -
+2026-12-14T17:02:43.1987133Z downloads 0 running, 0 known -> /home/runner/work/quark-dl-native/quark-dl-native/.smoke-dl
+2026-12-14T17:02:43.1994285Z --- unknown endpoint is a 404, not a hang ---
+2026-12-14T17:02:43.2042218Z status 404
+2026-12-14T17:02:43.2042670Z --- a very long request target is a 404, not a crash ---
+2026-12-14T17:02:43.2218912Z status 404
+2026-12-14T17:02:43.2267872Z still alive
+2026-12-14T17:02:43.2268284Z --- the API grants no cross-origin access ---
+2026-12-14T17:02:43.2326255Z --- index ---
+2026-12-14T17:02:43.2373180Z �     ���wW�(�;EE�&�[~�@0��Wwr'�$@�|��deJR�V[V	������
+2026-12-14T17:02:43.2376962Z lcc��y� 	�&��� ��Y��S�]��S��~�SuNUI���t�;}����y��~��w��
+2026-12-14T17:02:43.2377380Z --- qrcode.js ---
+2026-12-14T17:02:43.2498235Z --- scan card and cache headers ---
+2026-12-14T17:02:43.2634682Z --- page version matches the binary ---
+2026-12-14T17:02:43.2657082Z --- boot log ---
+2026-12-14T17:02:43.2665012Z [1797267763] ELF 已加载, 构造函数执行, 首个资源 /index.html
+2026-12-14T17:02:43.2665328Z [1797267763] main 进入, build smoke, pid 3553
+2026-12-14T17:02:43.2665572Z [1797267763] api_init 开始
+2026-12-14T17:02:43.2665770Z [1797267763] 网络层就绪
+2026-12-14T17:02:43.2666098Z [1797267763] dl_init 开始 (/home/runner/work/quark-dl-native/quark-dl-native/.smoke-data)
+2026-12-14T17:02:43.2666436Z [1797267763] dl_init 完成
+2026-12-14T17:02:43.2666627Z [1797267763] quark_init 完成
+2026-12-14T17:02:43.2666815Z [1797267763] bd_init 完成
+2026-12-14T17:02:43.2667014Z [1797267763] 下载登录头：没有会话
+2026-12-14T17:02:43.2667195Z [1797267763] 百度登录头：没有会话
+2026-12-14T17:02:43.2667376Z [1797267763] api_init 完成
+2026-12-14T17:02:43.2667606Z [1797267763] 监听端口 8520
+2026-12-14T17:02:43.2702909Z --- log endpoint serves the trail ---
+2026-12-14T17:02:43.2747211Z [1797267763] ELF 已加载, 构造函数执行, 首个资源 /index.html
+2026-12-14T17:02:43.2747696Z [1797267763] main 进入, build smoke, pid 3553
+2026-12-14T17:02:43.2748127Z [1797267763] api_init 开始
+2026-12-14T17:02:43.2748487Z [1797267763] 网络层就绪
+2026-12-14T17:02:43.2749019Z [1797267763] dl_init 开始 (/home/runner/work/quark-dl-native/quark-dl-native/.smoke-data)
+2026-12-14T17:02:43.2749576Z [1797267763] dl_init 完成
+2026-12-14T17:02:43.2749915Z [1797267763] quark_init 完成
+2026-12-14T17:02:43.2750243Z [1797267763] bd_init 完成
+2026-12-14T17:02:43.2750568Z [1797267763] 下载登录头：没有会话
+2026-12-14T17:02:43.2750884Z [1797267763] 百度登录头：没有会话
+2026-12-14T17:02:43.2751152Z [1797267763] api_init 完成
+2026-12-14T17:02:43.2751895Z [1797267763] 监听端口 8520
+2026-12-14T17:02:43.2761923Z --- add endpoint reaches the handler ---
+2026-12-14T17:02:43.2808060Z {"ok":false,"need_login":true,"error":"还没有登录"}
+2026-12-14T17:02:43.2824478Z --- queue feedback lives in the browse card ---
+2026-12-14T17:02:43.2840149Z --- exit ---
+2026-12-14T17:02:43.2884138Z {"ok":true,"exit":"pending","in_ms":250}
+2026-12-14T17:02:43.8388468Z process exited
+2026-12-14T17:02:43.8419779Z ##[group]Run bash tools/test-stage2.sh
+2026-12-14T17:02:43.8420151Z [36;1mbash tools/test-stage2.sh[0m
+2026-12-14T17:02:43.8450420Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:43.8450642Z ##[endgroup]
+2026-12-14T17:02:43.8530520Z 
+2026-12-14T17:02:43.8530882Z === create two CAs: one the payload trusts, one it must reject ===
+2026-12-14T17:02:44.6306528Z 
+2026-12-14T17:02:44.6307027Z === start mock servers ===
+2026-12-14T17:02:44.9002588Z 
+2026-12-14T17:02:44.9003005Z === start quark-dl ===
+2026-12-14T17:02:44.9122801Z 
+2026-12-14T17:02:44.9123188Z === the 0.12 session file is renamed, not ignored ===
+2026-12-14T17:02:44.9123437Z 
+2026-12-14T17:02:44.9123565Z === diag reports the TLS layer and the root store ===
+2026-12-14T17:02:44.9308446Z tls = mbedtls, 118 个根证书（含附加证书）
+2026-12-14T17:02:44.9338529Z 
+2026-12-14T17:02:44.9339106Z === self-test over https, trusting only the generated CA ===
+2026-12-14T17:02:44.9433555Z {"ok":true,"url":"https://localhost:9443/echo","host":"localhost","ip":"127.0.0.1","resolver":"getaddrinfo","dns_ms":0,"tls":"TLSv1.2 / TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384","cert":"CN=localhost","cert_issuer":"CN=good test CA","cert_expires":"2026-12-16","status":200,"bytes":103,"connect_ms":2,"total_ms":3,"stage":"done","error":""}
+2026-12-14T17:02:44.9567740Z https ok, certificate = CN=localhost
+2026-12-14T17:02:44.9594566Z 
+2026-12-14T17:02:44.9595033Z === self-test rejects a certificate signed by an unknown CA ===
+2026-12-14T17:02:44.9685458Z {"ok":false,"url":"https://localhost:9444/echo","host":"localhost","ip":"127.0.0.1","resolver":"getaddrinfo","dns_ms":0,"tls":"TLSv1.2 / TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384","cert":"CN=localhost","cert_issuer":"CN=bad test CA","cert_expires":"2026-12-16","status":0,"bytes":0,"connect_ms":3,"total_ms":2,"stage":"connect","error":"证书校验失败 [0x00000008]: 签发它的 CA 不在信任库里"}
+2026-12-14T17:02:44.9816135Z rejected as expected: 证书校验失败 [0x00000008]: 签发它的 CA 不在信任库里
+2026-12-14T17:02:44.9816675Z refused certificate was CN=localhost issued by CN=bad test CA
+2026-12-14T17:02:44.9842389Z 
+2026-12-14T17:02:44.9842955Z === download 300000 bytes over plain http ===
+2026-12-14T17:02:45.0349876Z {"ok":true,"added":1,"ids":[1],"errors":[]}
+2026-12-14T17:02:45.1125801Z file ok: 300000 bytes
+2026-12-14T17:02:45.1126035Z 
+2026-12-14T17:02:45.1126261Z === a pasted link saves as its last path segment, not as a directory tree ===
+2026-12-14T17:02:45.1198076Z {"ok":true,"added":1,"ids":[2],"errors":[]}
+2026-12-14T17:02:45.1962842Z nested link saved flat: 5000 bytes
+2026-12-14T17:02:45.2463186Z a pasted link is reported as src=link, so the page can list it separately
+2026-12-14T17:02:45.2530003Z 
+2026-12-14T17:02:45.2530148Z === clearing one half of the queue leaves the other half alone ===
+2026-12-14T17:02:45.2602756Z {"ok":true,"cleared":0}
+2026-12-14T17:02:45.3092615Z 2 link task(s) survived a drive-only clear
+2026-12-14T17:02:45.3160057Z 
+2026-12-14T17:02:45.3160248Z === bulk pause/cancel are scoped and leave finished work alone ===
+2026-12-14T17:02:45.3225283Z cancel with no id -> 400
+2026-12-14T17:02:45.3292476Z {"ok":true,"paused":0}
+2026-12-14T17:02:45.3785772Z pause-all skipped finished tasks: 0 touched
+2026-12-14T17:02:45.3925924Z {"ok":true,"canceled":0}
+2026-12-14T17:02:45.4418149Z cancel-all left finished work intact
+2026-12-14T17:02:45.4483154Z 
+2026-12-14T17:02:45.4483619Z === a quark CDN link is refused without UA, Referer and cookie ===
+2026-12-14T17:02:45.5760646Z 412 without the headers, 200 with them, 40000 bytes matched
+2026-12-14T17:02:45.5760886Z 
+2026-12-14T17:02:45.5761029Z === a signed link longer than the queue slot must arrive whole ===
+2026-12-14T17:02:45.7073526Z a 1262-byte link arrived with all 1200 signature bytes
+2026-12-14T17:02:45.7073800Z 
+2026-12-14T17:02:45.7073989Z === a redirect whose Location is a long signed URL must be followed whole ===
+2026-12-14T17:02:45.8302787Z 1300-byte Location followed, 22000 bytes matched
+2026-12-14T17:02:45.8303046Z 
+2026-12-14T17:02:45.8303483Z === resume: a pre-seeded .part must produce a Range request ===
+2026-12-14T17:02:45.8326186Z slow.part seeded with 120000 bytes
+2026-12-14T17:02:47.0352819Z resumed from byte 120000 and matched byte for byte
+2026-12-14T17:02:47.0353108Z 
+2026-12-14T17:02:47.0353238Z === chunked body with no Content-Length ===
+2026-12-14T17:02:47.1589463Z 
+2026-12-14T17:02:47.1590150Z === an expired link is reported, not retried forever ===
+2026-12-14T17:02:47.2927006Z reported: HTTP 404：链接无效或已过期
+2026-12-14T17:02:47.3001015Z 
+2026-12-14T17:02:47.3001606Z === download over TLS ===
+2026-12-14T17:02:47.4259511Z tls download ok: 70000 bytes
+2026-12-14T17:02:47.4259757Z 
+2026-12-14T17:02:47.4259920Z === re-adding a finished URL does not download it twice ===
+2026-12-14T17:02:47.4487312Z same task id returned
+2026-12-14T17:02:47.4487535Z 
+2026-12-14T17:02:47.4488687Z === re-adding a link whose file was deleted downloads it again ===
+2026-12-14T17:02:47.4994057Z exists=false for the deleted file, so the page can offer a re-download
+2026-12-14T17:02:47.5138844Z {"ok":true,"added":1,"ids":[1],"errors":[]}
+2026-12-14T17:02:47.5909390Z downloaded again: 300000 bytes
+2026-12-14T17:02:47.5909646Z 
+2026-12-14T17:02:47.5909783Z === the retry endpoint requeues a finished task ===
+2026-12-14T17:02:47.5977899Z {"ok":true,"queued":1}
+2026-12-14T17:02:47.6722248Z retried and failed again, as it must for a 404
+2026-12-14T17:02:47.6722477Z 
+2026-12-14T17:02:47.6722555Z === the queue is written to disk ===
+2026-12-14T17:02:47.6746129Z persisted 9 task(s)
+2026-12-14T17:02:47.6746284Z 
+2026-12-14T17:02:47.6746479Z === after a restart, a finished task whose file is gone reads as missing ===
+2026-12-14T17:02:47.7318900Z state = missing | exists = False | total = 300000
+2026-12-14T17:02:47.7389212Z a deleted file is 'missing', not 'failed': nothing failed, the bytes left
+2026-12-14T17:02:47.7389497Z 
+2026-12-14T17:02:47.7389606Z all stage-2 checks passed
+2026-12-14T17:02:47.7405375Z --- server log ---
+2026-12-14T17:02:47.7414083Z Pan-DL.elf
+2026-12-14T17:02:47.7414284Z build: smoke
+2026-12-14T17:02:47.7414519Z listening on port 8520
+2026-12-14T17:02:47.7414727Z Pan-DL.elf
+2026-12-14T17:02:47.7414902Z build: smoke
+2026-12-14T17:02:47.7415095Z listening on port 8520
+2026-12-14T17:02:47.7415312Z --- mock log (tail) ---
+2026-12-14T17:02:47.7436825Z 127.0.0.1 "GET /slow?size=300000 HTTP/1.1" 206 -
+2026-12-14T17:02:47.7437091Z ----------------------------------------
+2026-12-14T17:02:47.7437371Z Exception occurred during processing of request from ('127.0.0.1', 53674)
+2026-12-14T17:02:47.7437703Z Traceback (most recent call last):
+2026-12-14T17:02:47.7438080Z   File "/usr/lib/python3.12/socketserver.py", line 692, in process_request_thread
+2026-12-14T17:02:47.7438463Z     self.finish_request(request, client_address)
+2026-12-14T17:02:47.7438747Z   File "/usr/lib/python3.12/socketserver.py", line 362, in finish_request
+2026-12-14T17:02:47.7439068Z     self.RequestHandlerClass(request, client_address, self)
+2026-12-14T17:02:47.7439386Z   File "/usr/lib/python3.12/socketserver.py", line 761, in __init__
+2026-12-14T17:02:47.7439646Z     self.handle()
+2026-12-14T17:02:47.7439856Z   File "/usr/lib/python3.12/http/server.py", line 436, in handle
+2026-12-14T17:02:47.7440110Z     self.handle_one_request()
+2026-12-14T17:02:47.7440363Z   File "/usr/lib/python3.12/http/server.py", line 424, in handle_one_request
+2026-12-14T17:02:47.7440628Z     method()
+2026-12-14T17:02:47.7440908Z   File "/home/runner/work/quark-dl-native/quark-dl-native/tools/mockdl.py", line 233, in do_GET
+2026-12-14T17:02:47.7441255Z     self.wfile.write(body[i:i + step])
+2026-12-14T17:02:47.7441656Z   File "/usr/lib/python3.12/socketserver.py", line 840, in write
+2026-12-14T17:02:47.7441909Z     self._sock.sendall(b)
+2026-12-14T17:02:47.7442100Z BrokenPipeError: [Errno 32] Broken pipe
+2026-12-14T17:02:47.7442351Z ----------------------------------------
+2026-12-14T17:02:47.7442549Z RANGE /chunked bytes=1-2
+2026-12-14T17:02:47.7442763Z 127.0.0.1 "GET /chunked?size=90000 HTTP/1.1" 200 -
+2026-12-14T17:02:47.7442983Z ----------------------------------------
+2026-12-14T17:02:47.7443490Z Exception occurred during processing of request from ('127.0.0.1', 53680)
+2026-12-14T17:02:47.7443781Z Traceback (most recent call last):
+2026-12-14T17:02:47.7444062Z   File "/usr/lib/python3.12/socketserver.py", line 692, in process_request_thread
+2026-12-14T17:02:47.7444384Z     self.finish_request(request, client_address)
+2026-12-14T17:02:47.7444625Z 127.0.0.1 "GET /chunked?size=90000 HTTP/1.1" 200 -
+2026-12-14T17:02:47.7444905Z   File "/usr/lib/python3.12/socketserver.py", line 362, in finish_request
+2026-12-14T17:02:47.7445218Z     self.RequestHandlerClass(request, client_address, self)
+2026-12-14T17:02:47.7445519Z   File "/usr/lib/python3.12/socketserver.py", line 761, in __init__
+2026-12-14T17:02:47.7445765Z     self.handle()
+2026-12-14T17:02:47.7445967Z   File "/usr/lib/python3.12/http/server.py", line 436, in handle
+2026-12-14T17:02:47.7446233Z     self.handle_one_request()
+2026-12-14T17:02:47.7446575Z   File "/usr/lib/python3.12/http/server.py", line 424, in handle_one_request
+2026-12-14T17:02:47.7446842Z     method()
+2026-12-14T17:02:47.7447125Z   File "/home/runner/work/quark-dl-native/quark-dl-native/tools/mockdl.py", line 197, in do_GET
+2026-12-14T17:02:47.7447456Z     self.wfile.write(b'\r\n')
+2026-12-14T17:02:47.7447682Z   File "/usr/lib/python3.12/socketserver.py", line 840, in write
+2026-12-14T17:02:47.7447922Z     self._sock.sendall(b)
+2026-12-14T17:02:47.7448108Z BrokenPipeError: [Errno 32] Broken pipe
+2026-12-14T17:02:47.7448311Z ----------------------------------------
+2026-12-14T17:02:47.7448507Z 127.0.0.1 "GET /missing HTTP/1.1" 404 -
+2026-12-14T17:02:47.7448698Z RANGE /file bytes=1-2
+2026-12-14T17:02:47.7448887Z 127.0.0.1 "GET /file?size=70000 HTTP/1.1" 206 -
+2026-12-14T17:02:47.7449107Z 127.0.0.1 "GET /file?size=70000 HTTP/1.1" 200 -
+2026-12-14T17:02:47.7449307Z RANGE /file bytes=1-2
+2026-12-14T17:02:47.7449487Z 127.0.0.1 "GET /file?size=300000 HTTP/1.1" 206 -
+2026-12-14T17:02:47.7449708Z 127.0.0.1 "GET /file?size=300000 HTTP/1.1" 200 -
+2026-12-14T17:02:47.7449921Z 127.0.0.1 "GET /missing HTTP/1.1" 404 -
+2026-12-14T17:02:47.7452103Z --- app boot log (tail) ---
+2026-12-14T17:02:47.7458765Z [1797267764] quark_init 完成
+2026-12-14T17:02:47.7458988Z [1797267764] bd_init 完成
+2026-12-14T17:02:47.7459277Z [1797267764] cookie.txt 改用 quark-cookie.txt（沿用旧登录态）
+2026-12-14T17:02:47.7459535Z [1797267764] 下载登录头：已装载
+2026-12-14T17:02:47.7459749Z [1797267764] 百度登录头：没有会话
+2026-12-14T17:02:47.7459935Z [1797267764] api_init 完成
+2026-12-14T17:02:47.7460130Z [1797267764] 监听端口 8520
+2026-12-14T17:02:47.7460352Z [1797267765] 下载 file：URL 38 字节，续传 0 字节，登录头=是
+2026-12-14T17:02:47.7460645Z [1797267765] 任务 #1 file：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7461004Z [1797267765] 下载 deep.bin：URL 68 字节，续传 0 字节，登录头=是
+2026-12-14T17:02:47.7461454Z [1797267765] 任务 #2 deep.bin：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7461822Z [1797267765] 下载 hotlink：URL 40 字节，续传 0 字节，登录头=是
+2026-12-14T17:02:47.7462221Z [1797267765] 任务 #3 hotlink：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7462626Z [1797267765] 下载 hotlink-long：URL 1262 字节，续传 0 字节，登录头=是
+2026-12-14T17:02:47.7463025Z [1797267765] 任务 #4 hotlink-long：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7463442Z [1797267765] 下载 redirect-long：URL 58 字节，续传 0 字节，登录头=是
+2026-12-14T17:02:47.7463871Z [1797267765] 任务 #5 redirect-long：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7464183Z [1797267765] 下载 slow：URL 38 字节，续传 120000 字节，登录头=是
+2026-12-14T17:02:47.7464460Z [1797267766] 任务 #6 slow：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7464744Z [1797267767] 下载 chunked：URL 40 字节，续传 0 字节，登录头=是
+2026-12-14T17:02:47.7465039Z [1797267767] 任务 #7 chunked：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7465408Z [1797267767] 任务 #8 missing：state=3 src=2 slot=1 running=0/2 HTTP 404：链接无效或已过期
+2026-12-14T17:02:47.7465730Z [1797267767] 下载 tls.bin：URL 38 字节，续传 0 字节，登录头=是
+2026-12-14T17:02:47.7466012Z [1797267767] 任务 #9 tls.bin：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7466505Z [1797267767] 任务 #1 file：state=2 src=2 slot=1 running=0/2 文件已存在，跳过
+2026-12-14T17:02:47.7466801Z [1797267767] 下载 file：URL 38 字节，续传 0 字节，登录头=是
+2026-12-14T17:02:47.7467070Z [1797267767] 任务 #1 file：state=2 src=2 slot=1 running=0/2 
+2026-12-14T17:02:47.7467403Z [1797267767] 任务 #8 missing：state=3 src=2 slot=1 running=0/2 HTTP 404：链接无效或已过期
+2026-12-14T17:02:47.7467740Z [1797267767] ELF 已加载, 构造函数执行, 首个资源 /index.html
+2026-12-14T17:02:47.7467997Z [1797267767] main 进入, build smoke, pid 3832
+2026-12-14T17:02:47.7468218Z [1797267767] api_init 开始
+2026-12-14T17:02:47.7468405Z [1797267767] 网络层就绪
+2026-12-14T17:02:47.7468607Z [1797267767] dl_init 开始 (/tmp/tmp.IU01ntsxWd)
+2026-12-14T17:02:47.7468826Z [1797267767] dl_init 完成
+2026-12-14T17:02:47.7469009Z [1797267767] quark_init 完成
+2026-12-14T17:02:47.7469192Z [1797267767] bd_init 完成
+2026-12-14T17:02:47.7469374Z [1797267767] 下载登录头：已装载
+2026-12-14T17:02:47.7469555Z [1797267767] 百度登录头：没有会话
+2026-12-14T17:02:47.7469810Z [1797267767] api_init 完成
+2026-12-14T17:02:47.7469990Z [1797267767] 监听端口 8520
+2026-12-14T17:02:47.7470162Z --- destination ---
+2026-12-14T17:02:47.7472380Z total 572
+2026-12-14T17:02:47.7472597Z -rwxrwxrwx 1 runner runner  90000 Dec 14 17:02 chunked
+2026-12-14T17:02:47.7472912Z -rwxrwxrwx 1 runner runner   5000 Dec 14 17:02 deep.bin
+2026-12-14T17:02:47.7473177Z -rwxrwxrwx 1 runner runner  40000 Dec 14 17:02 hotlink
+2026-12-14T17:02:47.7473438Z -rwxrwxrwx 1 runner runner  41000 Dec 14 17:02 hotlink-long
+2026-12-14T17:02:47.7473718Z -rwxrwxrwx 1 runner runner      0 Dec 14 17:02 missing.part
+2026-12-14T17:02:47.7473987Z -rwxrwxrwx 1 runner runner  22000 Dec 14 17:02 redirect-long
+2026-12-14T17:02:47.7474247Z -rwxrwxrwx 1 runner runner 300000 Dec 14 17:02 slow
+2026-12-14T17:02:47.7474498Z -rwxrwxrwx 1 runner runner  70000 Dec 14 17:02 tls.bin
+2026-12-14T17:02:47.7495988Z ##[group]Run bash tools/test-resume.sh
+2026-12-14T17:02:47.7496247Z [36;1mbash tools/test-resume.sh[0m
+2026-12-14T17:02:47.7525014Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:02:47.7525254Z ##[endgroup]
+2026-12-14T17:02:47.7601653Z 
+2026-12-14T17:02:47.7602051Z === start the mock and the app ===
+2026-12-14T17:02:48.0375628Z 
+2026-12-14T17:02:48.0376194Z === queue a 288 MB download and pause it once the first range is complete ===
+2026-12-14T17:02:48.0594277Z task 1
+2026-12-14T17:03:32.8076953Z FAIL: the first range never completed (no map, or no bit set)
+2026-12-14T17:03:32.8093808Z --- app boot log (tail) ---
+2026-12-14T17:03:32.8101517Z [1797267768] ELF 已加载, 构造函数执行, 首个资源 /index.html
+2026-12-14T17:03:32.8101899Z [1797267768] main 进入, build smoke, pid 3856
+2026-12-14T17:03:32.8102218Z [1797267768] api_init 开始
+2026-12-14T17:03:32.8102460Z [1797267768] 网络层就绪
+2026-12-14T17:03:32.8102682Z [1797267768] dl_init 开始 (/tmp/tmp.5y3Qq3ZrGF)
+2026-12-14T17:03:32.8103061Z [1797267768] dl_init 完成
+2026-12-14T17:03:32.8103304Z [1797267768] quark_init 完成
+2026-12-14T17:03:32.8103537Z [1797267768] bd_init 完成
+2026-12-14T17:03:32.8103756Z [1797267768] 下载登录头：没有会话
+2026-12-14T17:03:32.8103950Z [1797267768] 百度登录头：没有会话
+2026-12-14T17:03:32.8104127Z [1797267768] api_init 完成
+2026-12-14T17:03:32.8104316Z [1797267768] 监听端口 8520
+2026-12-14T17:03:32.8104654Z [1797267768] 下载 big.bin：分片 9 片（每片 33554432 字节），已完成 0 片 / 0 字节，登录头=否（没有会话 cookie）
+2026-12-14T17:03:32.8104944Z --- mock log (tail) ---
+2026-12-14T17:03:32.8109226Z   File "/usr/lib/python3.12/socketserver.py", line 840, in write
+2026-12-14T17:03:32.8109531Z     self._sock.sendall(b)
+2026-12-14T17:03:32.8109867Z   File "/usr/lib/python3.12/socketserver.py", line 692, in process_request_thread
+2026-12-14T17:03:32.8110209Z     self.finish_request(request, client_address)
+2026-12-14T17:03:32.8110445Z BrokenPipeError: [Errno 32] Broken pipe
+2026-12-14T17:03:32.8110718Z   File "/usr/lib/python3.12/socketserver.py", line 362, in finish_request
+2026-12-14T17:03:32.8111052Z     self.RequestHandlerClass(request, client_address, self)
+2026-12-14T17:03:32.8111488Z ----------------------------------------
+2026-12-14T17:03:32.8111795Z   File "/usr/lib/python3.12/socketserver.py", line 761, in __init__
+2026-12-14T17:03:32.8112311Z     self.handle()
+2026-12-14T17:03:32.8112531Z   File "/usr/lib/python3.12/http/server.py", line 436, in handle
+2026-12-14T17:03:32.8112789Z     self.handle_one_request()
+2026-12-14T17:03:32.8113052Z   File "/usr/lib/python3.12/http/server.py", line 424, in handle_one_request
+2026-12-14T17:03:32.8113324Z     method()
+2026-12-14T17:03:32.8113614Z   File "/home/runner/work/quark-dl-native/quark-dl-native/tools/mockdl.py", line 224, in do_GET
+2026-12-14T17:03:32.8113990Z     self.wfile.write(payload_at(pos, min(step, size - pos)))
+2026-12-14T17:03:32.8114274Z   File "/usr/lib/python3.12/socketserver.py", line 840, in write
+2026-12-14T17:03:32.8114528Z     self._sock.sendall(b)
+2026-12-14T17:03:32.8114716Z BrokenPipeError: [Errno 32] Broken pipe
+2026-12-14T17:03:32.8114926Z ----------------------------------------
+2026-12-14T17:03:32.8115205Z --- destination ---
+2026-12-14T17:03:32.8119478Z total 262148
+2026-12-14T17:03:32.8119750Z -rwxrwxrwx 1 runner runner 301989888 Dec 14 17:03 big.bin.part
+2026-12-14T17:03:32.8120135Z -rw-r--r-- 1 runner runner        28 Dec 14 17:02 big.bin.part.map
+2026-12-14T17:03:32.8134259Z ##[error]Process completed with exit code 1.
+2026-12-14T17:03:32.8175589Z ##[group]Run cat server.log || true
+2026-12-14T17:03:32.8175830Z [36;1mcat server.log || true[0m
+2026-12-14T17:03:32.8176122Z [36;1mfor f in health.json diag.json diag.html diag.txt ct-json.txt ct-html.txt; do[0m
+2026-12-14T17:03:32.8176447Z [36;1m  echo "=== $f ==="; cat "$f" 2>/dev/null || true[0m
+2026-12-14T17:03:32.8176671Z [36;1mdone[0m
+2026-12-14T17:03:32.8201998Z shell: /usr/bin/bash -e {0}
+2026-12-14T17:03:32.8202207Z ##[endgroup]
+2026-12-14T17:03:32.8246570Z Pan-DL.elf
+2026-12-14T17:03:32.8246795Z build: smoke
+2026-12-14T17:03:32.8248296Z listening on port 8520
+2026-12-14T17:03:32.8248537Z exiting on request
+2026-12-14T17:03:32.8248807Z === health.json ===
+2026-12-14T17:03:32.8255360Z {"ok":true,"app":"Pan-DL","version":"0.13.2","build":"smoke","pid":3553,"port":8520,"uptime_ms":9,"name":"Pan-DL.elf","host":"127.0.0.1:8520"}=== diag.json ===
+2026-12-14T17:03:32.8264181Z {"app":"Pan-DL","version":"0.13.2","build":"smoke","pid":3553,"ppid":3552,"port":8520,"uptime_ms":45,"name":{"expected":"Pan-DL.elf","kernel":"Pan-DL.elf","readable":true,"ok":true,"instances":1},"host":"127.0.0.1:8520","requests":7,"last_request":"GET /api/diag","exiting":false,"net":{"tls":"mbedtls, 118 个根证书","resolver":"-"},"dl":{"running":0,"tasks":0,"dir":"/home/runner/work/quark-dl-native/quark-dl-native/.smoke-dl"}}=== diag.html ===
+2026-12-14T17:03:32.8274727Z <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pan-DL 诊断</title><style>body{margin:0;padding:28px 18px;background:#0f1115;color:#e8ecf1;font:15px/1.6 -apple-system,'Segoe UI','PingFang SC',sans-serif}.w{max-width:640px;margin:0 auto}h1{font-size:24px;margin:0 0 4px}p.s{color:#8b97a5;font-size:13px;margin:0 0 22px}table{width:100%;border-collapse:collapse;background:#161a20;border:1px solid #232a33;border-radius:12px;overflow:hidden}td{padding:10px 16px;border-bottom:1px solid #232a33;font-size:14px}tr:last-child td{border-bottom:0}td.k{color:#8b97a5;width:44%}td.v{font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right;word-break:break-all}.ok{color:#4ade80}.bad{color:#f87171}a{color:#7aa2ff;text-decoration:none;margin-right:18px}.f{margin-top:18px;font-size:13px}</style></head><body><div class="w"><h1>Pan-DL 诊断</h1><p class="s">这个页面就是 <code>/api/diag</code> 的内容，给浏览器看的是网页版。脚本仍然拿 JSON。</p><table><tr><td class="k">进程名（进程列表显示）</td><td class="v ok">Pan-DL.elf</td></tr><tr><td class="k">期望的名字</td><td class="v">Pan-DL.elf</td></tr><tr><td class="k">PID / 父进程</td><td class="v">3553 / 3552</td></tr><tr><td class="k">端口</td><td class="v">8520</td></tr><tr><td class="k">地址（Host）</td><td class="v">127.0.0.1:8520</td></tr><tr><td class="k">构建</td><td class="v">smoke</td></tr><tr><td class="k">已运行</td><td class="v">0 秒</td></tr><tr><td class="k">同名实例</td><td class="v">1</td></tr><tr><td class="k">已处理请求</td><td class="v">9</td></tr><tr><td class="k">TLS</td><td class="v">mbedtls, 118 个根证书</td></tr><tr><td class="k">下载队列</td><td class="v">0 个进行中 / 0 个任务</td></tr><tr><td class="k">默认保存到</td><td class="v">/home/runner/work/quark-dl-native/quark-dl-native/.smoke-dl</td></tr></table><p class="f"><a href="/api/net/selftest">网络自检</a><a href="/api/diag?format=json">看 JSON 原始输出</a><a href="/">回首页</a><a href="/api/health">health</a></p></div></body></html>=== diag.txt ===
+2026-12-14T17:03:32.8279692Z app       Pan-DL 0.13.2
+2026-12-14T17:03:32.8279874Z build     smoke
+2026-12-14T17:03:32.8280043Z pid       3553 (parent 3552)
+2026-12-14T17:03:32.8280225Z port      8520
+2026-12-14T17:03:32.8280384Z host      127.0.0.1:8520
+2026-12-14T17:03:32.8280585Z name      Pan-DL.elf  (expected Pan-DL.elf)
+2026-12-14T17:03:32.8280795Z instances 1
+2026-12-14T17:03:32.8280943Z uptime    84 ms
+2026-12-14T17:03:32.8281111Z requests  14, last GET /api/diag.txt
+2026-12-14T17:03:32.8281458Z exiting   no
+2026-12-14T17:03:32.8281696Z tls       mbedtls, 118 个根证书
+2026-12-14T17:03:32.8281917Z resolver  -
+2026-12-14T17:03:32.8282420Z downloads 0 running, 0 known -> /home/runner/work/quark-dl-native/quark-dl-native/.smoke-dl
+2026-12-14T17:03:32.8282799Z === ct-json.txt ===
+2026-12-14T17:03:32.8282994Z HTTP/1.1 200 OK
+2026-12-14T17:03:32.8283163Z Date: Mon, 14 Dec 2026 17:02:43 GMT
+2026-12-14T17:03:32.8283445Z Content-Type: application/json; charset=utf-8
+2026-12-14T17:03:32.8283665Z Cache-Control: no-store
+2026-12-14T17:03:32.8283836Z Cache-Control: no-store
+2026-12-14T17:03:32.8284001Z Content-Length: 434
+2026-12-14T17:03:32.8284097Z 
+2026-12-14T17:03:32.8284167Z === ct-html.txt ===
+2026-12-14T17:03:32.8288483Z HTTP/1.1 200 OK
+2026-12-14T17:03:32.8288685Z Date: Mon, 14 Dec 2026 17:02:43 GMT
+2026-12-14T17:03:32.8288936Z Content-Type: text/html; charset=utf-8
+2026-12-14T17:03:32.8289163Z Cache-Control: no-store
+2026-12-14T17:03:32.8289332Z Cache-Control: no-store
+2026-12-14T17:03:32.8289511Z Content-Length: 2171
+2026-12-14T17:03:32.8289608Z 
+2026-12-14T17:03:32.8367111Z Post job cleanup.
+2026-12-14T17:03:32.9013998Z [command]/usr/bin/git version
+2026-12-14T17:03:32.9045658Z git version 2.56.1
+2026-12-14T17:03:32.9075178Z Temporarily overriding HOME='/home/runner/work/_temp/5f2394df-465e-436e-8d95-234987a9ef77' before making global git config changes
+2026-12-14T17:03:32.9076010Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-14T17:03:32.9079516Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/quark-dl-native/quark-dl-native
+2026-12-14T17:03:32.9111810Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-14T17:03:32.9137537Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-14T17:03:32.9293532Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-14T17:03:32.9313971Z http.https://github.com/.extraheader
+2026-12-14T17:03:32.9321113Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-14T17:03:32.9350487Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-14T17:03:32.9560117Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-14T17:03:32.9578840Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-14T17:03:32.9867512Z Cleaning up orphan processes
+2026-12-14T17:03:33.0154458Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

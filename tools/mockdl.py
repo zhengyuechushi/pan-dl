@@ -169,18 +169,35 @@ class Handler(BaseHTTPRequestHandler):
         # so its bytes are generated slice by slice below.
         data = None if path == '/slowseg' else payload(size)
         start = 0
+        end = size - 1
         rng = self.headers.get('Range')
         if rng and rng.startswith('bytes='):
+            # Both ends, like a real CDN. Answering with "everything from start
+            # to EOF" instead would hand one 32 MB range request the rest of a
+            # multi-gigabyte file: the engine would write past the range it asked
+            # for, its per-range completion count would never match, and a test
+            # framed on "which ranges are complete" could never pass.
+            first, _, last = rng.split('=', 1)[1].partition('-')
             try:
-                start = int(rng.split('=', 1)[1].split('-', 1)[0])
+                start = int(first) if first.strip() else 0
+                end = int(last) if last.strip() else size - 1
             except ValueError:
-                start = 0
-        start = max(0, min(start, size))
+                start, end = 0, size - 1
+            start = max(0, min(start, size))
+            end = max(0, min(end, size - 1))
         if rng:
             # The resume test asserts on this line: it is the only proof that a
             # pre-seeded .part produced a ranged request rather than a restart.
             sys.stderr.write('RANGE %s %s\n' % (path, rng))
             sys.stderr.flush()
+        if end < start:
+            # A range starting past the end of the file: 416, as RFC 9110 says.
+            self.send_response(416)
+            self.send_header('Content-Range', 'bytes */%d' % size)
+            self.send_header('Content-Length', '0')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            return
 
         if path == '/chunked':
             self.send_response(200)
@@ -198,14 +215,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b'0\r\n\r\n')
             return
 
-        partial = rng is not None and start > 0
-        if partial:
+        # Any Range header is answered 206 - including bytes=0-, which is what
+        # the first segment of a file asks for. A 200 there would be read as
+        # "the server ignored Range" and refused.
+        if rng is not None:
             self.send_response(206)
-            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, size - 1, size))
+            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
         else:
             self.send_response(200)
         self.send_header('Content-Type', 'application/octet-stream')
-        self.send_header('Content-Length', str(size - start))
+        self.send_header('Content-Length', str(end - start + 1))
         self.send_header('Connection', 'close')
         self.end_headers()
         if head_only:
@@ -220,13 +239,13 @@ class Handler(BaseHTTPRequestHandler):
             rate = float(q.get('mbps', ['4'])[0]) * 1024 * 1024
             step = 65536
             dt = step / rate
-            for pos in range(start, size, step):
-                self.wfile.write(payload_at(pos, min(step, size - pos)))
+            for pos in range(start, end + 1, step):
+                self.wfile.write(payload_at(pos, min(step, end + 1 - pos)))
                 self.wfile.flush()
                 time.sleep(dt)
             return
 
-        body = data[start:]
+        body = data[start:end + 1]
         if path == '/slow':
             step = max(1, len(body) // 20)
             for i in range(0, len(body), step):
