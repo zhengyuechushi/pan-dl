@@ -23,7 +23,7 @@ endif
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 endif
 
-APP_VERSION := 0.13.5
+APP_VERSION := 0.13.6
 # 主屏幕条目的 titleId，必须与 assets/param.json 的 titleId 逐字一致。
 TITLE_ID    := QDLK85200
 BUILD_ID    ?= dev
@@ -57,7 +57,8 @@ HEADERS   := $(wildcard src/*.h)
 # icon0.png 和 param.json 由 launcher.c 用 .incbin 直接嵌进 ELF：前者同时是
 # 主屏幕图标和页面 favicon，后者是条目描述。两者都不能当普通页面发布，所以
 # 从 ASSETS 里排掉；ca.pem 走 gen-ca-module.py，也不走这条路。
-ASSETS   := $(filter-out assets/icon0.png assets/ca.pem assets/param.json,$(wildcard assets/*))
+# icon1.png 是 icon0.png 的源图（1254x1254），只在做图时用，不发布进 ELF。
+ASSETS   := $(filter-out assets/icon0.png assets/icon1.png assets/ca.pem assets/param.json,$(wildcard assets/*))
 GEN_SRCS := $(patsubst assets/%,gen/%, $(ASSETS:=.c)) gen/ca_bundle.c
 
 CFLAGS := -Oz -flto=thin -fno-asynchronous-unwind-tables -fno-unwind-tables \

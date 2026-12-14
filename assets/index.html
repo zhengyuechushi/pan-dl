@@ -181,8 +181,7 @@
         <h2>网络自检</h2>
         <p class="note" style="margin:0 0 10px">
           两个网盘的入口各测一次：夸克走 <code>pan.quark.cn</code>，百度走
-          <code>pan.baidu.com</code>。哪一段不通就在哪一段红，不用再从「下载失败」
-          往回猜。想测别的地址就填在下面，留空只测这两个。
+          <code>pan.baidu.com</code>。想测别的地址就填在下面，留空只测这两个。
         </p>
         <label class="field">另外测一个地址（可留空）</label>
         <input id="probeUrl" value="" placeholder="https://…" spellcheck="false">
@@ -313,10 +312,6 @@
           <button id="bLogout" class="small">退出登录</button>
           <span class="muted" id="bQrMsg"></span>
         </div>
-        <p class="note">
-          百度把官方接口留给了企业开发者，个人申请不下来，所以网页版这条路只剩两种进法：扫码，
-          或者从电脑浏览器取一次 Cookie 粘进来。BDUSS 通常能管几个月，粘一次能用很久。
-        </p>
         <details class="help">
           <summary>扫不了码？改用粘贴 Cookie</summary>
           <label class="field">Cookie —— 至少要有 BDUSS</label>
@@ -467,7 +462,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.13.5';
+  var PAGE_V = '0.13.6';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1683,7 +1678,7 @@
         }
         bQrClear();
         bShowRaw('');
-        text('bQrHint', '已登录，下面就是网盘根目录。');
+        text('bQrHint', '已登录，下面是网盘根目录。想换账号就点「退出登录」再扫。');
         text('bQrMsg', '扫码成功');
         baMsg('');
         bStatus();
@@ -1729,6 +1724,8 @@
     json('GET', '/api/baidu/status', null, function (err, d) {
       if (err) { text('bStateV', '读不到状态：' + err.message); return; }
       if (!d.logged_in) { text('bStateV', '未登录'); return; }
+      // 已登录时把引导文案换成事实，和夸克页一致：刷新页面后不该还劝人扫码。
+      text('bQrHint', '已登录，下面是网盘根目录。想换账号就点「退出登录」再扫。');
       var s = d.nickname ? ('已登录：' + d.nickname) : '已登录';
       if (d.total_bytes) {
         s += '（已用 ' + fmtSize(d.used_bytes) + ' / ' + fmtSize(d.total_bytes) + '）';
@@ -1851,7 +1848,7 @@
         bShowRaw('');
         el('bCookie').value = '';
         bQrClear();
-        text('bQrHint', '已登录，下面就是网盘根目录。');
+        text('bQrHint', '已登录，下面是网盘根目录。想换账号就点「退出登录」再扫。');
         text('bCookieMsg', '已登录（' + (d.count || 0) + ' 个 cookie：' +
           (d.keys || '') + '）');
         bStatus();
