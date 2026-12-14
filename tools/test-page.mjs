@@ -954,6 +954,47 @@ check('后台等待结束时提示重新扫码',
       nodeFor('bQrHint').textContent);
 check('结束时二维码收起来', bQrImg.style.display === 'none', bQrImg.style.display);
 
+/* 「扫码后一直这样」「扫码登录失败」两次真机反馈都只有一句「二维码已过期」，
+ * 分不清是码放太久、扫了没确认，还是确认了但没换出会话。服务端现在会带回
+ * 原因和通道实况，页面必须原样摊开——这一条是下一次真机排错唯一的信息来源。 */
+bQrAnswer = { ok: true, sign: 'SIGN7', url: '/api/baidu/qr.png?t=7' };
+requests.length = 0;
+const bTimerWhy = timers.length;
+nodeFor('bQr').onclick();
+drain();
+const bQrTickWhy = timers.slice(bTimerWhy).find((t) => t.ms === 2000);
+bQrAnswer = {
+  ok: true,
+  state: 'expired',
+  error: '扫到了，但 120 秒内没等到「确认登录」，码已经作废',
+  probe: '通道问了 17 次，最后一次 errno=0 status=1，没换过票，已等 121 秒',
+};
+requests.length = 0;
+if (bQrTickWhy) bQrTickWhy.fn();
+drain();
+check('过期时把服务端给的原因显示出来',
+      /没等到「确认登录」/.test(nodeFor('bRaw').textContent),
+      nodeFor('bRaw').textContent);
+check('过期时把通道实况一起摊开',
+      /status=1/.test(nodeFor('bRaw').textContent), nodeFor('bRaw').textContent);
+check('过期后让用户重取一张', /有效期是两分钟/.test(nodeFor('bQrHint').textContent),
+      nodeFor('bQrHint').textContent);
+
+/* 扫了不确认这件事，页面得自己有个数：等到 20 秒就把通道实况亮出来，
+ * 否则用户只能盯着「已扫码，在手机上点确认」看两分钟。 */
+bQrAnswer = { ok: true, sign: 'SIGN8', url: '/api/baidu/qr.png?t=8' };
+requests.length = 0;
+const bTimerWait = timers.length;
+nodeFor('bQr').onclick();
+drain();
+const bQrTickWait = timers.slice(bTimerWait).find((t) => t.ms === 2000);
+bQrAnswer = { ok: true, state: 'scanned', probe: '通道问了 9 次，status=1，没换过票' };
+if (bQrTickWait) bQrTickWait.fn();
+drain();
+check('已扫码时说的是去手机上确认',
+      /在手机上点「确认登录」/.test(nodeFor('bQrMsg').textContent),
+      nodeFor('bQrMsg').textContent);
+
 console.log('');
 if (failures) {
   console.log(`${failures} 项失败`);

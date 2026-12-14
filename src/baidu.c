@@ -695,6 +695,69 @@ static char g_qr_gid[64];
 static pthread_mutex_t g_qr_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_qr_jar[BD_COOKIE_MAX];
 
+/* The envelope the waiter last saw. Written by the waiter thread, read by the
+ * request thread, so it has its own lock: g_qr_lock is held across jar writes
+ * and publishing, and nesting the two would be one deadlock away from a console
+ * that stops answering after a scan. */
+static pthread_mutex_t g_probe_lock = PTHREAD_MUTEX_INITIALIZER;
+static bd_qr_probe g_probe;
+static time_t g_probe_t0;
+
+static void
+probe_reset(void) {
+  pthread_mutex_lock(&g_probe_lock);
+  memset(&g_probe, 0, sizeof(g_probe));
+  g_probe.last_errno = -1;
+  g_probe.last_status = -1;
+  g_probe_t0 = time(NULL);
+  pthread_mutex_unlock(&g_probe_lock);
+}
+
+static void
+probe_poll(void) {
+  pthread_mutex_lock(&g_probe_lock);
+  g_probe.polls++;
+  pthread_mutex_unlock(&g_probe_lock);
+}
+
+static void
+probe_errno(int val) {
+  pthread_mutex_lock(&g_probe_lock);
+  g_probe.last_errno = val;
+  pthread_mutex_unlock(&g_probe_lock);
+}
+
+static void
+probe_status(int st, int has_ticket) {
+  pthread_mutex_lock(&g_probe_lock);
+  g_probe.last_status = st;
+  if(has_ticket) {
+    g_probe.saw_ticket = 1;
+  }
+  pthread_mutex_unlock(&g_probe_lock);
+}
+
+static void
+probe_exchange(int http) {
+  pthread_mutex_lock(&g_probe_lock);
+  g_probe.exchanged = 1;
+  g_probe.exchange_http = http;
+  pthread_mutex_unlock(&g_probe_lock);
+}
+
+void
+bd_qr_probe_get(bd_qr_probe *p) {
+  if(!p) {
+    return;
+  }
+  pthread_mutex_lock(&g_probe_lock);
+  *p = g_probe;
+  if(g_probe_t0) {
+    p->elapsed_s = (long long)(time(NULL) - g_probe_t0);
+  }
+  pthread_mutex_unlock(&g_probe_lock);
+}
+
 static const char *
 bd_qr_gid(void) {
   if(!g_qr_gid[0]) {
@@ -710,9 +773,16 @@ bd_qr_gid(void) {
  * that answers at 30.2 s would otherwise always be cut off.
  *
  * Untouched also means this call blocks, which is why it no longer runs on a
- * request thread (see bd_qr_bg_start). Somewhere under six seconds keeps a
- * stale waiter from sitting in the way for long when a fresh scan starts. */
-#define BD_QR_POLL_READ_MS 5000
+ * request thread (see bd_qr_bg_start).
+ *
+ * Eight seconds: the waiter has its own thread now, so the only thing a short
+ * window buys is a faster reaction to a scan that was replaced - which the gen
+ * counter already handles - while the cost is real. Every abort throws away a
+ * request that was sitting on the channel at the exact moment the phone might
+ * have confirmed, and the console's window then shows a client that keeps
+ * vanishing mid-answer. A browser holds the same request for the full thirty
+ * seconds; eight keeps that shape without ever racing the thirty-second edge. */
+#define BD_QR_POLL_READ_MS 8000
 
 /* Percent-decodes in place into `out`. '+' is deliberately left alone: BDUSS is
  * base64, so a literal '+' is part of the credential and turning it into a
@@ -962,6 +1032,7 @@ qr_exchange(const char *ticket, const char *jar, bd_session *s, char *err,
       continue;
     }
     snprintf(setc, sizeof(setc), "%s", meta.set_cookie);
+    probe_exchange(meta.status);
     boot_trace("百度扫码：换登录态 HTTP %d，%d 字节，Set-Cookie %d 字节",
                meta.status, (int)blen, (int)strlen(setc));
     bd_login_body(body, bduss, sizeof(bduss), stoken, sizeof(stoken));
@@ -1035,6 +1106,30 @@ qr_exchange(const char *ticket, const char *jar, bd_session *s, char *err,
   return -1;
 }
 
+/* A number that may arrive quoted.
+ *
+ * channel_v is written by an internal service and the types are not stable
+ * between endpoints: the same field is a number in one answer and "1" in the
+ * next. json_int reads only real JSON numbers, so a quoted status came back as
+ * the default and every branch below missed - a scan that had been confirmed
+ * would sit there looking unconfirmed until a timer called it expired. */
+static long long
+json_digit(const json_value *v, long long dflt) {
+  const char *s;
+
+  if(!v) {
+    return dflt;
+  }
+  if(v->type == JSON_NUMBER) {
+    return json_int(v, dflt);
+  }
+  s = json_str(v, NULL);
+  if(s && (s[0] == '-' || (s[0] >= '0' && s[0] <= '9'))) {
+    return atoll(s);
+  }
+  return dflt;
+}
+
 int
 bd_qr_poll(const char *sign, const char *jar, bd_session *s, int read_ms,
            char *err, size_t errcap) {
@@ -1060,6 +1155,7 @@ bd_qr_poll(const char *sign, const char *jar, bd_session *s, int read_ms,
            BD_PASSPORT "/channel/unicast?channel_id=%s&tpl=netdisk&gid=%s"
            "&callback=&apiver=v3&tt=%lld&_=%lld",
            sign, bd_qr_gid(), tt, tt);
+  probe_poll();
   if(fetch_n(url, jar && jar[0] ? jar : NULL, BD_WEB_UA, &body, &blen, &meta,
              read_ms > 0 ? read_ms : BD_QR_POLL_READ_MS, err, errcap)) {
     /* Giving up first is the normal case here, not a failure: nothing has
@@ -1077,7 +1173,8 @@ bd_qr_poll(const char *sign, const char *jar, bd_session *s, int read_ms,
              jerr);
     return -1;
   }
-  code = json_int(json_get(v, "errno"), -1);
+  code = json_digit(json_get(v, "errno"), -1);
+  probe_errno((int)code);
   /* 1 is "the channel has no event yet". -1 turns up the same way before the
    * sign has been touched at all. Neither deserves a message - the QR code on
    * screen is still perfectly good. */
@@ -1103,20 +1200,34 @@ bd_qr_poll(const char *sign, const char *jar, bd_session *s, int read_ms,
     snprintf(err, errcap, "channel_v 不是 JSON：%.100s", cv);
     return -1;
   }
-  st = json_int(json_get(cvj, "status"), -1);
+  st = json_digit(json_get(cvj, "status"), -1);
   val = json_str(json_get(cvj, "v"), NULL);
-  /* The confirm tap is status 0 carrying a ticket in v. It is not a BDUSS, so
-   * nothing here is a login until qr_exchange has bought a real session with
-   * it. status 1 is "scanned, waiting for the tap"; 3 and 4 are the phone
-   * backing out. 2 with a ticket is what some client libraries renumber the
-   * success case to, and waiting for one exact number is what left the page
-   * sitting on "已扫码" forever, so both are accepted. */
-  if((st == 0 || st == 2) && val && val[0]) {
+  probe_status((int)st, val && val[0]);
+  /* The confirm tap is the *appearance of a ticket in v*, and nothing else.
+   *
+   * The status number was the wrong thing to wait for, twice. First the build
+   * waited for status 2, which this service never sends, and sat on "已扫码"
+   * forever. Then it accepted 0 - which is what the captures show - and a scan
+   * that had been confirmed still ended up as "二维码已过期", because whatever
+   * number this endpoint really uses for the tap, it was not one of the two.
+   * The ticket's presence is the signal that survives that guesswork: v is
+   * empty while the code waits, a scanned-then-abandoned channel reports status
+   * 1 with nothing in it, and the confirm answer carries a value there. So any
+   * non-empty v is taken to qrbdusslogin; the status is only used for wording
+   * (1 = scanned, 3/4 = the phone backed out) and for the failure message.
+   *
+   * Nothing here is a login until qr_exchange has bought a real session with
+   * that ticket, and it is spent by the first attempt. The length bound is only
+   * there to keep an echoed "1" from being spent as a ticket: a real one is 32
+   * characters. */
+  if(val && val[0] && strlen(val) >= 16 && strlen(val) <= 200) {
+    int twex = qr_exchange(val, jar, s, err, errcap);
+
     json_free(cvj);
     /* BD_QR_FAILED, not -1: an exchange that came back without a usable
      * session is a conclusion, not a hiccup. Retrying it would just spend the
      * same consumed ticket again, three times, against a service that counts. */
-    return qr_exchange(val, jar, s, err, errcap) ? BD_QR_FAILED : BD_QR_OK;
+    return twex ? BD_QR_FAILED : BD_QR_OK;
   }
   json_free(cvj);
   switch(st) {
@@ -1126,6 +1237,8 @@ bd_qr_poll(const char *sign, const char *jar, bd_session *s, int read_ms,
     case 4: /* cancelled on the phone: the sign is dead either way */
       return BD_QR_EXPIRED;
     default:
+      /* Includes 0 with no ticket, which is a channel that has an event it will
+       * not hand over yet. Waiting is right; the timer decides when to stop. */
       return BD_QR_WAITING;
   }
 }
@@ -1213,27 +1326,45 @@ qr_worker(void *arg) {
       if(rc == BD_QR_SCANNED) {
         if(!scanned_at) {
           scanned_at = time(NULL);
+          boot_trace("百度扫码：通道说已扫码，等确认");
         }
         qr_publish(gen, BD_QR_SCANNED, NULL, NULL);
         /* Scanned and then abandoned: say the code is spent instead of leaving
-         * the hint up for four minutes. */
+         * the hint up for four minutes. The message names the reason, because
+         * "二维码已过期" on a phone that just tapped 确认 reads as if the tap was
+         * rejected - and there is nothing left to try when it is phrased that
+         * way. */
         if(time(NULL) - scanned_at > BD_QR_CONFIRM_WAIT_S) {
-          qr_publish(gen, BD_QR_EXPIRED, NULL, NULL);
+          char why[200];
+
+          snprintf(why, sizeof(why),
+                   "扫到了，但 %d 秒内没等到「确认登录」，码已经作废",
+                   BD_QR_CONFIRM_WAIT_S);
+          boot_trace("百度扫码：%s", why);
+          qr_publish(gen, BD_QR_EXPIRED, NULL, why);
           break;
         }
       }
       if(time(NULL) > deadline) {
-        qr_publish(gen, BD_QR_EXPIRED, NULL, NULL);
+        char why[200];
+
+        snprintf(why, sizeof(why), "这张码放了 %d 秒没人扫，已经作废",
+                 BD_QR_LIFETIME_S);
+        boot_trace("百度扫码：%s", why);
+        qr_publish(gen, BD_QR_EXPIRED, NULL, why);
         break;
       }
       continue;
     }
     if(rc == BD_QR_OK) {
+      boot_trace("百度扫码：登录完成");
       qr_publish(gen, BD_QR_OK, &s, NULL);
       break;
     }
     if(rc == BD_QR_EXPIRED) {
-      qr_publish(gen, BD_QR_EXPIRED, NULL, NULL);
+      boot_trace("百度扫码：通道说这张码失效了");
+      qr_publish(gen, BD_QR_EXPIRED, NULL,
+                 "百度说这张码已经失效（手机取消，或码本身过期）");
       break;
     }
     if(rc == BD_QR_FAILED) {
@@ -1269,6 +1400,9 @@ bd_qr_bg_start(const char *sign) {
   g_qr_err[0] = 0;
   memset(&g_qr_sess, 0, sizeof(g_qr_sess));
   pthread_mutex_unlock(&g_qr_lock);
+  /* Before the thread starts, so the first poll of the new scan cannot land a
+   * status on the previous scan's numbers. */
+  probe_reset();
 
   pthread_attr_init(&at);
   /* Detached: nobody joins it, and a scan nobody finished must not keep the
@@ -1304,8 +1438,15 @@ bd_qr_bg_fetch(bd_session *s, char *err, size_t errcap) {
   if(s) {
     *s = g_qr_sess;
   }
-  if(rc == BD_QR_FAILED) {
-    snprintf(err, errcap, "%s", g_qr_err);
+  /* Both terminal states carry a sentence now: "expired" without a reason is
+   * indistinguishable from a tap that was rejected, and that is the report this
+   * whole round started from. */
+  if(err && errcap) {
+    if(rc == BD_QR_FAILED || rc == BD_QR_EXPIRED) {
+      snprintf(err, errcap, "%s", g_qr_err);
+    } else {
+      err[0] = 0;
+    }
   }
   pthread_mutex_unlock(&g_qr_lock);
   return rc;

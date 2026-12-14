@@ -513,10 +513,15 @@ jobs:
           # 手机点「确认登录」之后 channel 给的是 status=0 加一张一次性票据，不是
           # BDUSS：票据要到 /v3/login/main/qrbdusslogin 换，而且必须带上取码时
           # 那份 cookie jar。上一版等的是 status=2，服务端从来不发，页面就一直
-          # 停在"已扫码，在手机上点确认"——真机上就是这个现象。
+          # 停在"已扫码，在手机上点确认"；再上一版认 status=0，真机上确认完照样
+          # 报过期。数字本身是猜的，票据在不在才是事实，所以现在认 v。
           qrb = io.open('src/bdqrb.c', encoding='utf-8').read()
           qrbh = io.open('src/bdqrb.h', encoding='utf-8').read()
-          assert 'st == 0 || st == 2' in bd, 'the confirm status is not recognised'
+          assert 'if(val && val[0] && strlen(val) >= 16' in bd, \
+              'the confirm is still keyed on a guessed status number'
+          assert 'st == 0 || st == 2' not in bd, \
+              'a status number decides whether to exchange'
+          assert 'json_digit(' in bd, 'a quoted status reads as missing'
           assert '/v3/login/main/qrbdusslogin' in bd, 'the ticket is never exchanged'
           assert 'bd_login_body(' in qrb and 'int bd_login_body(' in qrbh, \
               'no reader for the exchange body'
@@ -531,6 +536,26 @@ jobs:
           assert "d.state === 'idle'" in page, 'page keeps waiting on a dead scan'
           assert 'setInterval(bQrPoll, 2000)' in page, \
               'poll interval is gone'
+          # 一次「扫码失败」在真机上只留下一句「二维码已过期」，三种原因分不开，
+          # 每次都得多花一轮重装才能定位。所以：等待线程记录通道原话（问了多少次、
+          # errno、status、票据出没出现、换票过没有），接口原样带回，页面摊开。
+          assert 'typedef struct' in hdr and 'bd_qr_probe' in hdr, \
+              'what the channel said is not recorded'
+          assert 'void bd_qr_probe_get(bd_qr_probe *p);' in hdr, \
+              'the probe is not readable'
+          assert 'probe_status((int)st, val && val[0])' in bd, \
+              'the channel status is never recorded'
+          assert 'bd_qr_probe_get(&pr)' in api, 'poll does not carry the probe'
+          assert '"probe":"%s"' in api, 'the probe never reaches the page'
+          assert 'd.error, d.probe' in page, 'page drops the reason for an expiry'
+          # 页面自己的兜底窗口比服务端短，就会抢在服务端前面宣布过期，
+          # 真正的原因永远显示不出来 —— 真机上「点了确认却说过期」有这一半。
+          assert 'bQrDeadline = Date.now() + 240000' in page, \
+              'the page gives up before the waiter does'
+          # 8 秒是"别在确认那一刻把请求掐掉"：浏览器会挂满三十秒，掐得太勤，
+          # 恰好落在确认瞬间的那次请求就白问了。
+          assert '#define BD_QR_POLL_READ_MS 8000' in bd, \
+              'the long poll is aborted so often it misses the confirm'
           # 百度页要有自己的保存目录：勾完文件却得切页去改目录，是"下到哪儿去了"
           # 最常见的来源；三个框改的是同一个设置。
           assert 'id="bDir"' in page, 'baidu pane has no save path'

@@ -462,7 +462,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.12.8';
+  var PAGE_V = '0.12.9';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Quark DL ' + PAGE_V;
@@ -1570,27 +1570,35 @@
   }
 
   /* ---- 百度扫码登录：和夸克同一个节奏，只是图不由我们画 ---- */
-  var bQrSign = null, bQrTimer = null, bQrBusy = false, bQrDeadline = 0;
+  var bQrSign = null, bQrTimer = null, bQrBusy = false, bQrDeadline = 0,
+      bQrScanAt = 0;
 
   function bQrClear() {
     if (bQrTimer) { clearInterval(bQrTimer); bQrTimer = null; }
     bQrSign = null;
     bQrBusy = false;
+    bQrScanAt = 0;
     var img = el('bQrImg');
     img.style.display = 'none';
     img.removeAttribute('src');
   }
 
-  function bQrExpired(msg) {
+  /* 过期有三种完全不同的原因——码放太久没人扫、扫了没点确认、手机上取消了。
+     以前一律说「二维码已过期」，用户看到的是「我明明点了确认，它说我过期」；
+     现在把服务端那句话和通道实况一起摊在「原始返回」里，下一次反馈就带着证据。 */
+  function bQrExpired(msg, why, probe) {
     bQrClear();
     text('bQrMsg', msg);
     text('bQrHint', '码的有效期是两分钟。重新点「扫码登录」拿一张新的。');
+    bShowRaw([why, probe].filter(Boolean).join('\n'));
   }
 
   function bQrPoll() {
     if (!bQrSign || bQrBusy) return;        /* 上一次还没回来，别排队 */
     if (Date.now() > bQrDeadline) {
-      bQrExpired('二维码已过期');
+      /* 兜底，不是判断：服务端自己会在码作废时报过期并带上原因，这里只是
+         防「后台线程没了、页面永远转」这一种。所以窗口和服务端的寿命取齐。 */
+      bQrExpired('这一轮等太久了，重新取一张');
       return;
     }
     bQrBusy = true;
@@ -1615,16 +1623,25 @@
         if (!d.ok) {
           bQrClear();
           text('bQrMsg', '扫码失败');
-          bShowRaw(d.error || '');
+          bShowRaw([d.error || '', d.probe || ''].filter(Boolean).join('\n'));
           return;
         }
         if (d.state === 'waiting') return;
         if (d.state === 'scanned') {
-          text('bQrMsg', '已扫码，在手机上点「确认登录」');
+          if (!bQrScanAt) bQrScanAt = Date.now();
+          var waited = Math.floor((Date.now() - bQrScanAt) / 1000);
+          text('bQrMsg', waited >= 20
+            ? '已扫码，在手机上点「确认登录」（已等 ' + waited + ' 秒）'
+            : '已扫码，在手机上点「确认登录」');
+          /* 等超过 20 秒就把通道实况摊开：这一步之后再失败，凭这一行就能
+             分清是「确认没送到」还是「票换了但不认」。 */
+          if (waited >= 20 && d.probe) bShowRaw(d.probe);
           return;
         }
         if (d.state === 'expired') {
-          bQrExpired('二维码已过期');
+          /* 服务端那句原因直接放在提示行上：它是三种「过期」里唯一说得清的一种，
+             顺便也进「原始返回」，下一次反馈就带着证据。 */
+          bQrExpired(d.error || '这一轮的码已经作废', d.error, d.probe);
           return;
         }
         bQrClear();
@@ -1663,7 +1680,9 @@
       img.src = '/api/baidu/qr.png?t=' + Date.now();
       img.style.display = 'block';
       text('bQrHint', '用手机上的百度 App 扫码，扫完在手机上点「确认登录」。');
-      bQrDeadline = Date.now() + 120000;
+      /* 兜底窗口和服务端那一份取齐（BD_QR_LIFETIME_S 240 秒）：比它短，
+         页面就会抢在服务端前面宣布过期，而真正的原因永远显示不出来。 */
+      bQrDeadline = Date.now() + 240000;
       /* 要长过服务端那 1.2 秒的采样，否则每一轮都撞上一轮还没回来的请求。 */
       bQrTimer = setInterval(bQrPoll, 2000);
     }, 30000);

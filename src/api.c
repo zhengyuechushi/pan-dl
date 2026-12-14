@@ -1804,6 +1804,7 @@ api_baidu_qr(struct MHD_Connection *conn) {
   if(!strcmp(act, "poll")) {
     const char *sign = path_arg(conn, "sign");
     char err[500];
+    char eprobe[300];
     int rc;
 
     /* `sign` is accepted and not used: the waiter was told which sign to watch
@@ -1814,13 +1815,28 @@ api_baidu_qr(struct MHD_Connection *conn) {
     /* Reads a cached answer. This is the whole fix: the request never waits on
      * the long poll, so it cannot lose a race with the browser's timeout. */
     rc = bd_qr_bg_fetch(&s, err, sizeof(err));
+    /* What the channel actually said, in one line. A scan that dies after the
+     * confirm tap has no other evidence available on the console, and guessing
+     * at it has already cost two rebuilds: "no event at all" (polls climbing,
+     * status -1) and "scanned and then silence" (status 1, no ticket) look
+     * identical to the user and need opposite fixes. */
+    {
+      bd_qr_probe pr;
+
+      bd_qr_probe_get(&pr);
+      snprintf(eprobe, sizeof(eprobe),
+               "通道问了 %d 次，最后一次 errno=%d status=%d，%s，已等 %lld 秒",
+               pr.polls, pr.last_errno, pr.last_status,
+               pr.exchanged ? "换过票" : "没换过票", pr.elapsed_s);
+    }
     if(rc == BD_QR_FAILED) {
       char eraw[700];
 
       json_escape(eerr, sizeof(eerr), err);
       json_escape(eraw, sizeof(eraw), bd_last_raw());
       snprintf(json, sizeof(json),
-               "{\"ok\":false,\"error\":\"%s\",\"raw\":\"%s\"}", eerr, eraw);
+               "{\"ok\":false,\"error\":\"%s\",\"raw\":\"%s\",\"probe\":\"%s\"}",
+               eerr, eraw, eprobe);
       return send_json(conn, MHD_HTTP_OK, json);
     }
     if(rc == BD_QR_IDLE) {
@@ -1830,10 +1846,16 @@ api_baidu_qr(struct MHD_Connection *conn) {
       return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"waiting\"}");
     }
     if(rc == BD_QR_SCANNED) {
-      return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"scanned\"}");
+      snprintf(json, sizeof(json),
+               "{\"ok\":true,\"state\":\"scanned\",\"probe\":\"%s\"}", eprobe);
+      return send_json(conn, MHD_HTTP_OK, json);
     }
     if(rc == BD_QR_EXPIRED) {
-      return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"expired\"}");
+      json_escape(eerr, sizeof(eerr), err);
+      snprintf(json, sizeof(json),
+               "{\"ok\":true,\"state\":\"expired\",\"error\":\"%s\","
+               "\"probe\":\"%s\"}", eerr, eprobe);
+      return send_json(conn, MHD_HTTP_OK, json);
     }
     /* BD_QR_OK means the session was verified and saved by the waiter, so the
      * queue can be handed the new cookie right here: a task that starts before

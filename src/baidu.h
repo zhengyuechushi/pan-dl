@@ -120,7 +120,12 @@ int bd_cookie_keys(const char *cookie, char *out, size_t cap, int *count);
  * unconfirmed scan is status 1, the tap is status 0 with a one-shot value, and
  * that value only becomes a session at /v3/login/main/qrbdusslogin - with the
  * cookie jar from bd_qr_new's getqrcode call. bd_qr_poll does that exchange
- * itself so no caller can store the ticket by mistake. */
+ * itself so no caller can store the ticket by mistake.
+ *
+ * The ticket's *presence* is the signal, not the status number. The numbers are
+ * second-hand: 0 on the confirm is what the captures show, but a build that
+ * waited for exactly 2 sat on "已扫码" forever on the console, so the check is
+ * "channel_v carries a v" and the status is only used for the wording. */
 #define BD_QR_IDLE (-1)   /* nothing is being waited on */
 #define BD_QR_WAITING 0
 #define BD_QR_SCANNED 1   /* phone scanned, waiting for the confirm tap */
@@ -144,6 +149,29 @@ int bd_qr_poll(const char *sign, const char *jar, bd_session *s, int read_ms,
 int bd_qr_bg_start(const char *sign);
 void bd_qr_bg_stop(void);
 int bd_qr_bg_fetch(bd_session *s, char *err, size_t errcap);
+
+/* What the channel has actually said so far.
+ *
+ * Every status number and every field name in this flow was inferred from
+ * someone else's implementation, and "扫码失败" with nothing else in hand costs
+ * a whole rebuild-and-reinstall to diagnose - twice already. The waiter records
+ * the envelope it saw; the poll response carries it to the page, so a report of
+ * "scan does not work" arrives with the evidence attached.
+ *
+ * Counts, not timestamps: the page only has to tell "the channel never said
+ * anything" (polls high, last_status -1) from "it said the code was scanned and
+ * then went quiet" (last_status 1, saw_ticket 0). */
+typedef struct {
+  int polls;           /* how many waits have been asked of the channel */
+  int last_errno;      /* errno of the last unicast answer, -1 when unknown */
+  int last_status;     /* status inside channel_v, -1 when it was unreadable */
+  int saw_ticket;      /* a non-empty v was seen at least once */
+  int exchanged;       /* that ticket was taken to qrbdusslogin */
+  int exchange_http;   /* its HTTP status, 0 when the exchange never ran */
+  long long elapsed_s; /* seconds since this scan was started */
+} bd_qr_probe;
+
+void bd_qr_probe_get(bd_qr_probe *p);
 
 /* The QR image itself, fetched by this process during bd_qr_new and handed to
  * the page from /api/baidu/qr.png.
