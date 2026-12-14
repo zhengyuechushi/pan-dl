@@ -369,15 +369,16 @@ jobs:
           api = io.open('src/api.c', encoding='utf-8').read()
           hdr = io.open('src/dl.h', encoding='utf-8').read()
           htm = io.open('assets/index.html', encoding='utf-8').read()
-          assert 'task_src(t) == DL_SRC_DRIVE ? "drive" : "link"' in dl, 'list does not report src'
+          assert 'task_src(t) == DL_SRC_DRIVE   ? "drive"' in dl, 'list does not report src'
+          assert 'task_src(t) == DL_SRC_BAIDU ? "baidu"' in dl, 'list does not know the third source'
           assert 'dl_clear_finished(which)' in api, 'clear is not restricted to one half'
           assert 'MHD_GET_ARGUMENT_KIND, "src"' in api, 'clear does not read ?src='
           assert "el('tasks2')" in htm, 'direct-link page has no queue container'
           assert "all[i].src === 'link'" in htm, 'page does not split by src'
           assert "?src=' + src" in htm, 'clear button does not name its half'
-          assert 'static int g_limit[2]' in dl, 'concurrency is one shared budget again'
+          assert 'static int g_limit[3]' in dl, 'concurrency is one shared budget again'
           assert 'if(g_running[slot] >= g_limit[slot])' in dl, 'pump ignores the per-source budget'
-          assert 'static int g_running[2]' in dl, 'running count is global again'
+          assert 'static int g_running[3]' in dl, 'running count is global again'
           assert 'int dl_set_limit(int src, int n)' in hdr, 'set_limit lost its source argument'
           assert 'int dl_limit(int src)' in hdr, 'limit lost its source argument'
           assert 'id="limitSel2"' in htm, 'direct-link page has no concurrency selector'
