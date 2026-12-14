@@ -114,6 +114,9 @@ static int task_src(const dl_task *t);
 static const char *task_ua(const dl_task *t);
 static void hdr_snapshot_for(const dl_task *t, char *out, size_t cap);
 static int seg_conns(const dl_task *t);
+/* Reads the business code out of a refusal body; defined with the probe it
+ * belongs to, used by every path that has to explain a 4xx. */
+static int refusal_code(const char *body);
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -839,8 +842,15 @@ seg_fetch(seg_range *r) {
       snprintf(r->t->err, sizeof(r->t->err),
                "HTTP 403：直链签名不匹配，请回网盘页重新加入（会换新直链）");
     } else {
-      snprintf(r->t->err, sizeof(r->t->err), "HTTP %d：链接无效或已过期",
-               res->status);
+      int code = refusal_code(r->errbody);
+
+      if(code) {
+        snprintf(r->t->err, sizeof(r->t->err),
+                 "HTTP %d：链接无效或已过期（服务端 %d）", res->status, code);
+      } else {
+        snprintf(r->t->err, sizeof(r->t->err), "HTTP %d：链接无效或已过期",
+                 res->status);
+      }
     }
     return -3;
   }
@@ -1395,21 +1405,73 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
  * Range (200 + whole file) is cut off instead of streamed. Returns 0 when the
  * server ranges (206), 1 when it does not (200), or a negative code on failure.
  * On 0/1, *total holds the full size. */
+/* The probe wants the headers, not the body, so its sink aborts on the first
+ * chunk. What it must not silently drop is the body of a *refusal*: Baidu
+ * answers a dead link with a JSON error_code that names the reason (31326 UA,
+ * 31360 expired, 31362 truncated signature, 31119/31329 blacklist), and this
+ * callback is the only place those bytes pass through. A 403 with nothing
+ * recorded forced a whole rebuild-and-reinstall to learn what one field says. */
+typedef struct {
+  char body[220];
+  int len;
+} probe_sink;
+
 static int
 probe_abort(void *ctx, const void *data, size_t len) {
-  (void)ctx;
-  (void)data;
-  (void)len;
+  probe_sink *s = (probe_sink *)ctx;
+  size_t room;
+
+  if(s && data) {
+    room = sizeof(s->body) - 1 - (size_t)s->len;
+    if(room > len) {
+      room = len;
+    }
+    if(room > 0) {
+      memcpy(s->body + s->len, data, room);
+      s->len += (int)room;
+      s->body[s->len] = 0;
+    }
+  }
   /* One byte is enough to have learned the size from the headers. */
   return 1;
+}
+
+/* The first non-zero integer after "error_code" or "errno" in a refusal body.
+ * Only the number goes into the queue line - t->err is 140 bytes and the body
+ * is not - but the number is the whole answer. */
+static int
+refusal_code(const char *body) {
+  static const char *keys[2] = {"\"error_code\":", "\"errno\":"};
+  int k;
+
+  for(k = 0; k < 2; k++) {
+    const char *p = body ? strstr(body, keys[k]) : NULL;
+
+    if(p) {
+      char *end = NULL;
+      long v;
+
+      p += strlen(keys[k]);
+      while(*p == ' ' || *p == '"') {
+        p++;
+      }
+      v = strtol(p, &end, 10);
+      if(end != p) {
+        return (int)v;
+      }
+    }
+  }
+  return 0;
 }
 
 static int
 dl_probe_total(dl_task *t, const char *hdrs, const char *ua, long long *total) {
   http_req req;
   http_result res;
+  probe_sink ps;
 
   *total = -1;
+  memset(&ps, 0, sizeof(ps));
   memset(&res, 0, sizeof(res));
   memset(&req, 0, sizeof(req));
   req.url = t->url;
@@ -1419,7 +1481,7 @@ dl_probe_total(dl_task *t, const char *hdrs, const char *ua, long long *total) {
   req.range_from = 1;
   req.range_end = 2;
   req.write = probe_abort; /* stop after the first byte */
-  req.write_ctx = NULL;
+  req.write_ctx = &ps;
   req.abort = &t->cancel;
   req.timeout_ms = 15000;
   if(ua) {
@@ -1438,12 +1500,26 @@ dl_probe_total(dl_task *t, const char *hdrs, const char *ua, long long *total) {
   }
   if(res.status == 400 || res.status == 401 || res.status == 403 ||
      res.status == 404 || res.status == 410 || res.status == 412) {
+    int code = refusal_code(ps.body);
+
     if(res.status == 412) {
-      snprintf(t->err, sizeof(t->err),
-               "HTTP 412：CDN 拒绝，请回网盘页重新加入（会换新直链）");
+      if(code) {
+        snprintf(t->err, sizeof(t->err),
+                 "HTTP 412：CDN 拒绝（%d），请回网盘页重新加入", code);
+      } else {
+        snprintf(t->err, sizeof(t->err),
+                 "HTTP 412：CDN 拒绝，请回网盘页重新加入（会换新直链）");
+      }
+    } else if(code) {
+      snprintf(t->err, sizeof(t->err), "HTTP %d：链接无效或已过期（服务端 %d）",
+               res.status, code);
     } else {
       snprintf(t->err, sizeof(t->err), "HTTP %d：链接无效或已过期", res.status);
     }
+    boot_trace("探测失败 %s：HTTP %d 重定向 %d 次，链接 %u 字节，实到 %u 字节，"
+               "code=%d 响应体=%.150s",
+               t->name, res.status, res.redirects, (unsigned)strlen(t->url),
+               (unsigned)strlen(res.final_url), code, ps.body);
     return -3;
   }
   if(res.status != 200 && res.status != 206) {
@@ -1512,6 +1588,10 @@ dl_attempt(dl_task *t) {
   http_req req;
   long long have = 0;
   long long free_bytes;
+  /* Which request flavour produced this task's baidu link: 0 the plain
+   * /api/filemetas form, 1 the older dlna one. Only remembered so a CDN
+   * refusal can be answered by asking the other way round. */
+  int used_dlna = 0;
   int fd;
   /* Off the heap and off the queue's lock: a task reads its header block once,
    * then spends minutes streaming. Threads here are pthread_create'd, so a few
@@ -1590,12 +1670,25 @@ dl_attempt(dl_task *t) {
      * netdisk UA. Nothing is published back here: unlike quark, the download
      * endpoint does not rotate the session, so the header block set at login
      * is still current. */
-    if(bd_direct_fresh(t->srcpath, fresh, sizeof(fresh), qerr, sizeof(qerr))) {
+    if(bd_direct_fresh(t->srcpath, fresh, sizeof(fresh), &used_dlna, qerr,
+                       sizeof(qerr))) {
       snprintf(t->err, sizeof(t->err), "换直链失败：%.80s", qerr);
+      boot_trace("百度换直链失败 %s：路径 %.200s → %.120s", t->name, t->srcpath,
+                 qerr);
       close(fd);
       return -1;
     }
     snprintf(t->url, sizeof(t->url), "%s", fresh);
+    /* The path we asked for and the link we got, in one line. A 403 from the
+     * CDN is answered by the link, not by the cookie, so the two facts that
+     * matter are "did the path resolve to this file" and "what host did the
+     * link point at". Neither is recoverable after the fact. */
+    boot_trace("百度直链 %s：路径 %.180s → %u 字节，%s，%s，主站 %s",
+               t->name, t->srcpath, (unsigned)strlen(t->url),
+               used_dlna ? "dlna" : "普通",
+               strstr(t->url, "sign=") ? "带签名" : "无签名",
+               strstr(t->url, "d.pcs.baidu.com") ? "d.pcs"
+               : (strstr(t->url, "pan.baidu.com") ? "pan" : "其它"));
   } else if(t->fid[0]) {
     char fresh[QUARK_URL_MAX];
     char qerr[300];
@@ -1626,6 +1719,30 @@ dl_attempt(dl_task *t) {
     long long total = -1;
     int prc = dl_probe_total(t, hdrs, ua, &total);
 
+    /* A baidu link minted the plain way that the CDN refuses gets one more
+     * chance the other way round. The two flavours are not interchangeable on
+     * Baidu's side - one is watched for scraping, the other is what a download
+     * client asks for - and which one a given file answers to is not something
+     * the caller can know in advance. One extra mint on a failure costs an API
+     * call; the alternative was a folder of six files all reporting "链接无效"
+     * with the same bytes fetchable a second earlier. */
+    if(prc == -3 && task_src(t) == DL_SRC_BAIDU && t->srcpath[0] && !used_dlna) {
+      char again[BD_URL_MAX];
+      char qerr[300];
+
+      if(bd_direct_fresh_dlna(t->srcpath, again, sizeof(again), qerr,
+                              sizeof(qerr)) == 0) {
+        snprintf(t->url, sizeof(t->url), "%s", again);
+        used_dlna = 1;
+        total = -1;
+        boot_trace("百度直链 %s：普通方式被拒（%.60s），改用 dlna 重取后重试",
+                   t->name, t->err);
+        prc = dl_probe_total(t, hdrs, ua, &total);
+      } else {
+        boot_trace("百度直链 %s：普通方式被拒，dlna 也换不到：%.100s", t->name,
+                   qerr);
+      }
+    }
     if(prc < 0) {
       close(fd);
       return prc;
@@ -1766,7 +1883,15 @@ dl_attempt(dl_task *t) {
       snprintf(t->err, sizeof(t->err),
                "HTTP 403：直链签名不匹配，请回网盘页重新加入（会换新直链）");
     } else {
-      snprintf(t->err, sizeof(t->err), "HTTP %d：链接无效或已过期", res.status);
+      int code = refusal_code(sink.errbody);
+
+      if(code) {
+        snprintf(t->err, sizeof(t->err),
+                 "HTTP %d：链接无效或已过期（服务端 %d）", res.status, code);
+      } else {
+        snprintf(t->err, sizeof(t->err), "HTTP %d：链接无效或已过期",
+                 res.status);
+      }
     }
     boot_trace("下载失败 %s：HTTP %d 重定向 %d 次，实到 URL %u 字节 %.180s",
                t->name, res.status, res.redirects,

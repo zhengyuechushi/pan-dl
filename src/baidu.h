@@ -202,9 +202,19 @@ int bd_direct(const bd_session *s, const char *path, char *url, size_t cap,
  * calls this right before it starts a baidu file, so a file that waited hours
  * behind other downloads is never handed an expired signature. Serialised on an
  * internal lock, because the HTTP layer underneath uses shared scratch buffers.
- * Returns 0 with `url` filled, or -1 with `err` set. */
-int bd_direct_fresh(const char *path, char *url, size_t cap, char *err,
-                    size_t errcap);
+ * Returns 0 with `url` filled, or -1 with `err` set.
+ *
+ * `used_dlna` (may be NULL) reports which request flavour produced the link:
+ * the plain one is preferred, the dlna one is a fallback. A caller that gets a
+ * 403 from the CDN can ask for the other flavour before giving up. */
+int bd_direct_fresh(const char *path, char *url, size_t cap, int *used_dlna,
+                    char *err, size_t errcap);
+
+/* The dlna flavour, asked for explicitly. Used when the CDN refused a link
+ * minted the plain way - one file in a folder answering 403 while the plain
+ * form works is exactly the shape that made this necessary. */
+int bd_direct_fresh_dlna(const char *path, char *url, size_t cap, char *err,
+                         size_t errcap);
 
 /* Calls an arbitrary API path and copies the raw body out, truncated. This is
  * the debugging surface, and it earns its place more than quark_probe does:

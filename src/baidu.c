@@ -1567,36 +1567,24 @@ bd_list(const bd_session *s, const char *dir, int start, int size,
   return n;
 }
 
-/* One path to one link. The path is the only identity a queued task stores,
- * because an fs_id is a numeric string that a restored queue would read as a
- * quark fid. */
 static int
-mint_link(const bd_session *s, const char *file_path, char *url, size_t cap,
-              char *err, size_t errcap) {
-  char enc[BD_PATH_MAX * 3];
+mint_once(const bd_session *s, const char *enc, int dlna, char *url, size_t cap,
+          char *err, size_t errcap) {
   char path[2048];
   json_value *root = NULL;
   const json_value *list;
   const char *link = NULL;
 
-  if(url && cap) {
-    url[0] = 0;
-  }
-  if(!file_path || file_path[0] != '/') {
-    snprintf(err, errcap, "百度文件路径必须以 / 开头");
-    return -1;
-  }
-  if(url_enc(file_path, enc, sizeof(enc), 1) < 0) {
-    snprintf(err, errcap, "文件路径太长");
-    return -1;
-  }
-  /* `origin=dlna` is not cosmetic: it is the flavour the download client asks
-   * for, and it is also the one this endpoint is watched on - a burst of these
-   * is what 31119/31329 is about. One request per file, at download start. */
+  /* `origin=dlna` is the flavour an old download client asked for, and it is
+   * also the one this endpoint is watched on: a burst of dlna mints is what
+   * 31119/31329 ("hit black userlist, hit illeage dlna") is about. The plain
+   * form is what a cookie session is supposed to use; the dlna form is kept as
+   * a fallback because a link that resolves at all is worth more than a tidy
+   * request. */
   snprintf(path, sizeof(path),
-           "/api/filemetas?target=%%5B%%22%s%%22%%5D&dlink=1&web=5"
-           "&origin=dlna&app_id=" BD_APP_ID,
-           enc);
+           "/api/filemetas?target=%%5B%%22%s%%22%%5D&dlink=1&web=5%s"
+           "&app_id=" BD_APP_ID,
+           enc, dlna ? "&origin=dlna" : "");
   if(bd_call(s, path, &root, err, errcap)) {
     return -1;
   }
@@ -1619,24 +1607,87 @@ mint_link(const bd_session *s, const char *file_path, char *url, size_t cap,
   return 0;
 }
 
+/* One path to one link. The path is the only identity a queued task stores,
+ * because an fs_id is a numeric string that a restored queue would read as a
+ * quark fid.
+ *
+ * `force_dlna` 0 prefers the plain form and falls back to dlna only when the
+ * plain request yields no link at all; 1 asks for dlna directly. `used_dlna`
+ * reports which one produced the link, so a caller that gets a 403 from the CDN
+ * can try the other flavour before it calls the file undownloadable. */
+static int
+mint_link(const bd_session *s, const char *file_path, int force_dlna, char *url,
+          size_t cap, int *used_dlna, char *err, size_t errcap) {
+  char enc[BD_PATH_MAX * 3];
+  char plain_err[300];
+
+  if(url && cap) {
+    url[0] = 0;
+  }
+  if(used_dlna) {
+    *used_dlna = 0;
+  }
+  if(!file_path || file_path[0] != '/') {
+    snprintf(err, errcap, "百度文件路径必须以 / 开头");
+    return -1;
+  }
+  if(url_enc(file_path, enc, sizeof(enc), 1) < 0) {
+    snprintf(err, errcap, "文件路径太长");
+    return -1;
+  }
+  if(force_dlna) {
+    if(mint_once(s, enc, 1, url, cap, err, errcap)) {
+      return -1;
+    }
+    if(used_dlna) {
+      *used_dlna = 1;
+    }
+    return 0;
+  }
+  plain_err[0] = 0;
+  if(mint_once(s, enc, 0, url, cap, plain_err, sizeof(plain_err)) == 0) {
+    return 0;
+  }
+  if(mint_once(s, enc, 1, url, cap, err, errcap) == 0) {
+    if(used_dlna) {
+      *used_dlna = 1;
+    }
+    return 0;
+  }
+  /* Neither worked: report the plain attempt, which is the one that says what
+   * is wrong with the path rather than what is wrong with the flavour. */
+  snprintf(err, errcap, "%s", plain_err[0] ? plain_err : "换直链失败");
+  return -1;
+}
+
 int
 bd_direct(const bd_session *s, const char *file_path, char *url, size_t cap,
           char *err, size_t errcap) {
   /* No lock here: bd_call takes it. Holding it around this would deadlock the
    * moment bd_call tried to take it again. */
-  return mint_link(s, file_path, url, cap, err, errcap);
+  return mint_link(s, file_path, 0, url, cap, NULL, err, errcap);
 }
 
 int
-bd_direct_fresh(const char *file_path, char *url, size_t cap, char *err,
-                size_t errcap) {
+bd_direct_fresh(const char *file_path, char *url, size_t cap, int *used_dlna,
+                char *err, size_t errcap) {
   bd_session s;
 
   /* Reads the stored session on the calling thread, then mints through bd_call.
    * The read is a file open plus a memcpy, and the queue holds the only writer
    * off until its own copy is published. */
   bd_load(&s);
-  return mint_link(&s, file_path, url, cap, err, errcap);
+  return mint_link(&s, file_path, 0, url, cap, used_dlna, err, errcap);
+}
+
+/* The other flavour, for a caller whose link was refused by the CDN. */
+int
+bd_direct_fresh_dlna(const char *file_path, char *url, size_t cap, char *err,
+                     size_t errcap) {
+  bd_session s;
+
+  bd_load(&s);
+  return mint_link(&s, file_path, 1, url, cap, NULL, err, errcap);
 }
 
 /* Prints whatever an API path answers, as-is. Not prettified on purpose: when
