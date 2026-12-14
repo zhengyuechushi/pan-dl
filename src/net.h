@@ -56,6 +56,10 @@ net_conn *net_dial(const char *host, unsigned short port, int use_tls,
 /* >0 bytes read, 0 end of stream, -1 error (err filled in). */
 long net_read(net_conn *c, void *buf, size_t len, char *err, size_t errcap);
 
+/* Shortens how long one recv may block, for callers sampling a long poll.
+ * `ms` <= 0 restores the default. Only affects reads, never the handshake. */
+void net_set_read_ms(net_conn *c, int ms);
+
 /* 0 when every byte went out. */
 int net_write_all(net_conn *c, const void *buf, size_t len, char *err,
                   size_t errcap);

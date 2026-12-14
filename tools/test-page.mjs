@@ -872,9 +872,10 @@ const bQrImg = nodeFor('bQrImg');
 check('二维码由本机代理发给浏览器，不直连百度',
       /^\/api\/baidu\/qr\.png\?t=\d+$/.test(bQrImg.src), bQrImg.src);
 check('二维码显示出来', bQrImg.style.display === 'block', bQrImg.style.display);
-/* 页面本来就常驻两个 2000ms 定时器（队列、自检），所以只看这一下新增的那个。 */
-const bQrTick = timers.slice(bTimerBefore).find((t) => t.ms === 2000);
-check('起了一个两秒的轮询', !!bQrTick);
+/* 页面本来就常驻两个 2000ms 定时器（队列、自检），所以只看这一下新增的那个。
+ * 扫码是 3000ms：服务端一轮要在长轮询上等 2.5 秒，两秒一轮会撞上前一轮。 */
+const bQrTick = timers.slice(bTimerBefore).find((t) => t.ms === 3000);
+check('起了一个三秒的轮询', !!bQrTick);
 if (bQrImg.onload) bQrImg.onload();
 check('图加载完提示等待扫码', /等待扫码/.test(nodeFor('bQrMsg').textContent),
       nodeFor('bQrMsg').textContent);

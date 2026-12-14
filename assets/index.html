@@ -1576,7 +1576,9 @@
       function (err, d) {
         bQrBusy = false;
         if (!bQrSign) return;               /* 期间已经重新开始或退出 */
-        if (err) { text('bQrMsg', '查询扫码状态失败：' + err.message); return; }
+        /* 这一轮没问到不等于扫码坏了：轮到网络抖一下就报「失败」，用户会以为
+           二维码废了。定时器还在，下一轮自己会好。 */
+        if (err) { text('bQrMsg', '这一轮没问到，稍后继续（' + err.message + '）'); return; }
         if (!d.ok) {
           bQrClear();
           text('bQrMsg', '扫码失败');
@@ -1604,7 +1606,7 @@
         bCrumb();
         bLoad();
         pollQueue();
-      }, 20000);
+      }, 8000);
   }
 
   el('bQr').onclick = function () {
@@ -1629,7 +1631,9 @@
       img.style.display = 'block';
       text('bQrHint', '用手机上的百度 App 扫码，扫完在手机上点「确认登录」。');
       bQrDeadline = Date.now() + 120000;
-      bQrTimer = setInterval(bQrPoll, 2000);
+      /* 比服务端那 2.5 秒的等待长一点：两秒一轮会和上一轮撞上，日志里就变成
+         一轮隔一轮，看上去像丢包。 */
+      bQrTimer = setInterval(bQrPoll, 3000);
     }, 30000);
   };
 

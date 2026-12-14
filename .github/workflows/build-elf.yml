@@ -476,6 +476,28 @@ jobs:
           seg = page[page.index('百度账号'):page.index('百度网盘')]
           assert 'qrDraw' not in seg, 'baidu QR is drawn locally like quark'
           assert 'qrCode.encode' not in seg, 'baidu QR is encoded locally'
+          # /channel/unicast 是长轮询：没人扫时它根本不回答，挂约 30 秒才给
+          # {"errno":1}。用默认的 30 秒读超时去等，等于把控制台唯一的服务线程
+          # 钉死半分钟，页面那头先超时——真机上"查询扫码状态失败：超时"就是它。
+          # 这条链断在任何一环，都表现为"二维码好好的，扫了没反应"。
+          netc = io.open('src/net.c', encoding='utf-8').read()
+          hc = io.open('src/httpc.c', encoding='utf-8').read()
+          assert 'BD_QR_POLL_READ_MS' in bd, 'long poll is waited on with no bound'
+          assert 'req.read_ms = read_ms' in bd, 'per-request read wait is dropped'
+          assert 'net_set_read_ms(c, req->read_ms)' in hc, \
+              'httpc never applies the per-request read wait'
+          assert 'net_set_read_ms(net_conn *c, int ms)' in netc, \
+              'net has no per-connection read wait'
+          # 重定向会重新 dial，那一跳必须也设上：否则第二次连接悄悄退回 30 秒。
+          assert hc.index('net_set_read_ms(c, req->read_ms)') > hc.index('for(;;)'), \
+              'read wait is set once, outside the redirect loop'
+          # 自己掐断不是失败：报成失败页面就会停表或挂个错误。
+          assert 'strstr(err, "读取超时")' in bd, \
+              'a sampled timeout is reported as a failure'
+          assert 'code == 1 || code == -1' in bd, 'errno=1 is treated as an error'
+          # 两轮之间要留出比服务端那 2.5 秒更长的间隔，否则每轮都撞上一轮。
+          assert 'setInterval(bQrPoll, 3000)' in page, \
+              'poll interval races the server-side wait'
           print('ok')
           PY
 

@@ -528,6 +528,12 @@ http_perform(const http_req *req, http_result *out) {
       out->total_ms = now_ms() - t_start;
       return -1;
     }
+    /* Every redirect re-dials, so this has to sit inside the loop rather than
+     * once before it: the second connection would silently get the 30 s
+     * default back. */
+    if(req->read_ms > 0) {
+      net_set_read_ms(c, req->read_ms);
+    }
 
     rc = app(head, HDR_MAX, &used, "%s %s HTTP/1.1\r\n", method, path);
     if(!rc) {

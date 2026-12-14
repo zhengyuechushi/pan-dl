@@ -61,6 +61,14 @@ typedef struct {
 struct net_conn {
   int fd;
   int use_tls;
+  /* How long one recv may block before it is reported as a timeout. Downloads
+   * want the default; a caller that is deliberately sampling a long poll needs
+   * to be able to give up early, and this is the only knob that can do it -
+   * httpc's timeout_ms covers connect, not read. */
+  int read_ms;
+  /* Set by ssl_recv when the socket wait ran out, so net_read can report a
+   * timeout instead of a TLS failure. */
+  int recv_timeout;
 #ifdef QDL_TLS
   tls_state tls;
 #endif
@@ -116,8 +124,8 @@ tls_seed(tls_state *t, char *err, size_t cap) {
 
 static int
 ssl_send(void *ctx, const unsigned char *buf, size_t len) {
-  int fd = *(int *)ctx;
-  ssize_t n = send(fd, buf, len, 0);
+  net_conn *c = (net_conn *)ctx;
+  ssize_t n = send(c->fd, buf, len, 0);
 
   if(n < 0) {
     if(errno == EINTR) {
@@ -130,15 +138,20 @@ ssl_send(void *ctx, const unsigned char *buf, size_t len) {
 
 /* A blocked read that hits SO_RCVTIMEO is a real failure here: returning
  * WANT_READ would make mbedtls call straight back into a socket that will
- * never produce bytes, which is an infinite loop rather than a timeout. */
+ * never produce bytes, which is an infinite loop rather than a timeout. The
+ * flag is what keeps that failure readable - "TLS 读取失败" would send the
+ * reader looking at certificates when the answer is "nobody answered yet". */
 static int
 ssl_recv(void *ctx, unsigned char *buf, size_t len) {
-  int fd = *(int *)ctx;
-  ssize_t n = recv(fd, buf, len, 0);
+  net_conn *c = (net_conn *)ctx;
+  ssize_t n = recv(c->fd, buf, len, 0);
 
   if(n < 0) {
     if(errno == EINTR) {
       return MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    if(errno == EAGAIN || errno == EWOULDBLOCK) {
+      c->recv_timeout = 1;
     }
     return MBEDTLS_ERR_NET_RECV_FAILED;
   }
@@ -303,7 +316,7 @@ tls_start(net_conn *c, const char *host, char *err, size_t cap) {
     tls_error(err, cap, "设置 SNI 失败", rc);
     return -1;
   }
-  mbedtls_ssl_set_bio(&c->tls.ssl, &c->fd, ssl_send, ssl_recv, NULL);
+  mbedtls_ssl_set_bio(&c->tls.ssl, c, ssl_send, ssl_recv, NULL);
   while((rc = mbedtls_ssl_handshake(&c->tls.ssl)) != 0) {
     if(rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
       continue;
@@ -787,6 +800,7 @@ net_dial(const char *host, unsigned short port, int use_tls, int timeout_ms,
   }
   c->fd = fd;
   c->use_tls = use_tls;
+  c->read_ms = READ_TIMEOUT_S * 1000;
   snprintf(c->info, sizeof(c->info), "plain");
 #ifdef QDL_TLS
   if(use_tls && tls_start(c, host, err, cap)) {
@@ -803,6 +817,29 @@ net_dial(const char *host, unsigned short port, int use_tls, int timeout_ms,
 #endif
   peer_copy(peer, c);
   return c;
+}
+
+/* Shortens (or restores) how long one recv may block. The connect-time timeout
+ * httpc takes is a different thing: a long poll connects instantly and then
+ * says nothing for half a minute, so the only way to sample it is this. */
+void
+net_set_read_ms(net_conn *c, int ms) {
+  struct timeval tv;
+
+  if(!c || c->fd < 0) {
+    return;
+  }
+  c->read_ms = ms > 0 ? ms : READ_TIMEOUT_S * 1000;
+  tv.tv_sec = c->read_ms / 1000;
+  tv.tv_usec = (c->read_ms % 1000) * 1000;
+  setsockopt(c->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+}
+
+static void
+read_timeout_err(net_conn *c, char *err, size_t cap) {
+  int ms = (c && c->read_ms > 0) ? c->read_ms : READ_TIMEOUT_S * 1000;
+
+  snprintf(err, cap, "读取超时（%d ms 无数据）", ms);
 }
 
 long
@@ -823,6 +860,7 @@ net_read(net_conn *c, void *buf, size_t len, char *err, size_t cap) {
      * win is in the syscall and scheduling overhead, not in record size. */
     size_t got = 0;
 
+    c->recv_timeout = 0;
     while(got < len) {
       int rc = mbedtls_ssl_read(&c->tls.ssl, (unsigned char *)buf + got,
                                 len - got);
@@ -840,6 +878,10 @@ net_read(net_conn *c, void *buf, size_t len, char *err, size_t cap) {
           /* Bytes already decrypted this call: hand them back, the caller will
            * surface the error on the next read. */
           break;
+        }
+        if(c->recv_timeout) {
+          read_timeout_err(c, err, cap);
+          return -1;
         }
         tls_error(err, cap, "TLS 读取失败", rc);
         return -1;
@@ -860,7 +902,7 @@ net_read(net_conn *c, void *buf, size_t len, char *err, size_t cap) {
         continue;
       }
       if(errno == EAGAIN || errno == EWOULDBLOCK) {
-        snprintf(err, cap, "读取超时（%d s 无数据）", READ_TIMEOUT_S);
+        read_timeout_err(c, err, cap);
       } else {
         snprintf(err, cap, "读取失败: %s", strerror(errno));
       }

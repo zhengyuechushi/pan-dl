@@ -426,7 +426,8 @@ bd_cookie_keys(const char *cookie, char *out, size_t cap, int *count) {
 
 static int
 fetch_n(const char *url, const char *cookie, const char *ua, char **out,
-        size_t *outlen, http_result *meta, char *err, size_t errcap) {
+        size_t *outlen, http_result *meta, int read_ms, char *err,
+        size_t errcap) {
   http_req req;
   body_buf buf;
   char *hdr = NULL;
@@ -466,6 +467,7 @@ fetch_n(const char *url, const char *cookie, const char *ua, char **out,
   req.extra_headers = hdr;
   req.user_agent = ua;
   req.timeout_ms = 25000;
+  req.read_ms = read_ms;
   /* Without these two the body goes nowhere and every call looks like an
    * account with no files. */
   req.write = body_write;
@@ -494,7 +496,7 @@ fetch_n(const char *url, const char *cookie, const char *ua, char **out,
 static int
 fetch(const char *url, const char *cookie, const char *ua, char **out,
       http_result *meta, char *err, size_t errcap) {
-  return fetch_n(url, cookie, ua, out, NULL, meta, err, errcap);
+  return fetch_n(url, cookie, ua, out, NULL, meta, 0, err, errcap);
 }
 
 /* ---------------------------------------------------------------- request */
@@ -662,6 +664,29 @@ bd_gid(char *out, size_t cap) {
            (unsigned)((t >> 2) & 0xfff), t & 0xffffffffffffULL);
 }
 
+/* The channel is keyed by the sign, and the gid is what makes the two calls
+ * look like one device asking about it. Minting a fresh one per request told
+ * the service "a different console is polling this channel" twice a second;
+ * it is kept for the life of the process instead, next to the sign it belongs
+ * to. */
+static char g_qr_gid[64];
+
+static const char *
+bd_qr_gid(void) {
+  if(!g_qr_gid[0]) {
+    bd_gid(g_qr_gid, sizeof(g_qr_gid));
+  }
+  return g_qr_gid;
+}
+
+/* How long one poll may wait for the channel to say something. The endpoint is
+ * a long poll: untouched, it holds for about thirty seconds and then answers
+ * {"errno":1}. Thirty seconds on the console's only server thread is what the
+ * page reported as "查询扫码状态失败：超时", and it starved every other request
+ * while it waited. Sampling it briefly and reading the timeout as "nothing yet"
+ * is what makes the scan area usable at all. */
+#define BD_QR_POLL_READ_MS 2500
+
 /* Percent-decodes in place into `out`. '+' is deliberately left alone: BDUSS is
  * base64, so a literal '+' is part of the credential and turning it into a
  * space would corrupt a session that the service just handed out. */
@@ -716,7 +741,7 @@ bd_qr_image(const char *imgurl, char *err, size_t errcap) {
 
   g_png_len = 0;
   g_png_type[0] = 0;
-  if(fetch_n(imgurl, NULL, BD_WEB_UA, &body, &len, &meta, err, errcap)) {
+  if(fetch_n(imgurl, NULL, BD_WEB_UA, &body, &len, &meta, 0, err, errcap)) {
     return -1;
   }
   if(meta.status != 200) {
@@ -774,7 +799,6 @@ int
 bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
           size_t errcap) {
   char url[900];
-  char gid[64];
   char jerr[120];
   char *body = NULL;
   http_result meta;
@@ -790,11 +814,10 @@ bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
   }
   imgurl[0] = 0;
   sign[0] = 0;
-  bd_gid(gid, sizeof(gid));
   snprintf(url, sizeof(url),
            BD_PASSPORT "/v2/api/getqrcode?lp=pc&qrloginfrom=pc&gid=%s"
            "&callback=&apiver=v3&tt=%lld&_=%lld",
-           gid, tt, tt);
+           bd_qr_gid(), tt, tt);
   boot_trace("百度扫码：取二维码");
   if(fetch(url, NULL, BD_WEB_UA, &body, &meta, err, errcap)) {
     return -1;
@@ -843,7 +866,6 @@ bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
 int
 bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap) {
   char url[1000];
-  char gid[64];
   char jerr[120];
   char cv[600];
   /* Static, not stack: BD_COOKIE_MAX is 7 KB and this runs on the webserver's
@@ -851,6 +873,7 @@ bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap) {
    * plain static safe here. */
   static char dec[BD_COOKIE_MAX];
   char *body = NULL;
+  size_t blen = 0;
   http_result meta;
   json_value *v;
   json_value *cvj;
@@ -864,12 +887,18 @@ bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap) {
     snprintf(err, errcap, "没有扫码 sign");
     return -1;
   }
-  bd_gid(gid, sizeof(gid));
   snprintf(url, sizeof(url),
            BD_PASSPORT "/channel/unicast?channel_id=%s&tpl=netdisk&gid=%s"
            "&callback=&apiver=v3&tt=%lld&_=%lld",
-           sign, gid, tt, tt);
-  if(fetch(url, NULL, BD_WEB_UA, &body, &meta, err, errcap)) {
+           sign, bd_qr_gid(), tt, tt);
+  if(fetch_n(url, NULL, BD_WEB_UA, &body, &blen, &meta, BD_QR_POLL_READ_MS, err,
+             errcap)) {
+    /* Giving up first is the normal case here, not a failure: nothing has
+     * happened on the channel yet. Reported as a plain "not yet" so the page
+     * keeps polling instead of painting an error under a working QR code. */
+    if(strstr(err, "读取超时")) {
+      return BD_QR_WAITING;
+    }
     return -1;
   }
   v = json_parse(body, jerr, sizeof(jerr));
@@ -880,6 +909,13 @@ bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap) {
     return -1;
   }
   code = json_int(json_get(v, "errno"), -1);
+  /* 1 is "the channel has no event yet". -1 turns up the same way before the
+   * sign has been touched at all. Neither deserves a message - the QR code on
+   * screen is still perfectly good. */
+  if(code == 1 || code == -1) {
+    json_free(v);
+    return BD_QR_WAITING;
+  }
   cvs = json_str(json_get(v, "channel_v"), NULL);
   if(code != 0 || !cvs || !cvs[0]) {
     snprintf(err, errcap, "查询扫码状态失败（errno=%lld %.80s）", code,

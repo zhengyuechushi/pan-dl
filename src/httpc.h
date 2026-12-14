@@ -67,6 +67,9 @@ typedef struct {
   void *write_ctx;
   volatile int *abort;     /* polled between reads */
   int timeout_ms;          /* connect timeout, 0 = 15 s */
+  int read_ms;             /* per-read wait, 0 = 30 s. For sampling long polls:
+                            * they connect instantly then stay silent, so the
+                            * connect timeout cannot bound them. */
   int max_redirects;       /* 0 = 5 */
 } http_req;
 
