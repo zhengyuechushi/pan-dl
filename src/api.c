@@ -44,7 +44,8 @@
 #include "shell.h"
 #include "websrv.h"
 
-#define PROCESS_NAME "quark-dl.elf"
+/* PROCESS_NAME comes from build.h: the page reports it back as "进程名" and the
+ * single-instance check in main.c reaps it, so the two cannot drift apart. */
 
 #define API_JSON "application/json; charset=utf-8"
 #define API_HTML "text/html; charset=utf-8"
@@ -319,7 +320,7 @@ api_diag_html(struct MHD_Connection *conn) {
   snprintf(body, sizeof(body),
            "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-           "<title>Quark DL 诊断</title><style>"
+           "<title>Pan-DL 诊断</title><style>"
            "body{margin:0;padding:28px 18px;background:#0f1115;color:#e8ecf1;"
            "font:15px/1.6 -apple-system,'Segoe UI','PingFang SC',sans-serif}"
            ".w{max-width:640px;margin:0 auto}h1{font-size:24px;margin:0 0 4px}"
@@ -335,7 +336,7 @@ api_diag_html(struct MHD_Connection *conn) {
            "a{color:#7aa2ff;text-decoration:none;margin-right:18px}"
            ".f{margin-top:18px;font-size:13px}"
            "</style></head><body><div class=\"w\">"
-           "<h1>Quark DL 诊断</h1>"
+           "<h1>Pan-DL 诊断</h1>"
            "<p class=\"s\">这个页面就是 <code>/api/diag</code> 的内容，"
            "给浏览器看的是网页版。脚本仍然拿 JSON。</p><table>"
            "<tr><td class=\"k\">进程名（进程列表显示）</td><td class=\"v %s\">%s</td></tr>"
@@ -551,7 +552,7 @@ api_net_selftest(struct MHD_Connection *conn) {
   snprintf(page, sizeof(page),
            "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-           "<title>Quark DL 网络自检</title><style>"
+           "<title>Pan-DL 网络自检</title><style>"
            "body{margin:0;padding:24px 18px;background:#0f1115;color:#e8ecf1;"
            "font:15px/1.6 -apple-system,'Segoe UI','PingFang SC',sans-serif}"
            "pre{white-space:pre-wrap;word-break:break-all;background:#161a20;"
@@ -1078,15 +1079,19 @@ api_not_found(struct MHD_Connection *conn, const char *path) {
 
 /* Where the queue and settings live. The console path matches everything else
  * this payload writes; the host build keeps its state next to the binary so a
- * test run cannot read the console's files by accident. */
+ * test run cannot read the console's files by accident.
+ *
+ * Renamed with the product (0.13). data_dir_migrate() in boot.c moves an
+ * existing /data/quark-dl to this name once at startup, so an upgrade keeps the
+ * logins, the queue and the saved cookie instead of asking for them again. */
 static const char *
 data_dir(void) {
 #ifdef __SCE__
-  return "/data/quark-dl";
+  return "/data/pan-dl";
 #else
   const char *env = getenv("QDL_DATA_DIR");
 
-  return (env && *env) ? env : "./.quark-dl-data";
+  return (env && *env) ? env : "./.pan-dl-data";
 #endif
 }
 
@@ -1101,7 +1106,7 @@ api_init(void) {
   g_host[0] = 0;
 
   if(net_init(err, sizeof(err)) != 0) {
-    fprintf(stderr, "quark-dl: 网络层初始化失败: %s\n", err);
+    fprintf(stderr, "pan-dl: 网络层初始化失败: %s\n", err);
     boot_trace("网络层初始化失败: %s", err);
   } else {
     boot_trace("网络层就绪");
@@ -1152,9 +1157,9 @@ api_init(void) {
       int added = net_add_ca(ca, why, sizeof(why));
 
       if(added > 0) {
-        fprintf(stderr, "quark-dl: 已附加 %d 张证书: %s\n", added, ca);
+        fprintf(stderr, "pan-dl: 已附加 %d 张证书: %s\n", added, ca);
       } else {
-        fprintf(stderr, "quark-dl: %s\n", why);
+        fprintf(stderr, "pan-dl: %s\n", why);
       }
     }
   }

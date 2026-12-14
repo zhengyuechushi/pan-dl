@@ -74,12 +74,18 @@ int dl_init(const char *data_dir);
  * a real subdirectory rather than /data/homebrew itself: that directory holds
  * the installed payloads, and mixing downloaded films into it makes both lists
  * unreadable. */
-#define DL_DEFAULT_DIR "/data/homebrew/Quarkdownload"
+#define DL_DEFAULT_DIR "/data/homebrew/Pandownload"
 
 /* What 0.12.1 and earlier used. A settings file holding exactly this value is
  * migrated to DL_DEFAULT_DIR once, on load; anything else was picked by the
  * user and is left alone. */
 #define DL_LEGACY_DIR "/data/homebrew"
+
+/* The default until 0.13 renamed the product. Same rule as DL_LEGACY_DIR: only
+ * the exact value moves, and only once - and because the folder may already
+ * hold downloaded files, dl_init renames the directory itself rather than
+ * pointing a new path at an empty one. */
+#define DL_PREV_DIR "/data/homebrew/Quarkdownload"
 
 /* Default destination. Persisted; defaults to DL_DEFAULT_DIR. */
 const char *dl_default_dir(void);

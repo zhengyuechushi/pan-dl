@@ -35,8 +35,8 @@
 #include "notify.h"
 #include "websrv.h"
 
-/* The process list renders this. Keep the .elf suffix. */
-#define PROCESS_NAME "quark-dl.elf"
+/* The process list renders PROCESS_NAME (build.h keeps it next to APP_NAME).
+ * Keep the .elf suffix. */
 
 /* 8888 is taken by other payloads on this console (ps5-web-file-manager uses it
  * by default), and a silent step to 8889 was the reason a browser could reach a
@@ -168,21 +168,35 @@ main(int argc, char **argv) {
    * otherwise keep serving an older build, and requests sent to the announced
    * port could land on it instead. Bounded on purpose: if the kernel will not
    * let the old one go, serving is more useful than spinning here forever with
-   * no port open. */
-  for(int tries = 0; tries < 5; tries++) {
-    if((pid = find_pid(PROCESS_NAME)) <= 0) {
-      break;
+   * no port open.
+   *
+   * Both names are reaped. The rename to Pan-DL left every 0.12 payload on the
+   * console under the old name, and a payload that only knows itself would
+   * happily start next to one of them: old process on 8520, new one on 8521,
+   * two queues on one disk. */
+  for(int round = 0; round < 2; round++) {
+    const char *name = round ? LEGACY_PROCESS_NAME : PROCESS_NAME;
+
+    for(int tries = 0; tries < 5; tries++) {
+      if((pid = find_pid(name)) <= 0) {
+        break;
+      }
+      boot_trace("发现旧实例 %s pid %d, 正在结束", name, (int)pid);
+      if(kill(pid, SIGKILL)) {
+        perror("kill");
+        boot_trace("结束旧实例失败: %s", strerror(errno));
+        break;
+      }
+      sleep(1);
     }
-    boot_trace("发现旧实例 pid %d, 正在结束", (int)pid);
-    if(kill(pid, SIGKILL)) {
-      perror("kill");
-      boot_trace("结束旧实例失败: %s", strerror(errno));
-      break;
-    }
-    sleep(1);
   }
   boot_trace("旧实例清理结束");
 #endif
+
+  /* Before anything reads or writes the data directory: 0.12 kept it under a
+   * name that no longer exists in this build, and renaming it here is what
+   * carries the queue and both logins across the upgrade. */
+  boot_migrate_data_dir();
 
   puts(PROCESS_NAME);
   printf("build: %s\n", BUILD_ID);
@@ -203,7 +217,7 @@ main(int argc, char **argv) {
       boot_trace("端口 %u..%u 全被占用", DEFAULT_PORT, DEFAULT_PORT + PORT_SPAN);
       /* Nothing to serve on: say so out loud instead of retrying forever with
        * no evidence, then keep trying in case the other plugin exits. */
-      notify_user("Quark DL %s\n端口 %u..%u 全被占用\n无法启动服务",
+      notify_user("Pan-DL %s\n端口 %u..%u 全被占用\n无法启动服务",
                   BUILD_ID, DEFAULT_PORT, DEFAULT_PORT + PORT_SPAN);
       sleep(5);
       continue;
@@ -225,7 +239,7 @@ main(int argc, char **argv) {
      * 来，屏幕上什么都没有 —— 加载成功和加载失败在用户眼里完全一样。现在
      * "端口是多少"永远是第一条能看见的信息，也是日志对不上的时候唯一的锚点。 */
     if(notified_port != port) {
-      notify_user("Quark DL %s\n端口: %u\n进程: %s",
+      notify_user("Pan-DL %s\n端口: %u\n进程: %s",
                   BUILD_ID, (unsigned)port, PROCESS_NAME);
       notified_port = port;
       boot_trace("通知已发出");

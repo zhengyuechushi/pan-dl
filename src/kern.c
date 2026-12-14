@@ -9,6 +9,8 @@
 
 #include "kern.h"
 
+#include "build.h"
+
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -76,7 +78,8 @@ qdl_kernel_name(char *out, size_t cap) {
   free(buf);
   return found;
 #else
-  snprintf(out, cap, "%s", "quark-dl.elf");
+  /* No kernel table on the host: the name main.c installed is the answer. */
+  snprintf(out, cap, "%s", PROCESS_NAME);
   return 0;
 #endif
 }

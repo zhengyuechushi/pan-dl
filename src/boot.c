@@ -27,13 +27,51 @@
 static void
 boot_dir(char *out, size_t cap) {
 #ifdef __SCE__
-  snprintf(out, cap, "/data/quark-dl");
+  snprintf(out, cap, "/data/pan-dl");
 #else
   const char *env = getenv("QDL_DATA_DIR");
 
   /* Same directory as api.c's data_dir(): the log belongs next to the queue and
    * the cookie, so one folder is all a reset has to delete. */
-  snprintf(out, cap, "%s", (env && *env) ? env : "./.quark-dl-data");
+  snprintf(out, cap, "%s", (env && *env) ? env : "./.pan-dl-data");
+#endif
+}
+
+/* Moves one directory out of the way of a rename, once.
+ *
+ * Same filesystem, so rename() is atomic and costs nothing; a target that
+ * already exists means someone has been here before (or a downgrade ran), and
+ * in that case both are left exactly as they are. */
+static int
+boot_move_dir(const char *from, const char *to) {
+  struct stat st;
+
+  if(stat(from, &st) != 0 || !S_ISDIR(st.st_mode)) {
+    return 0;
+  }
+  if(stat(to, &st) == 0) {
+    return 0;
+  }
+  return rename(from, to) == 0;
+}
+
+void
+boot_migrate_data_dir(void) {
+#ifdef __SCE__
+  /* 0.13 renamed the product, and the data directory with it. /data/quark-dl
+   * held the queue, the settings and both login cookies - leaving it behind
+   * would log every existing user out on upgrade, and a cookie is exactly the
+   * thing nobody wants to paste twice. */
+  if(boot_move_dir("/data/quark-dl", "/data/pan-dl")) {
+    boot_trace("数据目录迁移 /data/quark-dl -> /data/pan-dl");
+  }
+#else
+  /* The host build keeps its state next to the binary and CI points
+   * QDL_DATA_DIR at a temp directory, so there is nothing to migrate there.
+   * Doing it anyway keeps a developer's local run from losing its queue. */
+  if(!getenv("QDL_DATA_DIR") && boot_move_dir("./.quark-dl-data", "./.pan-dl-data")) {
+    boot_trace("数据目录迁移 ./.quark-dl-data -> ./.pan-dl-data");
+  }
 #endif
 }
 

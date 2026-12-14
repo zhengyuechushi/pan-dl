@@ -23,7 +23,7 @@ endif
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 endif
 
-APP_VERSION := 0.12.11
+APP_VERSION := 0.13.0
 # 主屏幕条目的 titleId，必须与 assets/param.json 的 titleId 逐字一致。
 TITLE_ID    := QDLK85200
 BUILD_ID    ?= dev
@@ -46,7 +46,7 @@ TLS_LIBS   := -L$(TLS_PREFIX)/lib -lmbedtls -lmbedx509 -lmbedcrypto
 # ("quark-dl_v0.6.0.elf" -> title "quark dl", version "v0.6.0"). A bare
 # "quark-dl.elf" is listed with no version at all, which is what made this build
 # the only entry on the console's launch list without one.
-BIN       := quark-dl_v$(APP_VERSION).elf
+BIN       := Pan-DL_v$(APP_VERSION).elf
 LINUX_BIN := quark-dl-linux
 SRCS      := src/main.c src/websrv.c src/api.c src/kern.c src/asset.c src/notify.c \
              src/net.c src/httpc.c src/dl.c src/json.c src/cookie.c src/quark.c \

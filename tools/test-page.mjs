@@ -339,7 +339,7 @@ check('items 带上了勾选的文件 id', !!pending && /items=f1%09/.test(pendi
 check('items 带上了 d/f 标记', !!pending && /%09f(&|$)/.test(pending.body),
       pending && pending.body);
 /* 0.12.2: the default is its own subdirectory, not /data/homebrew itself. */
-check('请求里带了保存目录', !!pending && /dir=%2Fdata%2Fhomebrew%2FQuarkdownload(&|$)/.test(pending.body),
+check('请求里带了保存目录', !!pending && /dir=%2Fdata%2Fhomebrew%2FPandownload(&|$)/.test(pending.body),
       pending && pending.body);
 check('等待时也告诉用户在干什么', /正在加入队列/.test(msg.textContent), msg.textContent);
 
@@ -549,7 +549,7 @@ drain();
 
 /* The settings reply carries both budgets, so each selector echoes its own. */
 DEFAULTS['/api/settings'] = () => ({
-  ok: true, dir: '/data/homebrew/Quarkdownload', limit_drive: 2, limit_link: 4,
+  ok: true, dir: '/data/homebrew/Pandownload', limit_drive: 2, limit_link: 4,
   tasks: 0, running: 0,
 });
 
@@ -569,7 +569,7 @@ console.log('\n直链下载页');
 /* 0.12.4: this pane is now usable on its own - the queue button sits under the
  * paste box, and the directory line carries 记住这个目录 / 清掉已完成 just like
  * the queue pane, instead of making the user switch tabs for them. */
-nodeFor('dir2').value = '/data/homebrew/Quarkdownload';
+nodeFor('dir2').value = '/data/homebrew/Pandownload';
 requests.length = 0;
 nodeFor('saveDir2').onclick();
 /* Found before drain(): drain() shifts the queue, so a request is only
@@ -577,7 +577,7 @@ nodeFor('saveDir2').onclick();
 const save2Req = requests.find((r) => r.url.split('?')[0] === '/api/settings');
 drain();
 check('直链页的「记住这个目录」发到 /api/settings',
-      !!save2Req && /dir=%2Fdata%2Fhomebrew%2FQuarkdownload(&|$)/.test(save2Req.body),
+      !!save2Req && /dir=%2Fdata%2Fhomebrew%2FPandownload(&|$)/.test(save2Req.body),
       save2Req && save2Req.body);
 check('保存成功后在原处告诉用户存到哪',
       /默认目录已保存/.test(nodeFor('dirState2').textContent),
@@ -605,8 +605,8 @@ function allText(node) {
 DEFAULTS['/api/dl/list'] = () => ({
   ok: true, limit_drive: 4, limit_link: 3,
   tasks: [
-    { id: 20, state: 'running', src: 'drive', done: 1, total: 10, attempts: 0, speed: 0, name: '网盘文件.mkv', dir: '/data/homebrew/Quarkdownload', exists: null },
-    { id: 21, state: 'queued', src: 'link', done: 0, total: 10, attempts: 0, speed: 0, name: '直链文件.bin', dir: '/data/homebrew/Quarkdownload', exists: null },
+    { id: 20, state: 'running', src: 'drive', done: 1, total: 10, attempts: 0, speed: 0, name: '网盘文件.mkv', dir: '/data/homebrew/Pandownload', exists: null },
+    { id: 21, state: 'queued', src: 'link', done: 0, total: 10, attempts: 0, speed: 0, name: '直链文件.bin', dir: '/data/homebrew/Pandownload', exists: null },
   ],
 });
 

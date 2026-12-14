@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quark DL</title>
+<title>Pan-DL</title>
 <link rel="icon" type="image/png" href="/icon0.png">
 <style>
   :root { color-scheme: dark; }
@@ -150,10 +150,10 @@
 <body>
 <div class="shell">
   <nav>
-    <div class="brand">Quark DL<span class="ver" id="version">—</span></div>
+    <div class="brand">Pan-DL<span class="ver" id="version">—</span></div>
     <button class="nav-item active" data-pane="status"><span class="ic">◈</span>状态</button>
-    <button class="nav-item" data-pane="drive"><span class="ic">☁</span>网盘</button>
-    <button class="nav-item" data-pane="baidu"><span class="ic">☁</span>百度</button>
+    <button class="nav-item" data-pane="drive"><span class="ic">☁</span>夸克网盘</button>
+    <button class="nav-item" data-pane="baidu"><span class="ic">☁</span>百度网盘</button>
     <button class="nav-item" data-pane="dl"><span class="ic">↓</span>直链下载</button>
     <button class="nav-item" data-pane="log"><span class="ic">≡</span>日志</button>
     <div class="nav-foot">
@@ -179,8 +179,13 @@
 
       <div class="card">
         <h2>网络自检</h2>
-        <label class="field">测试地址</label>
-        <input id="probeUrl" value="https://pan.quark.cn/" spellcheck="false">
+        <p class="note" style="margin:0 0 10px">
+          两个网盘的入口各测一次：夸克走 <code>pan.quark.cn</code>，百度走
+          <code>pan.baidu.com</code>。哪一段不通就在哪一段红，不用再从「下载失败」
+          往回猜。想测别的地址就填在下面，留空只测这两个。
+        </p>
+        <label class="field">另外测一个地址（可留空）</label>
+        <input id="probeUrl" value="" placeholder="https://…" spellcheck="false">
         <div class="toolbar">
           <button id="probe">开始自检</button>
           <span class="muted" id="probeState"></span>
@@ -233,7 +238,7 @@
           <code>https://pan.quark.cn</code>，把 <code>__pus</code>、<code>__puus</code>、<code>__kp</code>、
           <code>__kps</code>、<code>__uid</code> 这些行按 <code>名字=值; 名字=值</code> 拼起来。
           HttpOnly 的项在 Application 里照样能看到值，<code>document.cookie</code> 看不到，别在控制台里取。</p>
-          <p class="note">cookie 存在 <code>/data/quark-dl/cookie.txt</code>（权限 600）。
+          <p class="note">cookie 存在 <code>/data/pan-dl/cookie.txt</code>（权限 600）。
           它等同于登录凭证，别外传；不想留了在页面上点「退出登录」就会删掉。</p>
         </details>
         <div class="result" id="qRaw" style="display:none"></div>
@@ -260,7 +265,7 @@
       <div class="card">
         <h2>下载位置与队列</h2>
         <label class="field">保存到（绝对路径）</label>
-        <input id="dir" spellcheck="false" placeholder="/data/homebrew/Quarkdownload">
+        <input id="dir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
         <div class="toolbar">
           <button id="saveDir" class="small">记住这个目录</button>
           <button id="clear" class="small">清掉已完成</button>
@@ -281,7 +286,7 @@
           <span class="muted" id="addState"></span>
         </div>
         <p class="note">
-          默认保存到 <code id="dirDefault">/data/homebrew/Quarkdownload</code>。
+          默认保存到 <code id="dirDefault">/data/homebrew/Pandownload</code>。
           文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
           这里的并发只算网盘任务，直链页那份单独设。
         </p>
@@ -330,7 +335,7 @@
           <p class="note">别在控制台用 <code>document.cookie</code> 取：<code>BDUSS</code> 和
           <code>STOKEN</code> 是 HttpOnly 的，那里根本看不到。</p>
           <p class="note"><b>这串东西等于整个百度账号的钥匙</b>，不只是网盘：能读文件、改资料。
-          它只存在 <code>/data/quark-dl/baidu-cookie.txt</code>（权限 600），页面上不会明文回显。
+          它只存在 <code>/data/pan-dl/baidu-cookie.txt</code>（权限 600），页面上不会明文回显。
           不想留了就在这里点「退出登录」。</p>
         </details>
         <div class="result" id="bRaw" style="display:none"></div>
@@ -347,7 +352,7 @@
         <!-- 这三页存的是同一个设置，但入口得各给一个：在这一页勾完文件却要切到
              别的页去改目录，是"百度下到哪儿去了"最常见的来源。 -->
         <label class="field">保存到（绝对路径）</label>
-        <input id="bDir" spellcheck="false" placeholder="/data/homebrew/Quarkdownload">
+        <input id="bDir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
         <div class="toolbar">
           <button id="bSaveDir" class="small">记住这个目录</button>
           <span class="muted" id="bDirState"></span>
@@ -396,7 +401,7 @@
           <span class="muted" id="addState2"></span>
         </div>
         <label class="field">保存到（绝对路径）</label>
-        <input id="dir2" spellcheck="false" placeholder="/data/homebrew/Quarkdownload">
+        <input id="dir2" spellcheck="false" placeholder="/data/homebrew/Pandownload">
         <!-- 这一页自己也能存目录、清列表，不用切回「下载位置与队列」。 -->
         <div class="toolbar">
           <button id="saveDir2" class="small">记住这个目录</button>
@@ -418,7 +423,7 @@
           <span class="muted" id="limitState2"></span>
         </div>
         <p class="note">
-          默认保存到 <code id="dirDefault2">/data/homebrew/Quarkdownload</code>。
+          默认保存到 <code id="dirDefault2">/data/homebrew/Pandownload</code>。
           文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
         </p>
         <!-- 直链任务只在这一页列出来；网盘页那份列表只放网盘任务。 -->
@@ -462,10 +467,10 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.12.11';
+  var PAGE_V = '0.13.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
-  document.title = 'Quark DL ' + PAGE_V;
+  document.title = 'Pan-DL ' + PAGE_V;
 
   function text(id, value) { el(id).textContent = value; }
 
@@ -566,11 +571,11 @@
     if (!good) {
       var hint = document.createElement('span');
       hint.className = 'muted';
-      hint.textContent = '（期望 ' + (n.expected || 'quark-dl.elf') + '）';
+      hint.textContent = '（期望 ' + (n.expected || 'Pan-DL.elf') + '）';
       el('name').appendChild(hint);
     }
 
-    var dflt = (d.dl && d.dl.dir) || '/data/homebrew/Quarkdownload';
+    var dflt = (d.dl && d.dl.dir) || '/data/homebrew/Pandownload';
     text('dirDefault', dflt);
     text('dirDefault2', dflt);
     if (!dirTouched && !el('dir').value) {
@@ -925,31 +930,68 @@
     });
   }
 
-  el('probe').onclick = function () {
+  /* ----- 网络自检 -----
+     两个网盘入口一起测。逐个跑而不是并行：三条都走同一条 TLS 通道，并发只会
+     让「哪一段慢」变成「哪个先回」。 */
+  var PROBE_HOSTS = ['https://pan.quark.cn/', 'https://pan.baidu.com/'];
+
+  function probeLines(d, url) {
+    var lines = [];
+
+    lines.push((d.ok ? '✓ ' : '✗ ') + (url || d.url || ''));
+    lines.push('  ' + (d.host || '') + (d.ip ? ' → ' + d.ip : '') +
+      (d.resolver ? '（' + d.resolver + '，' + d.dns_ms + ' ms）' : ''));
+    if (d.tls && d.tls !== 'plain') {
+      lines.push('  ' + d.tls);
+      if (d.cert) lines.push('  服务器证书 ' + d.cert + (d.cert_expires ? ' · 到期 ' + d.cert_expires : ''));
+      if (d.cert_issuer) lines.push('  签发者   ' + d.cert_issuer);
+    } else if (d.tls === 'plain') {
+      lines.push('  明文 HTTP（没有 TLS）');
+    }
+    if (d.status) lines.push('  HTTP ' + d.status + ' · ' + d.bytes + ' 字节 · ' + d.total_ms + ' ms');
+    if (d.error) lines.push('  失败于 ' + (d.stage || '?') + '：' + d.error);
+    return lines;
+  }
+
+  function probeRun(auto) {
     var btn = el('probe');
-    var url = el('probeUrl').value.trim() || 'https://pan.quark.cn/';
+    var targets = PROBE_HOSTS.slice();
+    var extra = el('probeUrl').value.trim();
+    var out = [];
+    var i = 0;
+
+    if (extra) targets.push(extra);
     btn.disabled = true;
-    text('probeState', '正在测试…');
+    text('probeState', auto ? '首次启动，正在自检…' : '正在测试…');
     el('probeOut').textContent = '';
-    json('GET', '/api/net/selftest?format=json&url=' + encodeURIComponent(url), null, function (err, d) {
-      btn.disabled = false;
-      text('probeState', '');
-      if (err) { el('probeOut').textContent = err.message; return; }
-      var lines = [];
-      lines.push((d.ok ? '✓ ' : '✗ ') + (d.host || '') + (d.ip ? ' → ' + d.ip : '') +
-        (d.resolver ? '（' + d.resolver + '，' + d.dns_ms + ' ms）' : ''));
-      if (d.tls && d.tls !== 'plain') {
-        lines.push('  ' + d.tls);
-        if (d.cert) lines.push('  服务器证书 ' + d.cert + (d.cert_expires ? ' · 到期 ' + d.cert_expires : ''));
-        if (d.cert_issuer) lines.push('  签发者   ' + d.cert_issuer);
-      } else if (d.tls === 'plain') {
-        lines.push('  明文 HTTP（没有 TLS）');
+
+    function step() {
+      if (i >= targets.length) {
+        btn.disabled = false;
+        text('probeState', '');
+        el('probeOut').textContent = out.join('\n');
+        return;
       }
-      if (d.status) lines.push('  HTTP ' + d.status + ' · ' + d.bytes + ' 字节 · ' + d.total_ms + ' ms');
-      if (d.error) lines.push('  失败于 ' + (d.stage || '?') + '：' + d.error);
-      el('probeOut').textContent = lines.join('\n');
-    });
-  };
+      var url = targets[i++];
+
+      json('GET', '/api/net/selftest?format=json&url=' + encodeURIComponent(url), null,
+        function (err, d) {
+          if (err) {
+            out.push('✗ ' + url);
+            out.push('  ' + err.message);
+          } else {
+            out = out.concat(probeLines(d, url));
+          }
+          out.push('');
+          /* 边测边显示：一个不通不该让另外两个的结论一起等。 */
+          el('probeOut').textContent = out.join('\n');
+          step();
+        });
+    }
+    step();
+  }
+
+  el('probe').onclick = function () { probeRun(false); };
 
   /* 三个入口改的是同一个设置：在哪一页改，另外两页跟着走。 */
   function dirSync(from) {
@@ -1930,31 +1972,10 @@
 
   /* Network self-test runs automatically on first load, once. The console's
    * first question is always "can it reach the internet", so answering it
-   * without a click removes a step; the button stays for re-runs. */
-  (function () {
-    var url = el('probeUrl').value.trim() || 'https://pan.quark.cn/';
-    var btn = el('probe');
-    btn.disabled = true;
-    text('probeState', '首次启动，正在自检…');
-    json('GET', '/api/net/selftest?format=json&url=' + encodeURIComponent(url), null, function (err, d) {
-      btn.disabled = false;
-      text('probeState', '');
-      if (err) { el('probeOut').textContent = err.message; return; }
-      var lines = [];
-      lines.push((d.ok ? '✓ ' : '✗ ') + (d.host || '') + (d.ip ? ' → ' + d.ip : '') +
-        (d.resolver ? '（' + d.resolver + '，' + d.dns_ms + ' ms）' : ''));
-      if (d.tls && d.tls !== 'plain') {
-        lines.push('  ' + d.tls);
-        if (d.cert) lines.push('  服务器证书 ' + d.cert + (d.cert_expires ? ' · 到期 ' + d.cert_expires : ''));
-        if (d.cert_issuer) lines.push('  签发者   ' + d.cert_issuer);
-      } else if (d.tls === 'plain') {
-        lines.push('  明文 HTTP（没有 TLS）');
-      }
-      if (d.status) lines.push('  HTTP ' + d.status + ' · ' + d.bytes + ' 字节 · ' + d.total_ms + ' ms');
-      if (d.error) lines.push('  失败于 ' + (d.stage || '?') + '：' + d.error);
-      el('probeOut').textContent = lines.join('\n');
-    });
-  })();
+   * without a click removes a step; the button stays for re-runs. Both netdisk
+   * entrances are tested, because "登录成功但下载失败" is usually one host
+   * answering and the other not. */
+  probeRun(true);
 
   setInterval(pollDiag, 2000);
   setInterval(pollQueue, 2000);

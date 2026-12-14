@@ -93,7 +93,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
  * deadlocking. Two locks, always taken in this order (queue first, then file),
  * is what keeps a settings write out of a download's way. */
 static pthread_mutex_t g_cfg_lock = PTHREAD_MUTEX_INITIALIZER;
-static char g_data[300] = "/data/quark-dl";
+static char g_data[300] = "/data/pan-dl";
 static char g_dir[300] = DL_DEFAULT_DIR;
 
 /* "Referer: ...\r\nCookie: ...\r\n" for quark downloads, empty when nobody has
@@ -497,7 +497,7 @@ load_settings(void) {
       /* A settings file from 0.12.1 or earlier carries the old default, which
        * dumped films straight into the directory that holds the payloads.
        * Only that exact value is rewritten - a path the user picked is theirs. */
-      if(!strcmp(v, DL_LEGACY_DIR)) {
+      if(!strcmp(v, DL_LEGACY_DIR) || !strcmp(v, DL_PREV_DIR)) {
         v = DL_DEFAULT_DIR;
       }
       snprintf(g_dir, sizeof(g_dir), "%s", v);
@@ -594,7 +594,11 @@ load_queue(void) {
     t->state = atoi(field[1]);
     t->done = strtoll(field[2], NULL, 10);
     t->total = strtoll(field[3], NULL, 10);
-    snprintf(t->dir, sizeof(t->dir), "%s", field[4]);
+    /* A queue written before the rename points at the old default. dl_init has
+     * already renamed that folder, so the task has to follow it or its .part
+     * file would look missing and the download would start over. */
+    snprintf(t->dir, sizeof(t->dir), "%s",
+             !strcmp(field[4], DL_PREV_DIR) ? DL_DEFAULT_DIR : field[4]);
     snprintf(t->name, sizeof(t->name), "%s", field[5]);
     if(nfields >= 8) {
       snprintf(t->fid, sizeof(t->fid), "%s", field[6]);
@@ -901,17 +905,25 @@ seg_worker(void *arg) {
 /* How much of the .part is real, as opposed to preallocation.
  *
  * Ranges are launched in ascending order but land out of order, so the only
- * answer a later resume can use is the contiguous run from byte 0: walk them in
- * that order and stop at the first range that has written nothing, because
- * everything behind a hole is unreachable to a resume.
+ * answer a later resume can use is the contiguous run starting at `base`, which
+ * is the byte the first range of this run begins on: walk them in that order and
+ * stop at the first range that has written nothing, because everything behind a
+ * hole is unreachable to a resume.
+ *
+ * `base` is why this takes an argument. A resumed run does not start at zero -
+ * the first range begins at `have` - and a walk that insists on starting from
+ * byte 0 breaks on the very first range and answers 0. That answer was then
+ * used to truncate the .part, so every pause of an already-resumed download
+ * threw the whole file away and the next resume began from nothing: three
+ * resumes became three full downloads.
  *
  * A pause needs this. The file was pre-sized to `total` with ftruncate, so its
  * length claims "finished" from the first second on - and a resume that trusts
  * the length asks for the bytes after EOF, gets 416 or an empty 206, and calls
  * a hollow file done. This is the number that keeps that from happening. */
 static long long
-seg_prefix(const seg_thread *st, int launched) {
-  long long p = 0;
+seg_prefix(const seg_thread *st, int launched, long long base) {
+  long long p = base;
   int i;
 
   for(i = 0; i < launched; i++) {
@@ -1061,15 +1073,15 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
    * file that was barely a third downloaded. It also hands the untouched space
    * back, so a paused download no longer occupies its full size on disk. */
   if(result != 0) {
-    long long p = seg_prefix(st, launched);
+    long long p = seg_prefix(st, launched, have);
 
     if(ftruncate(fd, (off_t)p) != 0) {
       boot_trace("下载 %s：.part 截到 %lld 字节失败：%s", t->name, p,
                  strerror(errno));
     }
     t->done = p;
-    boot_trace("下载 %s：未完成（rc=%d），.part 保留 %lld/%lld 字节", t->name,
-               result, p, total);
+    boot_trace("下载 %s：未完成（rc=%d），保留 %lld/%lld 字节（本轮从 %lld 起）",
+               t->name, result, p, total, have);
   }
 
   free(st);
@@ -1711,6 +1723,28 @@ dl_init(const char *data_dir) {
     snprintf(g_dir, sizeof(g_dir), "%s", override);
   }
   load_settings();
+  /* The folder itself, not only the setting: /data/homebrew/Quarkdownload can
+   * hold hundreds of gigabytes of finished downloads, and pointing the new
+   * default at a fresh empty directory would "lose" all of it from the queue's
+   * point of view (load_queue marks a DONE task whose file is not there as
+   * DL_MISSING, which is correct behaviour and a terrible first impression).
+   *
+   * rename() on one filesystem is atomic and moves nothing, so it has to run
+   * before load_queue looks at those paths - and only when the user was
+   * actually using the old default and the new name is still free. When both
+   * exist, both are left alone: a folder someone has been downloading into for
+   * weeks is not ours to merge. */
+  if(!strcmp(g_dir, DL_DEFAULT_DIR)) {
+    if(access(DL_PREV_DIR, F_OK) == 0 && access(DL_DEFAULT_DIR, F_OK) != 0) {
+      if(rename(DL_PREV_DIR, DL_DEFAULT_DIR) == 0) {
+        boot_trace("下载目录迁移 %s -> %s", DL_PREV_DIR, DL_DEFAULT_DIR);
+      } else {
+        boot_trace("下载目录迁移失败 %s：%s", DL_PREV_DIR, strerror(errno));
+      }
+    } else if(access(DL_PREV_DIR, F_OK) == 0) {
+      boot_trace("%s 和 %s 都在，旧目录原样保留", DL_PREV_DIR, DL_DEFAULT_DIR);
+    }
+  }
   /* Write the result back once: that is what turns the legacy /data/homebrew
    * in an old settings file into the new default for good, instead of repeating
    * the migration on every boot. */

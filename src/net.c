@@ -108,7 +108,9 @@ tls_error(char *err, size_t cap, const char *what, int rc) {
 
 static int
 tls_seed(tls_state *t, char *err, size_t cap) {
-  static const char pers[] = "quark-dl";
+  /* Personalisation string for the DRBG. Not a secret and not a product
+   * name that matters - changing it only means a new entropy derivation. */
+  static const char pers[] = "pan-dl";
   int rc;
 
   mbedtls_entropy_init(&t->ent);

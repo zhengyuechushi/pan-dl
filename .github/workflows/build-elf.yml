@@ -22,7 +22,7 @@ jobs:
         run: |
           V=$(sed -n 's/^APP_VERSION := //p' Makefile | tr -d ' ')
           test -n "$V"
-          echo "name=quark-dl_v$V.elf" >> "$GITHUB_OUTPUT"
+          echo "name=Pan-DL_v$V.elf" >> "$GITHUB_OUTPUT"
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
       - name: Verify ELF shape
@@ -37,7 +37,7 @@ jobs:
           readelf -h "$ELF" | grep -q 'Type:.*DYN' || { echo "not a PIE"; exit 1; }
           if readelf -l "$ELF" | grep -q INTERP; then echo "has INTERP"; exit 1; fi
           grep -aqF "${{ github.sha }}" "$ELF" || { echo "build id missing"; exit 1; }
-          grep -aqF "quark-dl.elf" "$ELF" || { echo "process name missing"; exit 1; }
+          grep -aqF "Pan-DL.elf" "$ELF" || { echo "process name missing"; exit 1; }
           # The version has to be inside the binary as well as in its name: the
           # name is what Payload Manager shows, the string is what /api/health
           # and the page report, and a build that disagrees with itself is worse
@@ -116,7 +116,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: quark-dl-elf
+          name: pan-dl-elf
           path: ${{ steps.elf.outputs.name }}
           if-no-files-found: error
 
@@ -297,7 +297,7 @@ jobs:
       - name: Default download directory
         run: |
           set -e
-          grep -q '#define DL_DEFAULT_DIR "/data/homebrew/Quarkdownload"' src/dl.h
+          grep -q '#define DL_DEFAULT_DIR "/data/homebrew/Pandownload"' src/dl.h
           grep -q '#define DL_LEGACY_DIR "/data/homebrew"' src/dl.h
           # 老 settings.txt 里恰好等于旧默认值的要迁移；用户自己填过的目录不动。
           grep -q 'strcmp(v, DL_LEGACY_DIR)' src/dl.c
@@ -306,7 +306,7 @@ jobs:
           # 页面上不能再出现旧的默认值（新的那个是它的子目录，所以要比全串）。
           ! grep -q "placeholder=\"/data/homebrew\"" assets/index.html
           ! grep -q "'/data/homebrew'" assets/index.html
-          grep -q '/data/homebrew/Quarkdownload' assets/index.html
+          grep -q '/data/homebrew/Pandownload' assets/index.html
           echo ok
 
       # "目录不可写" was reported for a folder that was downloading files at that
@@ -431,6 +431,57 @@ jobs:
           print('ok')
           PY
 
+      # 0.13 的四件事：改名 Pan-DL、下载目录换成 Pandownload（并搬走旧的）、
+      # 自检同时测两家网盘、左侧五个分类。改名最容易漏在"进程名"和"数据目录"
+      # 上：前者决定新旧进程会不会抢 8520，后者决定升级后要不要重新登录。
+      - name: Pan-DL rename, Pandownload dir, two probes, five panes
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          bld  = io.open('src/build.h', encoding='utf-8').read()
+          main = io.open('src/main.c', encoding='utf-8').read()
+          boot = io.open('src/boot.c', encoding='utf-8').read()
+          dl   = io.open('src/dl.c', encoding='utf-8').read()
+          hdr  = io.open('src/dl.h', encoding='utf-8').read()
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          # 名字：三处只在一个头文件里定义，进程名改了，旧名字还得被清理一遍。
+          assert '#define PROCESS_NAME "Pan-DL.elf"' in bld, 'process name is not Pan-DL'
+          assert 'LEGACY_PROCESS_NAME "quark-dl.elf"' in bld, 'the old name is not remembered'
+          assert 'find_pid(name)' in main and 'LEGACY_PROCESS_NAME' in main, \
+              'a 0.12 payload would keep serving 8520 next to this one'
+          # 数据目录：改名 + 一次性搬迁，否则升级等于强制重新登录。
+          assert 'boot_migrate_data_dir();' in main, 'the data directory is never migrated'
+          assert '"/data/quark-dl", "/data/pan-dl"' in boot, 'the old data directory is left behind'
+          api  = io.open('src/api.c', encoding='utf-8').read()
+          assert 'return "/data/pan-dl";' in api, \
+              'api still writes to the 0.12 data directory'
+          # 下载目录：新默认 + 旧目录整体 rename，队列里的路径跟着改。
+          assert '#define DL_DEFAULT_DIR "/data/homebrew/Pandownload"' in hdr, \
+              'the download directory is not Pandownload'
+          assert '#define DL_PREV_DIR "/data/homebrew/Quarkdownload"' in hdr, \
+              'the previous directory is not named'
+          assert 'rename(DL_PREV_DIR, DL_DEFAULT_DIR)' in dl, \
+              'existing downloads are not carried over'
+          assert '!strcmp(field[4], DL_PREV_DIR) ? DL_DEFAULT_DIR : field[4]' in dl, \
+              'a queued task keeps pointing at the old directory'
+          assert '!strcmp(v, DL_LEGACY_DIR) || !strcmp(v, DL_PREV_DIR)' in dl, \
+              'an old settings file keeps the old default'
+          # 自检：两个网盘入口都要测。
+          assert "PROBE_HOSTS = ['https://pan.quark.cn/', 'https://pan.baidu.com/']" in page, \
+              'the self-test still checks one host'
+          assert 'function probeRun(auto)' in page and 'probeRun(true)' in page, \
+              'the automatic self-test is gone'
+          # 左侧五个分类，一个不多一个不少。
+          assert page.count('class="nav-item') == 5, 'the sidebar no longer has five entries'
+          for label in ['状态', '夸克网盘', '百度网盘', '直链下载', '日志']:
+              assert ('</span>' + label + '</button>') in page, \
+                  'sidebar entry missing: ' + label
+          assert 'data-pane="drive"' in page and 'data-pane="baidu"' in page
+          assert 'Quark DL' not in page, 'the page still shows the old product name'
+          print('ok')
+          PY
+
       # 百度是第三个来源，不是夸克那份的复制粘贴。这一组钉住的都是"看起来
       # 能跑、实际会把两个网盘串在一起"的地方：UA 配反只得到 403、身份字段
       # 混用会让重启后的队列认错来源、拉黑码被重试会加重标记。
@@ -517,8 +568,9 @@ jobs:
           assert 'act=poll&sign=' in page, 'page never polls the scan'
           assert page.index('id="bQrImg"') < page.index('id="bCookie"'), \
               'scan login is not the first way in'
-          # 百度这一栏不能借用夸克的本地二维码绘制。
-          seg = page[page.index('百度账号'):page.index('百度网盘')]
+          # 百度这一栏不能借用夸克的本地二维码绘制。切片按 pane 的 id 取：
+          # 0.13 起左侧导航里也有"百度网盘"四个字，按文字找会切到导航上。
+          seg = page[page.index('id="pane-baidu"'):page.index('id="pane-dl"')]
           assert 'qrDraw' not in seg, 'baidu QR is drawn locally like quark'
           assert 'qrCode.encode' not in seg, 'baidu QR is encoded locally'
           # /channel/unicast 是长轮询：没人扫时它根本不回答，挂约 30 秒才给
@@ -703,7 +755,7 @@ jobs:
           echo "--- diag as json (what scripts get) ---"
           curl -fsS "$base/api/diag?format=json" | tee diag.json
           echo
-          grep -q '"expected":"quark-dl.elf"' diag.json
+          grep -q '"expected":"Pan-DL.elf"' diag.json
           grep -q '"port":8520' diag.json
           grep -q '"host":"127.0.0.1:8520"' diag.json
           grep -q '"tls":"mbedtls' diag.json
@@ -716,8 +768,8 @@ jobs:
           curl -fsS -H 'Accept: text/html' "$base/api/diag" > diag.html
           curl -sS -D ct-html.txt -o /dev/null -H 'Accept: text/html' "$base/api/diag"
           grep -qi '^content-type: text/html' ct-html.txt
-          grep -q '<title>Quark DL' diag.html
-          grep -q 'quark-dl.elf' diag.html
+          grep -q '<title>Pan-DL' diag.html
+          grep -q 'Pan-DL.elf' diag.html
 
           echo "--- diag keeps working with a query or a trailing slash ---"
           curl -fsS "$base/api/diag?x=1" > /dev/null
@@ -726,7 +778,7 @@ jobs:
 
           echo "--- diag as plain text ---"
           curl -fsS "$base/api/diag.txt" | tee diag.txt
-          grep -q 'quark-dl.elf' diag.txt
+          grep -q 'Pan-DL.elf' diag.txt
 
           echo "--- unknown endpoint is a 404, not a hang ---"
           code=$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/nope")

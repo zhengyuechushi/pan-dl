@@ -31,6 +31,12 @@ void boot_trace(const char *fmt, ...);
  * as boot.log.old so the run before this one is still readable. */
 void boot_reset(void);
 
+/* Called once from main, before boot_reset: renames the 0.12 data directory to
+ * the one this build uses. A rename, not a copy, and only when the destination
+ * is absent - an upgrade must keep the queue and both login cookies, and a
+ * second boot must not touch either directory again. */
+void boot_migrate_data_dir(void);
+
 /* Crash handlers. A segfault otherwise looks the same as "the loader refused
  * the file". Installed from main; not async-perfect, but the only code it runs
  * is a couple of writes. */

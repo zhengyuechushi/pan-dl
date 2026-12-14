@@ -5,13 +5,13 @@
   "localizedParameters": {
     "defaultLanguage": "zh-Hans",
     "en-US": {
-      "titleName": "Quark DL"
+      "titleName": "Pan-DL"
     },
     "zh-Hans": {
-      "titleName": "夸克网盘下载"
+      "titleName": "Pan-DL 网盘下载"
     },
     "zh-Hant": {
-      "titleName": "夸克網盤下載"
+      "titleName": "Pan-DL 網盤下載"
     }
   }
 }
