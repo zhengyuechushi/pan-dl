@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "boot.h"
@@ -623,6 +624,219 @@ bd_call(const bd_session *s, const char *path, json_value **out, char *err,
   rc = bd_call_locked(s, path, out, err, errcap);
   pthread_mutex_unlock(&g_call_lock);
   return rc;
+}
+
+/* ------------------------------------------------------------ scan login */
+
+/* passport.baidu.com answers a non-browser User-Agent with a login wall rather
+ * than an error, so the scan endpoints get a real browser UA. BD_API_UA is a
+ * literal host string that the netdisk API compares - it means nothing here. */
+#define BD_PASSPORT "https://passport.baidu.com"
+#define BD_WEB_UA \
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
+  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+/* The scan endpoints want a device id shaped like a UUID. Its value does not
+ * matter (nothing here logs one back in), only that all four segments carry the
+ * version/variant nibbles the service expects. */
+static void
+bd_gid(char *out, size_t cap) {
+  unsigned long long t = (unsigned long long)time(NULL);
+
+  snprintf(out, cap, "%08x-%04x-4%03x-a%03x-%012llx", (unsigned)(t & 0xffffffff),
+           (unsigned)((t >> 8) & 0xffff), (unsigned)((t >> 4) & 0xfff),
+           (unsigned)((t >> 2) & 0xfff), t & 0xffffffffffffULL);
+}
+
+/* Percent-decodes in place into `out`. '+' is deliberately left alone: BDUSS is
+ * base64, so a literal '+' is part of the credential and turning it into a
+ * space would corrupt a session that the service just handed out. */
+static void
+bd_url_dec(const char *in, char *out, size_t cap) {
+  size_t o = 0;
+
+  if(!out || cap == 0) {
+    return;
+  }
+  out[0] = 0;
+  for(; in && *in && o + 1 < cap; in++) {
+    if(*in == '%' && in[1] && in[2]) {
+      int hi = in[1] >= '0' && in[1] <= '9' ? in[1] - '0'
+               : in[1] >= 'a' && in[1] <= 'f' ? in[1] - 'a' + 10
+               : in[1] >= 'A' && in[1] <= 'F' ? in[1] - 'A' + 10
+                                              : -1;
+      int lo = in[2] >= '0' && in[2] <= '9' ? in[2] - '0'
+               : in[2] >= 'a' && in[2] <= 'f' ? in[2] - 'a' + 10
+               : in[2] >= 'A' && in[2] <= 'F' ? in[2] - 'A' + 10
+                                              : -1;
+
+      if(hi >= 0 && lo >= 0) {
+        out[o++] = (char)((hi << 4) | lo);
+        in += 2;
+        continue;
+      }
+    }
+    out[o++] = *in;
+  }
+  out[o] = 0;
+}
+
+int
+bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
+          size_t errcap) {
+  char url[900];
+  char gid[64];
+  char jerr[120];
+  char *body = NULL;
+  http_result meta;
+  json_value *v;
+  const char *img;
+  const char *sg;
+  long long tt = (long long)time(NULL) * 1000;
+  long long code;
+
+  if(!imgurl || urlcap < 8 || !sign || signcap < 8) {
+    snprintf(err, errcap, "内部参数错误");
+    return -1;
+  }
+  imgurl[0] = 0;
+  sign[0] = 0;
+  bd_gid(gid, sizeof(gid));
+  snprintf(url, sizeof(url),
+           BD_PASSPORT "/v2/api/getqrcode?lp=pc&qrloginfrom=pc&gid=%s"
+           "&callback=&apiver=v3&tt=%lld&_=%lld",
+           gid, tt, tt);
+  boot_trace("百度扫码：取二维码");
+  if(fetch(url, NULL, BD_WEB_UA, &body, &meta, err, errcap)) {
+    return -1;
+  }
+  v = json_parse(body, jerr, sizeof(jerr));
+  free(body);
+  if(!v) {
+    snprintf(err, errcap, "取二维码的返回不是 JSON（HTTP %d）：%.80s", meta.status,
+             jerr);
+    return -1;
+  }
+  code = json_int(json_get(v, "errno"), -1);
+  img = json_str(json_get(v, "imgurl"), NULL);
+  sg = json_str(json_get(v, "sign"), NULL);
+  if(code != 0 || !img || !img[0] || !sg || !sg[0]) {
+    snprintf(err, errcap, "取二维码失败（errno=%lld %.80s）", code,
+             json_str(json_get(v, "errmsg"), ""));
+    json_free(v);
+    return -1;
+  }
+  /* The image address is sometimes absolute and sometimes a bare path; the page
+   * puts whatever comes back into <img src>, so a bare path would resolve
+   * against the console and show a broken image. */
+  if(img[0] == '/') {
+    snprintf(imgurl, urlcap, BD_PASSPORT "%s", img);
+  } else {
+    snprintf(imgurl, urlcap, "%s", img);
+  }
+  snprintf(sign, signcap, "%s", sg);
+  json_free(v);
+  boot_trace("百度扫码：拿到 sign %d 字节", (int)strlen(sign));
+  return 0;
+}
+
+int
+bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap) {
+  char url[1000];
+  char gid[64];
+  char jerr[120];
+  char cv[600];
+  /* Static, not stack: BD_COOKIE_MAX is 7 KB and this runs on the webserver's
+   * thread. The server answers one request at a time, which is what makes a
+   * plain static safe here. */
+  static char dec[BD_COOKIE_MAX];
+  char *body = NULL;
+  http_result meta;
+  json_value *v;
+  json_value *cvj;
+  const char *cvs;
+  const char *val;
+  long long tt = (long long)time(NULL) * 1000;
+  long long code;
+  long long st;
+
+  if(!sign || !sign[0]) {
+    snprintf(err, errcap, "没有扫码 sign");
+    return -1;
+  }
+  bd_gid(gid, sizeof(gid));
+  snprintf(url, sizeof(url),
+           BD_PASSPORT "/channel/unicast?channel_id=%s&tpl=netdisk&gid=%s"
+           "&callback=&apiver=v3&tt=%lld&_=%lld",
+           sign, gid, tt, tt);
+  if(fetch(url, NULL, BD_WEB_UA, &body, &meta, err, errcap)) {
+    return -1;
+  }
+  v = json_parse(body, jerr, sizeof(jerr));
+  free(body);
+  if(!v) {
+    snprintf(err, errcap, "扫码状态的返回不是 JSON（HTTP %d）：%.80s", meta.status,
+             jerr);
+    return -1;
+  }
+  code = json_int(json_get(v, "errno"), -1);
+  cvs = json_str(json_get(v, "channel_v"), NULL);
+  if(code != 0 || !cvs || !cvs[0]) {
+    snprintf(err, errcap, "查询扫码状态失败（errno=%lld %.80s）", code,
+             json_str(json_get(v, "errmsg"), ""));
+    json_free(v);
+    return -1;
+  }
+  /* channel_v is a JSON document handed back as a string, so it is parsed a
+   * second time rather than pattern-matched: the status and the credential sit
+   * in it together and a substring search would find a BDUSS inside "v" the
+   * same way it finds "status". */
+  snprintf(cv, sizeof(cv), "%s", cvs);
+  json_free(v);
+  cvj = json_parse(cv, jerr, sizeof(jerr));
+  if(!cvj) {
+    snprintf(err, errcap, "channel_v 不是 JSON：%.100s", cv);
+    return -1;
+  }
+  st = json_int(json_get(cvj, "status"), -1);
+  val = json_str(json_get(cvj, "v"), NULL);
+  if(st == 2 && val && val[0]) {
+    char werr[400];
+
+    bd_url_dec(val, dec, sizeof(dec));
+    json_free(cvj);
+    if(!dec[0]) {
+      snprintf(err, errcap, "扫码已完成但没拿到 BDUSS");
+      return -1;
+    }
+    /* v is the BDUSS value itself, and it is all these endpoints need. The
+     * session is written before it is verified so a verification failure still
+     * leaves something to inspect, but nothing is reported as a login until the
+     * service answers with an identity. */
+    memset(s, 0, sizeof(*s));
+    snprintf(s->cookie, sizeof(s->cookie), "BDUSS=%s", dec);
+    s->valid = 1;
+    if(bd_save(s)) {
+      snprintf(err, errcap, "扫码成功但写 baidu-cookie.txt 失败（数据目录不可写）");
+      return -1;
+    }
+    boot_trace("百度扫码：拿到 BDUSS %d 字节，开始验证", (int)strlen(dec));
+    if(bd_whoami(s, werr, sizeof(werr))) {
+      snprintf(err, errcap, "扫到了，但百度没认这个会话：%.300s", werr);
+      return -1;
+    }
+    return BD_QR_OK;
+  }
+  json_free(cvj);
+  switch(st) {
+    case 1:
+      return BD_QR_SCANNED;
+    case 3:
+    case 4: /* cancelled on the phone: the sign is dead either way */
+      return BD_QR_EXPIRED;
+    default:
+      return BD_QR_WAITING;
+  }
 }
 
 /* ------------------------------------------------------------------ calls */

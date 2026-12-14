@@ -55,6 +55,18 @@ function makeNode(tag) {
       this.children.push(child);
       return child;
     },
+    /* The baidu QR <img> is cleared with removeAttribute('src') rather than
+     * src = '', because an empty src makes a real browser fetch the page URL
+     * itself. The stub has no attribute store, so it keeps them in a bag. */
+    setAttribute(k, v) {
+      this[k] = v;
+    },
+    getAttribute(k) {
+      return this[k];
+    },
+    removeAttribute(k) {
+      delete this[k];
+    },
     getElementsByTagName(want) {
       const out = [];
       const walk = (n) => {
@@ -836,6 +848,76 @@ const bBulkReq = requests.find((r) => r.url.indexOf('/api/dl/pause') === 0);
 check('百度页的全部暂停只动百度那一半',
       !!bBulkReq && /src=baidu/.test(bBulkReq.url), bBulkReq && bBulkReq.url);
 drain();
+
+console.log('\n百度扫码登录（优先路径）');
+/* 扫码是这一页的主路：点按钮只取 sign，图交给 <img> 去百度取，状态靠两秒一次
+ * 的 poll。这三步各自会独立地坏，所以各自钉一条。 */
+let bQrAnswer = {
+  ok: true,
+  sign: 'SIGN123',
+  url: 'https://passport.baidu.com/cgi-bin/genimage?abc',
+};
+DEFAULTS['/api/baidu/qr'] = () => bQrAnswer;
+DEFAULTS['/api/baidu/status'] = () => ({
+  ok: true, logged_in: true, nickname: '老雷', total_bytes: 1024, used_bytes: 128,
+});
+requests.length = 0;
+const bTimerBefore = timers.length;
+nodeFor('bQr').onclick();
+const bQrStart = requests.find((r) => r.url.indexOf('/api/baidu/qr') === 0);
+check('点「扫码登录」先取 sign', !!bQrStart && /act=start/.test(bQrStart.url),
+      bQrStart && bQrStart.url);
+drain();
+const bQrImg = nodeFor('bQrImg');
+check('二维码是 <img> 直接指向百度给的地址', bQrImg.src === bQrAnswer.url, bQrImg.src);
+check('二维码显示出来', bQrImg.style.display === 'block', bQrImg.style.display);
+/* 页面本来就常驻两个 2000ms 定时器（队列、自检），所以只看这一下新增的那个。 */
+const bQrTick = timers.slice(bTimerBefore).find((t) => t.ms === 2000);
+check('起了一个两秒的轮询', !!bQrTick);
+if (bQrImg.onload) bQrImg.onload();
+check('图加载完提示等待扫码', /等待扫码/.test(nodeFor('bQrMsg').textContent),
+      nodeFor('bQrMsg').textContent);
+
+const bQrTick2 = bQrTick;
+bQrAnswer = { ok: true, state: 'waiting' };
+requests.length = 0;
+if (bQrTick2) bQrTick2.fn();
+const bQrPoll = requests.find((r) => r.url.indexOf('/api/baidu/qr') === 0);
+check('轮询带上了 sign', !!bQrPoll && /act=poll&sign=SIGN123/.test(bQrPoll.url),
+      bQrPoll && bQrPoll.url);
+drain();
+check('没人扫时不改状态', nodeFor('bStateV').textContent === '未登录',
+      nodeFor('bStateV').textContent);
+
+bQrAnswer = { ok: true, state: 'scanned' };
+requests.length = 0;
+if (bQrTick2) bQrTick2.fn();
+drain();
+check('扫了没确认时告诉用户去手机上点确认',
+      /确认登录/.test(nodeFor('bQrMsg').textContent), nodeFor('bQrMsg').textContent);
+
+bQrAnswer = { ok: true, state: 'ok', nickname: '老雷', total_bytes: 1024, used_bytes: 128 };
+requests.length = 0;
+if (bQrTick2) bQrTick2.fn();
+/* 一步一步投递：poll 的响应在 deliver 之后才触发 bLoad，那一跳产生的 list 请求
+ * 必须赶在 drain 之前看一眼，否则数组已经被 shift 空了。 */
+if (requests.length) requests.shift().deliver();
+const bListAfterQr = requests.find((r) => r.url.indexOf('/api/baidu/list') === 0);
+check('扫码成功后自动列一次根目录', !!bListAfterQr,
+      requests.map((r) => r.url).join(','));
+drain();
+check('扫码成功后状态显示昵称', /老雷/.test(nodeFor('bStateV').textContent),
+      nodeFor('bStateV').textContent);
+check('成功后二维码收起来', bQrImg.style.display === 'none', bQrImg.style.display);
+check('成功后轮询停掉', !!bQrTick2 && bQrTick2.cleared === true,
+      bQrTick2 && String(bQrTick2.cleared));
+
+bQrAnswer = { ok: false, error: '取二维码失败（errno=-1）', raw: '{"errno":-1}' };
+requests.length = 0;
+nodeFor('bQr').onclick();
+drain();
+check('取码失败时把原始返回摊开', /errno=-1/.test(nodeFor('bRaw').textContent),
+      nodeFor('bRaw').textContent);
 
 console.log('');
 if (failures) {

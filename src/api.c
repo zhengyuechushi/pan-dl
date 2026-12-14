@@ -1113,6 +1113,11 @@ api_init(void) {
    * downloads.txt so one folder holds everything a reset has to delete. */
   quark_init(data_dir());
   boot_trace("quark_init 完成");
+  /* Without this the baidu session directory stays empty, save writes to
+   * "/baidu-cookie.txt", and every login verifies in memory and then reads back
+   * as "not logged in" on the next request. */
+  bd_init(data_dir());
+  boot_trace("bd_init 完成");
   /* A queue restored from the last run starts downloading before anyone opens
    * the page, so the session has to reach it now rather than on the first API
    * call. Without this, everything queued across a restart asks the CDN for a
@@ -1125,6 +1130,16 @@ api_init(void) {
     ck = boot_s.valid ? boot_s.cookie : NULL;
     dl_set_cookie(ck);
     boot_trace("下载登录头：%s", ck ? "已装载" : "没有会话");
+  }
+  /* Same reason as the quark block above, for the third source: a baidu task
+   * restored from downloads.txt starts before the page is opened, and without
+   * this its first mint runs with no cookie and is answered "还没有登录". */
+  {
+    static bd_session boot_bd;
+
+    bd_load(&boot_bd);
+    dl_set_baidu_cookie(boot_bd.valid ? boot_bd.cookie : NULL);
+    boot_trace("百度登录头：%s", boot_bd.valid ? "已装载" : "没有会话");
   }
   /* <data>/ca.pem is the console's only way to add a root: there is no shell to
    * export QDL_CA_FILE from. Missing file is the normal case, not an error. */
@@ -1747,6 +1762,83 @@ bd_session_load(bd_session *s) {
   dl_set_baidu_cookie(s->valid ? s->cookie : NULL);
 }
 
+/* Scan login: `act=start` hands the page an image URL to put in <img src>,
+ * `act=poll` is called every two seconds with the sign. Split the same way as
+ * the quark one because the same party is in the middle of it - a phone. */
+static enum MHD_Result
+api_baidu_qr(struct MHD_Connection *conn) {
+  const char *act = path_arg(conn, "act");
+  char eurl[1100];
+  char esign[300];
+  char eerr[700];
+  char enick[260];
+  char json[2200];
+  /* 7 KB of session: a static here, not a stack frame, because libmicrohttpd's
+   * worker stack is small and the server answers one request at a time. */
+  static bd_session s;
+
+  if(!act || !strcmp(act, "start")) {
+    char url[900];
+    char sign[220];
+    char err[400];
+
+    if(bd_qr_new(url, sizeof(url), sign, sizeof(sign), err, sizeof(err))) {
+      json_escape(eerr, sizeof(eerr), err);
+      snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", eerr);
+      return send_json(conn, MHD_HTTP_OK, json);
+    }
+    json_escape(eurl, sizeof(eurl), url);
+    json_escape(esign, sizeof(esign), sign);
+    snprintf(json, sizeof(json), "{\"ok\":true,\"sign\":\"%s\",\"url\":\"%s\"}",
+             esign, eurl);
+    return send_json(conn, MHD_HTTP_OK, json);
+  }
+
+  if(!strcmp(act, "poll")) {
+    const char *sign = path_arg(conn, "sign");
+    char err[500];
+    int rc;
+
+    if(!sign) {
+      return send_json(conn, MHD_HTTP_BAD_REQUEST,
+                       "{\"ok\":false,\"error\":\"缺少 sign\"}");
+    }
+    memset(&s, 0, sizeof(s));
+    rc = bd_qr_poll(sign, &s, err, sizeof(err));
+    if(rc < 0) {
+      char eraw[700];
+
+      json_escape(eerr, sizeof(eerr), err);
+      json_escape(eraw, sizeof(eraw), bd_last_raw());
+      snprintf(json, sizeof(json),
+               "{\"ok\":false,\"error\":\"%s\",\"raw\":\"%s\"}", eerr, eraw);
+      return send_json(conn, MHD_HTTP_OK, json);
+    }
+    if(rc == BD_QR_WAITING) {
+      return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"waiting\"}");
+    }
+    if(rc == BD_QR_SCANNED) {
+      return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"scanned\"}");
+    }
+    if(rc == BD_QR_EXPIRED) {
+      return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"expired\"}");
+    }
+    /* BD_QR_OK means the session was verified and saved inside the poll, so the
+     * queue can be handed the new cookie right here: a task that starts before
+     * the page reloads would otherwise mint with the previous account. */
+    dl_set_baidu_cookie(s.cookie);
+    json_escape(enick, sizeof(enick), s.nickname);
+    snprintf(json, sizeof(json),
+             "{\"ok\":true,\"state\":\"ok\",\"nickname\":\"%s\","
+             "\"total_bytes\":%lld,\"used_bytes\":%lld}",
+             enick, s.total_bytes, s.used_bytes);
+    return send_json(conn, MHD_HTTP_OK, json);
+  }
+
+  return send_json(conn, MHD_HTTP_BAD_REQUEST,
+                   "{\"ok\":false,\"error\":\"act 只认 start 和 poll\"}");
+}
+
 static enum MHD_Result
 api_baidu_status(struct MHD_Connection *conn) {
   /* 7 KB of session, so it lives here rather than on a worker thread's stack;
@@ -2251,6 +2343,9 @@ api_request(struct MHD_Connection *conn, const char *url, const char *method,
   if(!strcmp(path, "/api/baidu/login")) {
     return is_post ? api_baidu_login(conn, body, size)
                    : api_not_found(conn, path);
+  }
+  if(!strcmp(path, "/api/baidu/qr")) {
+    return is_get ? api_baidu_qr(conn) : api_not_found(conn, path);
   }
   if(!strcmp(path, "/api/baidu/logout")) {
     return api_baidu_logout(conn, method);

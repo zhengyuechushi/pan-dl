@@ -296,19 +296,29 @@
       <div class="card">
         <h2>百度账号</h2>
         <div class="row"><span class="k">状态</span><span class="v" id="bStateV">未登录</span></div>
-        <p class="note" style="margin:8px 0 0">
-          百度把官方接口留给了企业开发者，个人申请不下来，所以这里按网页版的方式登录：
-          在电脑上取一次 Cookie 粘进来。BDUSS 通常能管几个月，粘一次能用很久。
-        </p>
-        <label class="field">Cookie —— 至少要有 BDUSS</label>
-        <textarea id="bCookie" placeholder="&#9312; BDUSS=…; STOKEN=…;&#10;&#9313; Cookie: BDUSS=…; STOKEN=…&#10;&#9314; 整块请求头&#10;&#9315; curl 'https://pan.baidu.com/…' -H 'cookie: …'" spellcheck="false"></textarea>
-        <div class="toolbar">
-          <button id="bLogin" class="small">用这段 Cookie 登录</button>
-          <button id="bLogout" class="small">退出登录</button>
-          <span class="muted" id="bCookieMsg"></span>
+        <!-- 百度给的是二维码**图片地址**，不是夸克那种内容串，所以这里是一张
+             <img>，不在浏览器里画。PS5 直接去 passport.baidu.com 取图。 -->
+        <div class="qr-box">
+          <img id="bQrImg" alt="百度登录二维码" style="display:none;width:180px;height:180px">
+          <p class="note" id="bQrHint" style="margin:8px 0 0">点下面的「扫码登录」，然后用手机上的百度 App 扫这个码。</p>
         </div>
+        <div class="toolbar">
+          <button id="bQr">扫码登录</button>
+          <button id="bLogout" class="small">退出登录</button>
+          <span class="muted" id="bQrMsg"></span>
+        </div>
+        <p class="note">
+          百度把官方接口留给了企业开发者，个人申请不下来，所以网页版这条路只剩两种进法：扫码，
+          或者从电脑浏览器取一次 Cookie 粘进来。BDUSS 通常能管几个月，粘一次能用很久。
+        </p>
         <details class="help">
-          <summary>怎么取这串 Cookie</summary>
+          <summary>扫不了码？改用粘贴 Cookie</summary>
+          <label class="field">Cookie —— 至少要有 BDUSS</label>
+          <textarea id="bCookie" placeholder="&#9312; BDUSS=…; STOKEN=…;&#10;&#9313; Cookie: BDUSS=…; STOKEN=…&#10;&#9314; 整块请求头&#10;&#9315; curl 'https://pan.baidu.com/…' -H 'cookie: …'" spellcheck="false"></textarea>
+          <div class="toolbar">
+            <button id="bLogin" class="small">用这段 Cookie 登录</button>
+            <span class="muted" id="bCookieMsg"></span>
+          </div>
           <p class="note">在电脑浏览器打开 <code>pan.baidu.com</code> 并确认已登录，按 F12，
           切到 <b>Network</b>，按 F5 刷新一次页面。</p>
           <p class="note"><b>办法一：</b>在筛选框里打 <code>list</code>，点其中一条发往
@@ -1537,6 +1547,92 @@
     }
   }
 
+  /* ---- 百度扫码登录：和夸克同一个节奏，只是图不由我们画 ---- */
+  var bQrSign = null, bQrTimer = null, bQrBusy = false, bQrDeadline = 0;
+
+  function bQrClear() {
+    if (bQrTimer) { clearInterval(bQrTimer); bQrTimer = null; }
+    bQrSign = null;
+    bQrBusy = false;
+    var img = el('bQrImg');
+    img.style.display = 'none';
+    img.removeAttribute('src');
+  }
+
+  function bQrExpired(msg) {
+    bQrClear();
+    text('bQrMsg', msg);
+    text('bQrHint', '码的有效期是两分钟。重新点「扫码登录」拿一张新的。');
+  }
+
+  function bQrPoll() {
+    if (!bQrSign || bQrBusy) return;        /* 上一次还没回来，别排队 */
+    if (Date.now() > bQrDeadline) {
+      bQrExpired('二维码已过期');
+      return;
+    }
+    bQrBusy = true;
+    json('GET', '/api/baidu/qr?act=poll&sign=' + encodeURIComponent(bQrSign), null,
+      function (err, d) {
+        bQrBusy = false;
+        if (!bQrSign) return;               /* 期间已经重新开始或退出 */
+        if (err) { text('bQrMsg', '查询扫码状态失败：' + err.message); return; }
+        if (!d.ok) {
+          bQrClear();
+          text('bQrMsg', '扫码失败');
+          bShowRaw(d.error || '');
+          return;
+        }
+        if (d.state === 'waiting') return;
+        if (d.state === 'scanned') {
+          text('bQrMsg', '已扫码，在手机上点「确认登录」');
+          return;
+        }
+        if (d.state === 'expired') {
+          bQrExpired('二维码已过期');
+          return;
+        }
+        bQrClear();
+        bShowRaw('');
+        text('bQrHint', '已登录，下面就是网盘根目录。');
+        text('bQrMsg', '扫码成功');
+        baMsg('');
+        bStatus();
+        bPath = [{ path: '/', name: '根目录' }];
+        bSel = {};
+        bSetSel();
+        bCrumb();
+        bLoad();
+        pollQueue();
+      }, 20000);
+  }
+
+  el('bQr').onclick = function () {
+    bQrClear();
+    bShowRaw('');
+    text('bQrMsg', '正在取二维码…');
+    text('bQrHint', '');
+    json('GET', '/api/baidu/qr?act=start', null, function (err, d) {
+      if (err) { text('bQrMsg', '取二维码失败：' + err.message); return; }
+      if (!d.ok) { text('bQrMsg', '取二维码失败'); bShowRaw(d.error || ''); return; }
+      var img = el('bQrImg');
+      bQrSign = d.sign;
+      /* 图是百度给的地址，PS5 直接去取；取不到就说明这台机器连不上
+         passport.baidu.com，此时只剩粘贴 Cookie 这条路。 */
+      img.onerror = function () {
+        bQrClear();
+        text('bQrMsg', '二维码图片加载失败：这台机器连不上 passport.baidu.com');
+        text('bQrHint', '改用下面折叠里的「粘贴 Cookie」。');
+      };
+      img.onload = function () { text('bQrMsg', '等待扫码'); };
+      img.src = d.url;
+      img.style.display = 'block';
+      text('bQrHint', '用手机上的百度 App 扫码，扫完在手机上点「确认登录」。');
+      bQrDeadline = Date.now() + 120000;
+      bQrTimer = setInterval(bQrPoll, 2000);
+    }, 30000);
+  };
+
   function bStatus() {
     json('GET', '/api/baidu/status', null, function (err, d) {
       if (err) { text('bStateV', '读不到状态：' + err.message); return; }
@@ -1662,6 +1758,8 @@
         }
         bShowRaw('');
         el('bCookie').value = '';
+        bQrClear();
+        text('bQrHint', '已登录，下面就是网盘根目录。');
         text('bCookieMsg', '已登录（' + (d.count || 0) + ' 个 cookie：' +
           (d.keys || '') + '）');
         bStatus();
@@ -1673,11 +1771,13 @@
   el('bLogout').onclick = function () {
     var btn = el('bLogout');
     btn.disabled = true;
+    bQrClear();
     json('POST', '/api/baidu/logout', '', function (err) {
       btn.disabled = false;
       /* 退出后这一页立刻回到未登录的样子：留着上一次的目录会让人以为还连着，
        * 点进去只得到一句"还没有登录"。 */
-      text('bCookieMsg', err ? ('退出失败：' + err.message) : '已退出');
+      text('bQrMsg', err ? ('退出失败：' + err.message) : '已退出');
+      text('bQrHint', '点上面的「扫码登录」重新拿一张码。');
       text('bStateV', '未登录');
       bPath = [{ path: '/', name: '根目录' }];
       bSel = {};

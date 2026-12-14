@@ -422,6 +422,51 @@ jobs:
           print('ok')
           PY
 
+      # 扫码是百度那栏的主路径（用户明确要求"和夸克一样扫码优先"），而它和夸克
+      # 的实现必然不同：百度给的是二维码图片地址，不是内容串。这组断言钉住的
+      # 就是"被抄成夸克的样子"和"会话目录没初始化"这两个会静默坏掉的地方。
+      - name: Baidu scan login is its own path
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          hdr = io.open('src/baidu.h', encoding='utf-8').read()
+          bd = io.open('src/baidu.c', encoding='utf-8').read()
+          api = io.open('src/api.c', encoding='utf-8').read()
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          # 扫码三件套必须都在。
+          assert 'int bd_qr_new(' in hdr and 'int bd_qr_poll(' in hdr, \
+              'scan login is not declared'
+          assert 'BD_QR_WAITING' in hdr and 'BD_QR_EXPIRED' in hdr, \
+              'scan states are not named'
+          assert 'passport.baidu.com' in bd, 'scan does not talk to passport'
+          assert '/v2/api/getqrcode' in bd, 'QR is not requested'
+          assert '/channel/unicast' in bd, 'scan status is not polled'
+          # passport 是另一个服务，UA 不能复用 pan.baidu.com 那个字面主机名。
+          assert '#define BD_WEB_UA' in bd, 'passport UA is missing'
+          assert 'fetch(url, NULL, BD_WEB_UA' in bd, 'passport requests use the API UA'
+          assert 'BD_API_UA' not in bd.split('#define BD_WEB_UA')[1].split('static void')[0], \
+              'passport UA is the netdisk one'
+          # BDUSS 是 base64：把 '+' 当空格解会把刚拿到的会话弄坏。
+          assert "a literal '+' is part of the credential" in bd, \
+              'url decoder no longer explains why + is untouched'
+          # 会话目录不初始化，save 会写到 /baidu-cookie.txt，登录当场成功、刷新即掉。
+          assert 'bd_init(data_dir())' in api, 'baidu data dir is never initialised'
+          assert 'dl_set_baidu_cookie(boot_bd.valid' in api, \
+              'restored baidu queue gets no cookie at boot'
+          # 页面：二维码是 <img> 指向百度，且扫码区必须排在粘贴 cookie 之前。
+          assert '/api/baidu/qr' in api and 'api_baidu_qr' in api, 'qr endpoint is not routed'
+          assert 'id="bQrImg"' in page, 'page has no QR image element'
+          assert 'act=poll&sign=' in page, 'page never polls the scan'
+          assert page.index('id="bQrImg"') < page.index('id="bCookie"'), \
+              'scan login is not the first way in'
+          # 百度这一栏不能借用夸克的本地二维码绘制。
+          seg = page[page.index('百度账号'):page.index('百度网盘')]
+          assert 'qrDraw' not in seg, 'baidu QR is drawn locally like quark'
+          assert 'qrCode.encode' not in seg, 'baidu QR is encoded locally'
+          print('ok')
+          PY
+
       # 0.12.7 的事故：勾了文件夹却点进了文件夹，勾选没取消只是看不见，接着勾一个
       # 文件就把整个文件夹提交了。三处必须同时成立，少一处这个 bug 就会复发：
       # 整行只勾选（目录名不许绑导航）、进目录只有一颗按钮、换层清空勾选。

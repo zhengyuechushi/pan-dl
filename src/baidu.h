@@ -100,6 +100,25 @@ int bd_set_cookie(const char *raw, bd_session *s, char *err, size_t cap);
  * data: seeing "BDUSS,STOKEN" proves the paste arrived. */
 int bd_cookie_keys(const char *cookie, char *out, size_t cap, int *count);
 
+/* Scan login, in two calls because the phone is in the middle of it.
+ *
+ * The one structural difference from quark: baidu hands back an *image URL*,
+ * not the text the QR encodes, so bd_qr_new returns something the page drops
+ * straight into <img src> and nothing is drawn or encoded on this side.
+ *
+ * bd_qr_poll is called every two seconds with the `sign` from bd_qr_new. It
+ * returns a BD_QR_* code, or -1 with err set on transport/protocol failure. On
+ * BD_QR_OK the session in *s has been verified against the service and saved,
+ * so no second confirmation call is needed. */
+#define BD_QR_WAITING 0
+#define BD_QR_SCANNED 1   /* phone scanned, waiting for the confirm tap */
+#define BD_QR_OK 2
+#define BD_QR_EXPIRED 3
+
+int bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap,
+              char *err, size_t errcap);
+int bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap);
+
 /* Asks the service who we are. Fills nickname and quota when it can. */
 int bd_whoami(bd_session *s, char *err, size_t cap);
 
