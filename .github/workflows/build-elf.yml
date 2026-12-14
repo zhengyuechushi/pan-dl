@@ -285,9 +285,9 @@ jobs:
           # the icon off-thread, then serve. Nothing blocking may sit between
           # the port being chosen and websrv_listen.
           awk '/api_set_port\(port\)/,/websrv_listen\(port\)/' src/main.c > /tmp/serve_path.c
-          grep -q "notify_user" /tmp/serve_path.c
+          grep -q "notify_startup(port)" /tmp/serve_path.c
           grep -q "launcher_start(port)" /tmp/serve_path.c
-          N=$(grep -n "notify_user" /tmp/serve_path.c | head -1 | cut -d: -f1)
+          N=$(grep -n "notify_startup(port)" /tmp/serve_path.c | head -1 | cut -d: -f1)
           L=$(grep -n "launcher_start(port)" /tmp/serve_path.c | cut -d: -f1)
           test "$N" -lt "$L" || { echo "notification must precede the launcher"; exit 1; }
           echo ok
