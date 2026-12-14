@@ -106,18 +106,36 @@ int bd_cookie_keys(const char *cookie, char *out, size_t cap, int *count);
  * not the text the QR encodes, so bd_qr_new returns something the page drops
  * straight into <img src> and nothing is drawn or encoded on this side.
  *
- * bd_qr_poll is called every two seconds with the `sign` from bd_qr_new. It
- * returns a BD_QR_* code, or -1 with err set on transport/protocol failure. On
- * BD_QR_OK the session in *s has been verified against the service and saved,
- * so no second confirmation call is needed. */
+ * The waiting happens on a thread of its own, not inside the HTTP request.
+ * /channel/unicast is a long poll: untouched it says nothing for thirty
+ * seconds, and the console's web server answers one request at a time, so a
+ * request-thread poll both starves every other request and loses the race with
+ * the browser's own timeout. bd_qr_bg_start launches the waiter; the page polls
+ * a cached answer and always gets one in microseconds.
+ *
+ * On BD_QR_OK the session handed back has been verified against the service and
+ * saved, so no second confirmation call is needed. */
+#define BD_QR_IDLE (-1)   /* nothing is being waited on */
 #define BD_QR_WAITING 0
 #define BD_QR_SCANNED 1   /* phone scanned, waiting for the confirm tap */
 #define BD_QR_OK 2
 #define BD_QR_EXPIRED 3
+#define BD_QR_FAILED (-2) /* transport/protocol failure, message in err */
 
 int bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap,
               char *err, size_t errcap);
-int bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap);
+/* `read_ms` bounds one wait; 0 means the stock 30 s. Returns a BD_QR_* code or
+ * -1 with err set. Called from the waiter thread, never from a request. */
+int bd_qr_poll(const char *sign, bd_session *s, int read_ms, char *err,
+               size_t errcap);
+
+/* The waiter. start replaces any waiter already running; stop drops it (logout,
+ * or a manual cookie paste, which must not be overwritten by a late scan).
+ * fetch returns the cached code immediately and copies the session when there
+ * is one - it never blocks on the network. */
+int bd_qr_bg_start(const char *sign);
+void bd_qr_bg_stop(void);
+int bd_qr_bg_fetch(bd_session *s, char *err, size_t errcap);
 
 /* The QR image itself, fetched by this process during bd_qr_new and handed to
  * the page from /api/baidu/qr.png.

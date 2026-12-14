@@ -1782,11 +1782,18 @@ api_baidu_qr(struct MHD_Connection *conn) {
     char sign[220];
     char err[400];
 
+    /* A new scan replaces the one being waited on. Without this a second click
+     * would leave the old waiter running against a sign nobody can see. */
+    bd_qr_bg_stop();
     if(bd_qr_new(url, sizeof(url), sign, sizeof(sign), err, sizeof(err))) {
       json_escape(eerr, sizeof(eerr), err);
       snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", eerr);
       return send_json(conn, MHD_HTTP_OK, json);
     }
+    /* The waiting is handed to its own thread here, not done below: the channel
+     * says nothing for thirty seconds at a time and the server answers one
+     * request at a time. A failure to start is not fatal - poll reports it. */
+    bd_qr_bg_start(sign);
     json_escape(eurl, sizeof(eurl), url);
     json_escape(esign, sizeof(esign), sign);
     snprintf(json, sizeof(json), "{\"ok\":true,\"sign\":\"%s\",\"url\":\"%s\"}",
@@ -1799,13 +1806,15 @@ api_baidu_qr(struct MHD_Connection *conn) {
     char err[500];
     int rc;
 
-    if(!sign) {
-      return send_json(conn, MHD_HTTP_BAD_REQUEST,
-                       "{\"ok\":false,\"error\":\"缺少 sign\"}");
-    }
+    /* `sign` is accepted and not used: the waiter was told which sign to watch
+     * when the scan started. Keeping it in the URL means a page reloaded
+     * mid-scan still asks the same question it always did. */
+    (void)sign;
     memset(&s, 0, sizeof(s));
-    rc = bd_qr_poll(sign, &s, err, sizeof(err));
-    if(rc < 0) {
+    /* Reads a cached answer. This is the whole fix: the request never waits on
+     * the long poll, so it cannot lose a race with the browser's timeout. */
+    rc = bd_qr_bg_fetch(&s, err, sizeof(err));
+    if(rc == BD_QR_FAILED) {
       char eraw[700];
 
       json_escape(eerr, sizeof(eerr), err);
@@ -1813,6 +1822,9 @@ api_baidu_qr(struct MHD_Connection *conn) {
       snprintf(json, sizeof(json),
                "{\"ok\":false,\"error\":\"%s\",\"raw\":\"%s\"}", eerr, eraw);
       return send_json(conn, MHD_HTTP_OK, json);
+    }
+    if(rc == BD_QR_IDLE) {
+      return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"idle\"}");
     }
     if(rc == BD_QR_WAITING) {
       return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"waiting\"}");
@@ -1823,7 +1835,7 @@ api_baidu_qr(struct MHD_Connection *conn) {
     if(rc == BD_QR_EXPIRED) {
       return send_json(conn, MHD_HTTP_OK, "{\"ok\":true,\"state\":\"expired\"}");
     }
-    /* BD_QR_OK means the session was verified and saved inside the poll, so the
+    /* BD_QR_OK means the session was verified and saved by the waiter, so the
      * queue can be handed the new cookie right here: a task that starts before
      * the page reloads would otherwise mint with the previous account. */
     dl_set_baidu_cookie(s.cookie);

@@ -810,6 +810,7 @@ if (bFileCb.onchange) bFileCb.onchange();
 check('百度页已选 1 项', /已选 1 项/.test(nodeFor('bSel').textContent),
       nodeFor('bSel').textContent);
 requests.length = 0;
+nodeFor('bDir').value = '/data/baidu';
 DEFAULTS['/api/baidu/add'] = () => ({
   ok: true, queued: 1, failed: 0, dirs: 0, error: '', raw: '',
 });
@@ -819,7 +820,21 @@ check('百度提交发到 /api/baidu/add', !!bAddReq);
 check('百度 items 带的是完整路径',
       !!bAddReq && /items=%2F%E5%BD%B1%E7%89%87\.mp4%09/.test(bAddReq.body),
       bAddReq && bAddReq.body);
+check('百度入队带上这一页的保存目录',
+      !!bAddReq && /&dir=%2Fdata%2Fbaidu/.test(bAddReq.body),
+      bAddReq && bAddReq.body);
 drain();
+
+console.log('\n三个保存目录框是一个设置');
+nodeFor('dir').value = '/data/x';
+nodeFor('dir').oninput();
+check('改网盘页的目录，百度页跟着走', nodeFor('bDir').value === '/data/x',
+      nodeFor('bDir').value);
+nodeFor('bDir').value = '/data/y';
+nodeFor('bDir').oninput();
+check('改百度页的目录，另外两页跟着走',
+      nodeFor('dir').value === '/data/y' && nodeFor('dir2').value === '/data/y',
+      nodeFor('dir').value + ',' + nodeFor('dir2').value);
 
 console.log('\n百度页的队列只放百度任务');
 DEFAULTS['/api/dl/list'] = () => ({
@@ -873,7 +888,8 @@ check('二维码由本机代理发给浏览器，不直连百度',
       /^\/api\/baidu\/qr\.png\?t=\d+$/.test(bQrImg.src), bQrImg.src);
 check('二维码显示出来', bQrImg.style.display === 'block', bQrImg.style.display);
 /* 页面本来就常驻两个 2000ms 定时器（队列、自检），所以只看这一下新增的那个。
- * 扫码取 2000ms，比服务端 1.2 秒的采样窗口长，又足够快到用户扫完就看见反应。 */
+ * 扫码取 2000ms：服务端现在只是读一份缓存，请求是瞬时的，间隔只决定"扫完多久
+ * 看见反应"。 */
 const bQrTick = timers.slice(bTimerBefore).find((t) => t.ms === 2000);
 check('起了一个两秒的轮询', !!bQrTick);
 if (bQrImg.onload) bQrImg.onload();
@@ -920,6 +936,23 @@ nodeFor('bQr').onclick();
 drain();
 check('取码失败时把原始返回摊开', /errno=-1/.test(nodeFor('bRaw').textContent),
       nodeFor('bRaw').textContent);
+
+/* 后台那一轮等待结束了（退出登录，或者被别人换了一张码）。接口回 idle，
+ * 页面不能继续"等"—— 它得让用户重取一张，否则只会停在那里什么也不说。 */
+bQrAnswer = { ok: true, sign: 'SIGN9', url: '/api/baidu/qr.png?t=9' };
+requests.length = 0;
+const bTimerIdle = timers.length;
+nodeFor('bQr').onclick();
+drain();
+const bQrTickIdle = timers.slice(bTimerIdle).find((t) => t.ms === 2000);
+bQrAnswer = { ok: true, state: 'idle' };
+requests.length = 0;
+if (bQrTickIdle) bQrTickIdle.fn();
+drain();
+check('后台等待结束时提示重新扫码',
+      /重新取一张/.test(nodeFor('bQrHint').textContent),
+      nodeFor('bQrHint').textContent);
+check('结束时二维码收起来', bQrImg.style.display === 'none', bQrImg.style.display);
 
 console.log('');
 if (failures) {

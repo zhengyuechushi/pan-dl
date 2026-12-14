@@ -477,12 +477,24 @@ jobs:
           assert 'qrDraw' not in seg, 'baidu QR is drawn locally like quark'
           assert 'qrCode.encode' not in seg, 'baidu QR is encoded locally'
           # /channel/unicast 是长轮询：没人扫时它根本不回答，挂约 30 秒才给
-          # {"errno":1}。用默认的 30 秒读超时去等，等于把控制台唯一的服务线程
-          # 钉死半分钟，页面那头先超时——真机上"查询扫码状态失败：超时"就是它。
-          # 这条链断在任何一环，都表现为"二维码好好的，扫了没反应"。
+          # {"errno":1}。在请求线程里等它，等于把控制台唯一的服务线程钉死半分钟，
+          # 页面那头先超时——真机上"查询扫码状态失败：超时"就是它，而且扫码事件
+          # 因为线程被占住根本没被问到。现在等待跑在自己的线程上，请求只读缓存。
           netc = io.open('src/net.c', encoding='utf-8').read()
           hc = io.open('src/httpc.c', encoding='utf-8').read()
           assert 'BD_QR_POLL_READ_MS' in bd, 'long poll is waited on with no bound'
+          assert 'int bd_qr_bg_start(' in hdr and 'int bd_qr_bg_fetch(' in hdr, \
+              'the waiter is not declared'
+          assert 'pthread_create(&th, &at, qr_worker' in bd, 'no waiter thread'
+          assert 'BD_QR_LIFETIME_S' in bd, 'a waiter nobody answers never stops'
+          assert 'BD_QR_FAILED' in hdr, 'waiter failure has no state'
+          assert 'bd_qr_bg_start(sign)' in api, 'scan start does not launch the waiter'
+          assert 'bd_qr_bg_fetch(' in api, 'poll does not read the cache'
+          # 请求线程里再等一次就是把老 bug 原样接回来。
+          assert 'bd_qr_poll(' not in api, 'the request thread still waits on the poll'
+          # 粘贴 cookie 和退出登录都要把在等的扫码掐掉，否则一分钟后它会顶掉会话。
+          assert 'bd_qr_bg_stop()' in bd and 'bd_qr_bg_stop();' in bd, \
+              'a scan survives a paste or a logout'
           assert 'req.read_ms = read_ms' in bd, 'per-request read wait is dropped'
           assert 'net_set_read_ms(c, req->read_ms)' in hc, \
               'httpc never applies the per-request read wait'
@@ -495,9 +507,17 @@ jobs:
           assert 'strstr(err, "读取超时")' in bd, \
               'a sampled timeout is reported as a failure'
           assert 'code == 1 || code == -1' in bd, 'errno=1 is treated as an error'
-          # 两轮之间要留出比服务端那 2.5 秒更长的间隔，否则每轮都撞上一轮。
+          # 缓存里没有"在等"这件事时，页面必须让用户重取一张，不能干等。
+          assert "d.state === 'idle'" in page, 'page keeps waiting on a dead scan'
           assert 'setInterval(bQrPoll, 2000)' in page, \
-              'poll interval races the server-side wait'
+              'poll interval is gone'
+          # 百度页要有自己的保存目录：勾完文件却得切页去改目录，是"下到哪儿去了"
+          # 最常见的来源；三个框改的是同一个设置。
+          assert 'id="bDir"' in page, 'baidu pane has no save path'
+          assert "&dir=' + encodeURIComponent(el('bDir')" in page, \
+              'baidu add does not send the path it shows'
+          assert 'id="bSaveDir"' in page, 'baidu pane cannot save the path'
+          assert "dirSync('bDir')" in page, 'the three path fields disagree'
           print('ok')
           PY
 

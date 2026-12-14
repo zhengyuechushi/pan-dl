@@ -344,10 +344,18 @@
           <button id="bAdd">加入下载队列</button>
           <span class="muted" id="bSel">已选 0 项</span>
         </div>
+        <!-- 这三页存的是同一个设置，但入口得各给一个：在这一页勾完文件却要切到
+             别的页去改目录，是"百度下到哪儿去了"最常见的来源。 -->
+        <label class="field">保存到（绝对路径）</label>
+        <input id="bDir" spellcheck="false" placeholder="/data/homebrew/Quarkdownload">
+        <div class="toolbar">
+          <button id="bSaveDir" class="small">记住这个目录</button>
+          <span class="muted" id="bDirState"></span>
+        </div>
         <p class="note" id="bAddMsg" style="display:none"></p>
         <p class="note">
           勾目录会递归整个文件夹（最多 2000 个文件）。这个页面只读网盘，不会移动、改名或删除任何东西。
-          保存位置与网盘页共用同一个。
+          保存位置与另外两页共用同一个设置，改哪一处都算。
         </p>
       </div>
 
@@ -570,6 +578,9 @@
     }
     if (!dirTouched && !el('dir2').value) {
       el('dir2').value = dflt;
+    }
+    if (!dirTouched && !el('bDir').value) {
+      el('bDir').value = dflt;
     }
 
     el('dot').className = 'dot';
@@ -940,8 +951,18 @@
     });
   };
 
-  el('dir').oninput = function () { dirTouched = true; el('dir2').value = el('dir').value; };
-  el('dir2').oninput = function () { dirTouched = true; el('dir').value = el('dir2').value; };
+  /* 三个入口改的是同一个设置：在哪一页改，另外两页跟着走。 */
+  function dirSync(from) {
+    dirTouched = true;
+    var v = el(from).value;
+    ['dir', 'dir2', 'bDir'].forEach(function (id) {
+      if (id !== from) el(id).value = v;
+    });
+  }
+
+  el('dir').oninput = function () { dirSync('dir'); };
+  el('dir2').oninput = function () { dirSync('dir2'); };
+  el('bDir').oninput = function () { dirSync('bDir'); };
 
   el('add').onclick = function () {
     var raw = el('urls').value;
@@ -985,6 +1006,7 @@
 
   el('saveDir').onclick = function () { rememberDir('saveDir', 'dir', 'addState'); };
   el('saveDir2').onclick = function () { rememberDir('saveDir2', 'dir2', 'dirState2'); };
+  el('bSaveDir').onclick = function () { rememberDir('bSaveDir', 'bDir', 'bDirState'); };
 
   /* 并发上限按来源各设各的：src 指明改的是哪一页那份预算。这里不再连带提交目录，
    * 改一个数字不该顺手把目录也保存一遍。 */
@@ -1583,6 +1605,13 @@
         /* 这一轮没问到不等于扫码坏了：轮到网络抖一下就报「失败」，用户会以为
            二维码废了。定时器还在，下一轮自己会好。 */
         if (err) { text('bQrMsg', '这一轮没问到，稍后继续（' + err.message + '）'); return; }
+        if (d.state === 'idle') {
+          /* 后台那一轮等待已经结束（退出登录，或者被换了一张码）。 */
+          bQrClear();
+          text('bQrMsg', '这一轮的二维码已结束');
+          text('bQrHint', '点「扫码登录」重新取一张。');
+          return;
+        }
         if (!d.ok) {
           bQrClear();
           text('bQrMsg', '扫码失败');
@@ -1834,7 +1863,8 @@
     }
 
     json('POST', '/api/baidu/add',
-      'items=' + encodeURIComponent(lines.join('\n')),
+      'items=' + encodeURIComponent(lines.join('\n')) +
+      '&dir=' + encodeURIComponent(el('bDir').value.trim()),
       function (err, d) {
         done();
         var secs = Math.floor((Date.now() - t0) / 1000);

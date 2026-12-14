@@ -20,6 +20,7 @@
 #include "baidu.h"
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -324,6 +325,7 @@ void
 bd_logout(void) {
   char path[600];
 
+  bd_qr_bg_stop();
   session_path(path, sizeof(path));
   unlink(path);
   account_path(path, sizeof(path));
@@ -375,6 +377,10 @@ bd_set_cookie(const char *raw, bd_session *s, char *err, size_t cap) {
   snprintf(s->cookie, sizeof(s->cookie), "%.6800s", clean);
   s->valid = 1;
   s->verified = 0;
+  /* A scan that is still waiting would otherwise land on top of this paste a
+   * minute later and silently swap the account back. The paste is the newer
+   * instruction, so it cancels the scan. */
+  bd_qr_bg_stop();
   return 0;
 }
 
@@ -687,17 +693,16 @@ bd_qr_gid(void) {
   return g_qr_gid;
 }
 
-/* How long one poll may wait for the channel to say something. The endpoint is
- * a long poll: untouched, it holds for about thirty seconds and then answers
- * {"errno":1}. Thirty seconds on the console's only server thread is what the
- * page reported as "查询扫码状态失败：超时", and it starved every other request
- * while it waited. Sampling it briefly and reading the timeout as "nothing yet"
- * is what makes the scan area usable at all.
+/* How long one wait may last before the caller gives up and asks again. The
+ * endpoint is a long poll: untouched, it holds for about thirty seconds and
+ * then answers {"errno":1}. Asking for a shorter answer only costs one extra
+ * request per window and keeps us clear of the thirty-second edge - a server
+ * that answers at 30.2 s would otherwise always be cut off.
  *
- * Kept well under a second and a half: while this call is waiting, the web
- * server is not answering anything else, and a console browsing its own pages
- * at the same time has no spare thread to hide it behind. */
-#define BD_QR_POLL_READ_MS 1200
+ * Untouched also means this call blocks, which is why it no longer runs on a
+ * request thread (see bd_qr_bg_start). Somewhere under six seconds keeps a
+ * stale waiter from sitting in the way for long when a fresh scan starts. */
+#define BD_QR_POLL_READ_MS 5000
 
 /* Percent-decodes in place into `out`. '+' is deliberately left alone: BDUSS is
  * base64, so a literal '+' is part of the credential and turning it into a
@@ -876,14 +881,15 @@ bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
 }
 
 int
-bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap) {
+bd_qr_poll(const char *sign, bd_session *s, int read_ms, char *err,
+           size_t errcap) {
   char url[1000];
   char jerr[120];
   char cv[600];
-  /* Static, not stack: BD_COOKIE_MAX is 7 KB and this runs on the webserver's
-   * thread. The server answers one request at a time, which is what makes a
-   * plain static safe here. */
-  static char dec[BD_COOKIE_MAX];
+  /* On the stack now that the only caller is the waiter thread, which is given
+   * a stack of its own for exactly this. It used to be static because the call
+   * ran on libmicrohttpd's worker, whose stack is not ours to spend 7 KB of. */
+  char dec[BD_COOKIE_MAX];
   char *body = NULL;
   size_t blen = 0;
   http_result meta;
@@ -903,8 +909,8 @@ bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap) {
            BD_PASSPORT "/channel/unicast?channel_id=%s&tpl=netdisk&gid=%s"
            "&callback=&apiver=v3&tt=%lld&_=%lld",
            sign, bd_qr_gid(), tt, tt);
-  if(fetch_n(url, NULL, BD_WEB_UA, &body, &blen, &meta, BD_QR_POLL_READ_MS, err,
-             errcap)) {
+  if(fetch_n(url, NULL, BD_WEB_UA, &body, &blen, &meta,
+             read_ms > 0 ? read_ms : BD_QR_POLL_READ_MS, err, errcap)) {
     /* Giving up first is the normal case here, not a failure: nothing has
      * happened on the channel yet. Reported as a plain "not yet" so the page
      * keeps polling instead of painting an error under a working QR code. */
@@ -985,6 +991,162 @@ bd_qr_poll(const char *sign, bd_session *s, char *err, size_t errcap) {
     default:
       return BD_QR_WAITING;
   }
+}
+
+/* ------------------------------------------------------- the scan waiter */
+
+/* How long a scan is worth waiting on. The service expires the QR long before
+ * this; the number is only here so a waiter that nobody ever answers stops. */
+#define BD_QR_LIFETIME_S 240
+
+/* The state below belongs to whichever scan was started last. `gen` is what
+ * makes a superseded waiter harmless: it checks that it is still the current
+ * one before publishing anything, and exits without touching the state. */
+static pthread_mutex_t g_qr_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_qr_state = BD_QR_IDLE;
+static int g_qr_gen;
+static char g_qr_sign[224];
+static char g_qr_err[400];
+static bd_session g_qr_sess;
+
+static void
+qr_publish(int gen, int state, const bd_session *s, const char *err) {
+  pthread_mutex_lock(&g_qr_lock);
+  if(gen == g_qr_gen) {
+    g_qr_state = state;
+    if(s) {
+      g_qr_sess = *s;
+    }
+    if(err) {
+      snprintf(g_qr_err, sizeof(g_qr_err), "%s", err);
+    }
+  }
+  pthread_mutex_unlock(&g_qr_lock);
+}
+
+static int
+qr_current(int gen) {
+  int live;
+
+  pthread_mutex_lock(&g_qr_lock);
+  live = (gen == g_qr_gen);
+  pthread_mutex_unlock(&g_qr_lock);
+  return live;
+}
+
+/* Waits, then reports. Runs until the phone answers, the sign dies, or someone
+ * starts the next scan. Every exit publishes a state first, so the page never
+ * has to guess why nothing is happening. */
+static void *
+qr_worker(void *arg) {
+  int gen = (int)(intptr_t)arg;
+  char sign[224];
+  char err[400];
+  int shaky = 0;
+  time_t deadline;
+  bd_session s;
+
+  pthread_mutex_lock(&g_qr_lock);
+  snprintf(sign, sizeof(sign), "%s", g_qr_sign);
+  pthread_mutex_unlock(&g_qr_lock);
+  deadline = time(NULL) + BD_QR_LIFETIME_S;
+
+  while(qr_current(gen)) {
+    int rc;
+
+    memset(&s, 0, sizeof(s));
+    err[0] = 0;
+    rc = bd_qr_poll(sign, &s, BD_QR_POLL_READ_MS, err, sizeof(err));
+    if(!qr_current(gen)) {
+      break;                  /* superseded: publish nothing over the new scan */
+    }
+    if(rc == BD_QR_WAITING || rc == BD_QR_SCANNED) {
+      if(rc == BD_QR_SCANNED) {
+        qr_publish(gen, BD_QR_SCANNED, NULL, NULL);
+      }
+      if(time(NULL) > deadline) {
+        qr_publish(gen, BD_QR_EXPIRED, NULL, NULL);
+        break;
+      }
+      continue;
+    }
+    if(rc == BD_QR_OK) {
+      qr_publish(gen, BD_QR_OK, &s, NULL);
+      break;
+    }
+    if(rc == BD_QR_EXPIRED) {
+      qr_publish(gen, BD_QR_EXPIRED, NULL, NULL);
+      break;
+    }
+    /* A transport hiccup is not a dead QR code. The usual cause is a wait that
+     * ended a hair before the service answered, and that fixes itself; two
+     * retries cost nothing next to telling the user his code is broken. */
+    if(shaky++ < 2) {
+      boot_trace("百度扫码：重试第 %d 次（%.120s）", shaky, err);
+      continue;
+    }
+    qr_publish(gen, BD_QR_FAILED, NULL, err);
+    break;
+  }
+  return NULL;
+}
+
+int
+bd_qr_bg_start(const char *sign) {
+  pthread_attr_t at;
+  pthread_t th;
+  int gen;
+
+  if(!sign || !sign[0]) {
+    return -1;
+  }
+  pthread_mutex_lock(&g_qr_lock);
+  gen = ++g_qr_gen;
+  snprintf(g_qr_sign, sizeof(g_qr_sign), "%s", sign);
+  g_qr_state = BD_QR_WAITING;
+  g_qr_err[0] = 0;
+  memset(&g_qr_sess, 0, sizeof(g_qr_sess));
+  pthread_mutex_unlock(&g_qr_lock);
+
+  pthread_attr_init(&at);
+  /* Detached: nobody joins it, and a scan nobody finished must not keep the
+   * process alive. The stack is for the session and the JSON parse, not for a
+   * download, so half a megabyte is plenty. */
+  pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+  pthread_attr_setstacksize(&at, 512 * 1024);
+  if(pthread_create(&th, &at, qr_worker, (void *)(intptr_t)gen)) {
+    pthread_attr_destroy(&at);
+    qr_publish(gen, BD_QR_FAILED, NULL, "起不了后台线程，改用粘贴 Cookie");
+    return -1;
+  }
+  pthread_attr_destroy(&at);
+  boot_trace("百度扫码：后台等待已启动（sign %d 字节）", (int)strlen(sign));
+  return 0;
+}
+
+void
+bd_qr_bg_stop(void) {
+  pthread_mutex_lock(&g_qr_lock);
+  g_qr_gen++;                   /* the running waiter now sees a stale gen */
+  g_qr_state = BD_QR_IDLE;
+  g_qr_err[0] = 0;
+  pthread_mutex_unlock(&g_qr_lock);
+}
+
+int
+bd_qr_bg_fetch(bd_session *s, char *err, size_t errcap) {
+  int rc;
+
+  pthread_mutex_lock(&g_qr_lock);
+  rc = g_qr_state;
+  if(s) {
+    *s = g_qr_sess;
+  }
+  if(rc == BD_QR_FAILED) {
+    snprintf(err, errcap, "%s", g_qr_err);
+  }
+  pthread_mutex_unlock(&g_qr_lock);
+  return rc;
 }
 
 /* ------------------------------------------------------------------ calls */
