@@ -546,7 +546,7 @@ jobs:
           assert 'probe_status((int)st, val && val[0])' in bd, \
               'the channel status is never recorded'
           assert 'bd_qr_probe_get(&pr)' in api, 'poll does not carry the probe'
-          assert '"probe":"%s"' in api, 'the probe never reaches the page'
+          assert '\\"probe\\":\\"%s\\"' in api, 'the probe never reaches the page'
           assert 'd.error, d.probe' in page, 'page drops the reason for an expiry'
           # 页面自己的兜底窗口比服务端短，就会抢在服务端前面宣布过期，
           # 真正的原因永远显示不出来 —— 真机上「点了确认却说过期」有这一半。
