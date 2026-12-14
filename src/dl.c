@@ -1080,15 +1080,12 @@ seg_worker(void *arg) {
       sleep((unsigned)(1u << (unsigned)(attempt - 1)));
     }
   }
-  /* The bytes have to reach the disk before the map claims them. A bit that
-   * outlives a power cut while its four megabytes do not is a file with a hole
-   * in the middle that every later run believes is complete - silent corruption
-   * instead of a re-download. One fsync per finished range is affordable now
-   * that a range is 4 MB; it was the reason this could not be done at 32. */
-  if(st->rc == 0 && r->idx >= 0 && r->idx < pool->nbits &&
-     r->offset == r->end - r->begin + 1) {
-    (void)fsync(r->fd);
-  }
+  /* Marked in memory only. The map is written once, at the stop, after the data
+   * has been fsynced - a range bit that reaches the disk before its bytes do is
+   * a hole every later run believes is complete, and the reverse (bytes on disk,
+   * no bit yet) costs nothing but a re-fetch of that range. Doing the fsync per
+   * range instead would put eight connections through a console filesystem's
+   * flush every few seconds for no safety it does not already have here. */
   pthread_mutex_lock(&pool->lock);
   if(st->rc == 0 && r->idx >= 0 && r->idx < pool->nbits &&
      r->offset == r->end - r->begin + 1 &&
@@ -1096,7 +1093,6 @@ seg_worker(void *arg) {
     pool->bits[r->idx >> 3] |= (unsigned char)(1u << (r->idx & 7));
     pool->part[r->idx] = 0;
     pool->complete++;
-    map_save(pool->mapfile, pool->total, pool->bits, pool->part, pool->nbits);
   }
   /* A range that stopped halfway keeps its offset here; it is folded into the
    * saved map at the stop, once the data behind it has been synced. The offset
