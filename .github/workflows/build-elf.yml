@@ -376,9 +376,27 @@ jobs:
           assert "el('tasks2')" in htm, 'direct-link page has no queue container'
           assert "all[i].src === 'link'" in htm, 'page does not split by src'
           assert "?src=' + src" in htm, 'clear button does not name its half'
-          assert 'static int g_limit[3]' in dl, 'concurrency is one shared budget again'
+          assert 'static int g_limit[DL_SRC_SLOTS]' in dl, \
+              'concurrency is one shared budget again'
           assert 'if(g_running[slot] >= g_limit[slot])' in dl, 'pump ignores the per-source budget'
-          assert 'static int g_running[3]' in dl, 'running count is global again'
+          assert 'static int g_running[DL_SRC_SLOTS]' in dl, 'running count is global again'
+          # 槽位数组按 task_src()-1 索引，所以边界是"来源个数"。这里曾经写死 2
+          # （那会儿只有两个来源），百度任务下线时就不还槽位：第一次百度下载结束
+          # 之后，它的预算永远是满的，之后每个百度任务都停在"等待中"——
+          # 没报错、没进度、什么也不说。真机 22:16 那张截图就是它。
+          assert '#define DL_SRC_SLOTS 3' in dl, 'the slot count is a bare literal again'
+          assert 'slot < DL_SRC_SLOTS && g_running[slot] > 0' in dl, \
+              'a finished baidu download never gives its slot back'
+          # 计数器只当优化：进 pump 先按任务状态重数一遍，漂高就不可能悄悄锁死一个来源。
+          assert 'recount_running_locked();' in dl, \
+              'the running count is trusted instead of recounted'
+          assert 't->state != DL_RUNNING' in dl, 'recount does not walk the tasks'
+          # 没有会话就开百度任务是保证 412 的开法：先排队，登录到了再放。
+          assert 'task_src(t) == DL_SRC_BAIDU && !g_hdr_bd[0]' in dl, \
+              'baidu downloads start with no session to fetch them'
+          seg_bd = dl[dl.index('dl_set_baidu_cookie(const char *cookie)'):]
+          assert 'pump_locked();' in seg_bd[:seg_bd.index('\n}\n')], \
+              'a login does not release the baidu tasks waiting for it'
           assert 'int dl_set_limit(int src, int n)' in hdr, 'set_limit lost its source argument'
           assert 'int dl_limit(int src)' in hdr, 'limit lost its source argument'
           assert 'id="limitSel2"' in htm, 'direct-link page has no concurrency selector'

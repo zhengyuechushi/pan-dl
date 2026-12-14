@@ -76,12 +76,16 @@ typedef struct {
 
 static dl_task g_task[DL_MAX];
 static int g_count;
-/* Two independent sets of download slots, indexed by task_src() - 1: [0] is a
- * file picked from the drive, [1] a pasted link. They are separate budgets on
- * purpose - see dl_limit() in dl.h. */
-static int g_running[3];
-static int g_limit[3] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT,
-                         DL_DEFAULT_LIMIT_BD};
+/* One budget per source, indexed by task_src() - 1: [0] a file picked from the
+ * drive, [1] a pasted link, [2] a baidu file. Named rather than a bare 3
+ * because the third one arrived a version later, and every place that still
+ * said "2" kept compiling - including one that decided whether a finished
+ * download gives its slot back. */
+#define DL_SRC_SLOTS 3
+
+static int g_running[DL_SRC_SLOTS];
+static int g_limit[DL_SRC_SLOTS] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT,
+                                    DL_DEFAULT_LIMIT_BD};
 static int g_next_id = 1;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Guards settings.txt only. save_settings is called from dl_set_default_dir and
@@ -1435,11 +1439,24 @@ dl_worker(void *arg) {
   {
     /* Free the slot in this task's own budget: a link finishing must not look
      * like a drive slot came free, or the next drive file would start on top of
-     * a download that is still running. */
+     * a download that is still running.
+     *
+     * The bound is the number of sources. It used to be 2, from when there were
+     * two, so a baidu download released nothing when it ended: its budget stayed
+     * full for the life of the process and every baidu task after the first sat
+     * in "等待中" with nothing running and nothing said. */
     int slot = task_src(t) - 1;
 
-    if(slot >= 0 && slot < 2 && g_running[slot] > 0) {
-      g_running[slot]--;
+    if(slot >= 0 && slot < DL_SRC_SLOTS) {
+      if(g_running[slot] > 0) {
+        g_running[slot]--;
+      }
+      /* One line per finished task, with the numbers that decide whether the
+       * next one can start. "It just sits at 等待中" is a report with no evidence
+       * in it; this line is the evidence, and it is the cheapest thing here. */
+      boot_trace("任务 #%d %s：state=%d src=%d slot=%d running=%d/%d %.140s",
+                 t->id, t->name, t->state, task_src(t), slot, g_running[slot],
+                 g_limit[slot], t->err);
     }
   }
   pump_locked();
@@ -1448,10 +1465,39 @@ dl_worker(void *arg) {
   return NULL;
 }
 
+/* Counts what is actually running, from the tasks themselves.
+ *
+ * The counters above are an optimisation, and a counter that drifts up costs
+ * more than it saves: it leaves a source permanently full, which looks exactly
+ * like a queue that refuses to start - no error, no progress, just "等待中".
+ * That is what the missing slot release did to baidu, so the truth is recounted
+ * before every decision. A pass over DL_MAX entries costs nothing next to a
+ * download, and it makes the number right by construction instead of by
+ * remembering every path that could leak one. */
+static void
+recount_running_locked(void) {
+  int i;
+
+  memset(g_running, 0, sizeof(g_running));
+  for(i = 0; i < g_count; i++) {
+    const dl_task *t = &g_task[i];
+    int slot;
+
+    if(!t->id || t->state != DL_RUNNING) {
+      continue;
+    }
+    slot = task_src(t) - 1;
+    if(slot >= 0 && slot < DL_SRC_SLOTS) {
+      g_running[slot]++;
+    }
+  }
+}
+
 static void
 pump_locked(void) {
   int i;
 
+  recount_running_locked();
   for(i = 0; i < g_count; i++) {
     dl_task *t = &g_task[i];
     int slot;
@@ -1465,13 +1511,22 @@ pump_locked(void) {
       continue;
     }
     slot = task_src(t) - 1;
-    if(slot < 0 || slot > 2) {
+    if(slot < 0 || slot >= DL_SRC_SLOTS) {
+      continue;
+    }
+    /* A baidu download with no session to fetch it with is a guaranteed 412,
+     * and four of those turn into a failed task that looks like a broken
+     * feature. Left queued instead, and started by dl_set_baidu_cookie the
+     * moment a login lands - which is also what makes a baidu task restored
+     * from downloads.txt wait for the session that the boot sequence loads a
+     * few lines later. */
+    if(task_src(t) == DL_SRC_BAIDU && !g_hdr_bd[0]) {
       continue;
     }
     /* Each source has its own budget, checked per candidate rather than by the
      * loop condition: a drive file must be skipped while the drive slots are
      * full even when the link budget has room, and vice versa. That is what the
-     * two counters are for. */
+     * counters are for, and why they are per source and recounted above. */
     if(g_running[slot] >= g_limit[slot]) {
       continue;
     }
@@ -1514,6 +1569,10 @@ dl_set_baidu_cookie(const char *cookie) {
   } else {
     g_hdr_bd[0] = 0;
   }
+  /* Login arriving is an event the queue can act on: every baidu task that was
+   * held back for want of a session starts here. Logging out does nothing -
+   * pump skips them again on its own. */
+  pump_locked();
   pthread_mutex_unlock(&g_lock);
 }
 
