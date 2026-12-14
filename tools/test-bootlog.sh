@@ -128,6 +128,10 @@ python3 - "$DATA/boot.log" <<'PY'
 import sys
 
 text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
+if not text.startswith('===== 启动 '):
+    print('the file does not open with a section header:')
+    print(text[:300])
+    sys.exit(1)
 idx = text.rindex('===== 启动 ')
 tail = text[idx:]
 if 'main 进入' not in tail:

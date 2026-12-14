@@ -27,10 +27,11 @@
  * a payload that cannot write its own log still has work to do. */
 void boot_trace(const char *fmt, ...);
 
-/* Called once from main, before the first line is written. Returns the file as
- * "the newest few starts, this one included": each start writes a header line,
- * and anything older than the last four sections is cut away. A pre-0.13.5
- * boot.log.old is folded in and removed here, so there is exactly one file. */
+/* Rewrites the log once per start, before the first line of this run: the
+ * newest few sections stay, a header for this run is added, and a pre-0.13.5
+ * boot.log.old is folded in and removed. Called from the asset constructor (so
+ * even its own line is inside this run's section) and again from main; the
+ * first call wins and the rest are no-ops. */
 void boot_reset(void);
 
 /* Called once from main, before boot_reset: renames the 0.12 data directory to

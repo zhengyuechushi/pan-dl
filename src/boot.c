@@ -316,8 +316,20 @@ boot_reset(void) {
   int nmark = 0;
   int dropped = 0;
   FILE *f;
+  static int done = 0;
+
+  /* Two callers: the asset constructor (so this run's first line is its own
+   * header rather than a tail on the previous one) and main. The first one
+   * wins; the second is a no-op instead of opening a second empty section. */
+  if(done) {
+    return;
+  }
+  done = 1;
 
   boot_dir(dir, sizeof(dir));
+  /* The constructor can run before anything has created the data directory -
+   * boot_open would make it, but the rewrite below needs it to exist first. */
+  (void)mkdir(dir, 0755);
   snprintf(path, sizeof(path), "%s/boot.log", dir);
   snprintf(old, sizeof(old), "%s/boot.log.old", dir);
 
@@ -367,14 +379,21 @@ boot_reset(void) {
     free(buf);
     return;
   }
-  if(keep < len && fwrite(buf + keep, 1, len - keep, f) != len - keep) {
-    fclose(f);
-    unlink(tmp);
-    free(buf);
-    return;
+  if(keep < len) {
+    if(fwrite(buf + keep, 1, len - keep, f) != len - keep) {
+      fclose(f);
+      unlink(tmp);
+      free(buf);
+      return;
+    }
+    /* A tail cut in the middle of a line leaves no newline; the header below
+     * has to start on its own line even then. */
+    if(buf[len - 1] != '\n') {
+      (void)fputc('\n', f);
+    }
   }
   boot_stamp(stamp, sizeof(stamp));
-  fprintf(f, "\n%s%s · %s %s · pid %d =====\n", BOOT_HEAD, stamp, APP_NAME,
+  fprintf(f, "%s%s · %s %s · pid %d =====\n", BOOT_HEAD, stamp, APP_NAME,
           APP_VERSION, (int)getpid());
   (void)fflush(f);
   (void)fsync(fileno(f));

@@ -88,9 +88,14 @@ asset_register(const char* path, const void* data, size_t size,
 
   /* This runs from a constructor, i.e. before main and before any notification.
    * One line here is the only difference between "the ELF was never loaded" and
-   * "it loaded and died later", which look identical on the console. */
+   * "it loaded and died later", which look identical on the console.
+   *
+   * The log rewrite runs first so this line lands under this run's own header.
+   * Otherwise the first line of every boot would be appended to the bottom of
+   * the previous one - the file would still be right, the section would not. */
   if(!announced) {
     announced = 1;
+    boot_reset();
     boot_trace("ELF 已加载, 构造函数执行, 首个资源 %s", path);
   }
 

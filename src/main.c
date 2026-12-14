@@ -158,7 +158,11 @@ main(int argc, char **argv) {
    * exists for is the one where nothing happens at all: no process, no
    * notification, no page. The file then says whether the ELF never loaded,
    * died during init, or is serving somewhere else. Kept outside __SCE__ so the
-   * Linux build exercises the same trail in CI. */
+   * Linux build exercises the same trail in CI.
+   *
+   * boot_reset normally ran already, from the asset constructor, so that this
+   * run's header sits above the constructor's own line. It is idempotent and
+   * this call is the fallback for a build where that constructor never ran. */
   boot_reset();
   boot_trace("main 进入, build %s, pid %d", BUILD_ID, (int)getpid());
   boot_watch_signals();
