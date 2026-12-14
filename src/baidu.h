@@ -123,6 +123,14 @@ int bd_direct(const bd_session *s, const char *path, char *url, size_t cap,
 int bd_direct_fresh(const char *path, char *url, size_t cap, char *err,
                     size_t errcap);
 
+/* Calls an arbitrary API path and copies the raw body out, truncated. This is
+ * the debugging surface, and it earns its place more than quark_probe does:
+ * every field name in this file was inferred from someone else's
+ * implementation, so when a listing comes back empty the useful question is
+ * "what did Baidu actually answer". */
+int bd_probe(const bd_session *s, const char *path, char *out, size_t cap,
+             char *err, size_t errcap);
+
 /* Walks a directory tree breadth-first and calls back for every file found.
  * Mirrors quark_walk, including the meaning of `pdir`: the callback's pdir is
  * the relative path of the directory holding the file, always including the

@@ -797,6 +797,53 @@ bd_direct_fresh(const char *file_path, char *url, size_t cap, char *err,
   return rc;
 }
 
+/* Prints whatever an API path answers, as-is. Not prettified on purpose: when
+ * a field name turns out to be wrong, the raw answer is what makes it obvious.
+ * Unlike bd_call this does not interpret errno at all - the point is to see
+ * the bytes even when they describe a refusal. */
+int
+bd_probe(const bd_session *s, const char *path, char *out, size_t cap,
+         char *err, size_t errcap) {
+  char url[2048];
+  http_result meta;
+  char *body = NULL;
+  size_t n;
+
+  if(out && cap) {
+    out[0] = 0;
+  }
+  if(!s || !s->valid || !s->cookie[0]) {
+    snprintf(err, errcap, "还没有登录百度账号，先粘贴 cookie 或扫码");
+    return -1;
+  }
+  if(!path || path[0] != '/') {
+    snprintf(err, errcap, "接口路径必须以 / 开头");
+    return -1;
+  }
+  snprintf(url, sizeof(url), "%s%.1600s", BD_HOST, path);
+  if(fetch(url, s->cookie, BD_API_UA, &body, &meta, err, errcap)) {
+    keep_raw(NULL, 0);
+    snprintf(g_err, sizeof(g_err), "%.260s", err);
+    return -1;
+  }
+  keep_raw(body, body ? strlen(body) : 0);
+  n = body ? strlen(body) : 0;
+  if(n >= cap) {
+    n = cap ? cap - 1 : 0;
+  }
+  if(out && n) {
+    memcpy(out, body, n);
+    out[n] = 0;
+  }
+  if(meta.status != 200) {
+    snprintf(err, errcap, "HTTP %d", meta.status);
+    free(body);
+    return -1;
+  }
+  free(body);
+  return 0;
+}
+
 /* ------------------------------------------------------------------- walk */
 
 int

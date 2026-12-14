@@ -33,6 +33,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "baidu.h"
 #include "build.h"
 #include "dl.h"
 #include "httpc.h"
@@ -1729,6 +1730,421 @@ api_open_ui(struct MHD_Connection *conn, const char *method) {
                    "{\"ok\":false,\"error\":\"无法打开系统浏览器\"}");
 }
 
+/* ---------------------------------------------------------------- baidu */
+
+/* The one way a baidu handler reads the session off disk, for the same reason
+ * session_load exists beside the quark one: the queue needs the cookie, and it
+ * keeps its own copy so a download thread never reads a struct the API thread
+ * is rewriting. The two logins publish to different header blocks, so they are
+ * deliberately not one function. */
+static void
+bd_session_load(bd_session *s) {
+  bd_load(s);
+  dl_set_baidu_cookie(s->valid ? s->cookie : NULL);
+}
+
+static enum MHD_Result
+api_baidu_status(struct MHD_Connection *conn) {
+  /* 7 KB of session, so it lives here rather than on a worker thread's stack;
+   * the server handles one request at a time, which is what makes a plain
+   * static safe. */
+  static bd_session s;
+  char enick[260];
+  char eerr[620];
+  char keys[400];
+  char ekeys[520];
+  char json[1800];
+  int nkeys = 0;
+
+  bd_session_load(&s);
+  bd_cookie_keys(s.cookie, keys, sizeof(keys), &nkeys);
+  json_escape(enick, sizeof(enick), s.nickname);
+  json_escape(eerr, sizeof(eerr), bd_last_error());
+  json_escape(ekeys, sizeof(ekeys), keys);
+  snprintf(json, sizeof(json),
+           "{\"ok\":true,\"logged_in\":%s,\"nickname\":\"%s\","
+           "\"total_bytes\":%lld,\"used_bytes\":%lld,\"count\":%d,"
+           "\"keys\":\"%s\",\"last_error\":\"%s\"}",
+           s.valid ? "true" : "false", enick, s.total_bytes, s.used_bytes,
+           nkeys, ekeys, eerr);
+  return send_json(conn, MHD_HTTP_OK, json);
+}
+
+/* Body field "cookie". Verified against the service immediately: storing a
+ * typo and reporting success would leave the user staring at an empty folder
+ * wondering which of the two things is broken. */
+static enum MHD_Result
+api_baidu_login(struct MHD_Connection *conn, const char *body, size_t size) {
+  /* Far larger than the cookie itself: a "Copy as cURL" paste carries every
+   * header of the request, and the baidu cookie is the longer of the two. */
+  char raw[16 * 1024];
+  char err[600];
+  char eerr[700];
+  char enick[260];
+  char keys[400];
+  char ekeys[520];
+  char json[2400];
+  static bd_session s;
+  int nkeys = 0;
+  int saved;
+
+  if(!form_field(body, size, "cookie", raw, sizeof(raw))) {
+    return send_json(conn, MHD_HTTP_BAD_REQUEST,
+                     "{\"ok\":false,\"error\":\"没有收到 cookie 字段\"}");
+  }
+  if(bd_set_cookie(raw, &s, err, sizeof(err))) {
+    json_escape(eerr, sizeof(eerr), err);
+    snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", eerr);
+    return send_json(conn, MHD_HTTP_OK, json);
+  }
+  bd_cookie_keys(s.cookie, keys, sizeof(keys), &nkeys);
+  json_escape(ekeys, sizeof(ekeys), keys);
+
+  if(bd_whoami(&s, err, sizeof(err))) {
+    /* The cookie is kept anyway: it may be the network that is down, and
+     * throwing away a probably-good session because the console could not
+     * reach Baidu would make the user paste it again for nothing. */
+    char eraw[700];
+
+    saved = bd_save(&s);
+    json_escape(eerr, sizeof(eerr), err);
+    json_escape(eraw, sizeof(eraw), bd_last_raw());
+    snprintf(json, sizeof(json),
+             "{\"ok\":false,\"saved\":%s,\"error\":\"%s\",\"raw\":\"%s\","
+             "\"count\":%d,\"keys\":\"%s\"}",
+             saved == 0 ? "true" : "false", eerr, eraw, nkeys, ekeys);
+    return send_json(conn, MHD_HTTP_OK, json);
+  }
+  bd_save(&s);
+  json_escape(enick, sizeof(enick), s.nickname);
+  snprintf(json, sizeof(json),
+           "{\"ok\":true,\"nickname\":\"%s\",\"total_bytes\":%lld,"
+           "\"used_bytes\":%lld,\"count\":%d,\"keys\":\"%s\"}",
+           enick, s.total_bytes, s.used_bytes, nkeys, ekeys);
+  return send_json(conn, MHD_HTTP_OK, json);
+}
+
+static enum MHD_Result
+api_baidu_logout(struct MHD_Connection *conn, const char *method) {
+  if(strcmp(method, MHD_HTTP_METHOD_POST)) {
+    return api_not_found(conn, "/api/baidu/logout");
+  }
+  bd_logout();
+  /* Queued links did not stop being links, but the session they were minted
+   * with is gone; handing the old cookie to the CDN after a logout is the kind
+   * of thing that shows up as a mysterious 403 in a bug report. */
+  dl_set_baidu_cookie(NULL);
+  return send_json(conn, MHD_HTTP_OK, "{\"ok\":true}");
+}
+
+/* One page of a directory. `path` defaults to "/" and `start` is a zero-based
+ * offset, not a page number: baidu's listing is offset/limit while quark's is
+ * page/size, and pretending the two are the same is how a folder shows its
+ * first page forever. */
+static enum MHD_Result
+api_baidu_list(struct MHD_Connection *conn) {
+  const char *ppath = path_arg(conn, "path");
+  const char *pstart = path_arg(conn, "start");
+  static bd_session s;
+  bd_entry *entries;
+  char err[400];
+  char eerr[900];
+  char ename[900];
+  char epath[1100];
+  char efid[120];
+  char *out;
+  size_t cap = 480u * 1024u;
+  size_t used = 0;
+  int start = pstart ? atoi(pstart) : 0;
+  int total = 0;
+  int n;
+  int i;
+
+  bd_session_load(&s);
+  if(!s.valid) {
+    return send_json(conn, MHD_HTTP_OK,
+                     "{\"ok\":false,\"need_login\":true,"
+                     "\"error\":\"还没有登录百度账号\"}");
+  }
+  entries = (bd_entry *)calloc(200, sizeof(*entries));
+  out = (char *)malloc(cap);
+  if(!entries || !out) {
+    free(entries);
+    free(out);
+    return send_json(conn, MHD_HTTP_INTERNAL_SERVER_ERROR,
+                     "{\"ok\":false,\"error\":\"内存不足\"}");
+  }
+  n = bd_list(&s, ppath ? ppath : "/", start < 0 ? 0 : start, 200, entries,
+              200, &total, err, sizeof(err));
+  if(n < 0) {
+    enum MHD_Result rc;
+    char eraw[900];
+
+    json_escape(eerr, sizeof(eerr), err);
+    /* The raw head of the response is JSON full of quotes, so it has to be
+     * escaped before it becomes a string inside another JSON document. */
+    json_escape(eraw, sizeof(eraw), bd_last_raw());
+    snprintf(out, cap,
+             "{\"ok\":false,\"need_login\":%s,\"error\":\"%s\",\"raw\":\"%s\"}",
+             strstr(err, "登录") ? "true" : "false", eerr, eraw);
+    free(entries);
+    rc = send_json(conn, MHD_HTTP_OK, out);
+    free(out);
+    return rc;
+  }
+  used += (size_t)snprintf(out + used, cap - used,
+                           "{\"ok\":true,\"path\":\"%s\",\"start\":%d,"
+                           "\"total\":%d,\"entries\":[",
+                           ppath ? ppath : "/", start, total);
+  for(i = 0; i < n && used + 2200 < cap; i++) {
+    json_escape(efid, sizeof(efid), entries[i].fsid);
+    json_escape(ename, sizeof(ename), entries[i].name);
+    json_escape(epath, sizeof(epath), entries[i].path);
+    used += (size_t)snprintf(out + used, cap - used,
+                             "%s{\"fid\":\"%s\",\"path\":\"%s\","
+                             "\"name\":\"%s\",\"dir\":%s,\"size\":%lld,"
+                             "\"updated_at\":%lld}",
+                             i ? "," : "", efid, epath, ename,
+                             entries[i].is_dir ? "true" : "false",
+                             entries[i].size, entries[i].updated_at);
+  }
+  snprintf(out + used, cap - used, "]}");
+  free(entries);
+  {
+    enum MHD_Result rc = send_json(conn, MHD_HTTP_OK, out);
+
+    free(out);
+    return rc;
+  }
+}
+
+typedef struct {
+  char path[BD_PATH_MAX];
+  char name[ADD_NAME_MAX];
+} bd_item;
+
+typedef struct {
+  bd_item *out;
+  int count;
+  int cap;
+  int overflow;
+} bd_collect_ctx;
+
+static int
+bd_collect_cb(void *ctx, const bd_entry *e, const char *pdir) {
+  bd_collect_ctx *c = (bd_collect_ctx *)ctx;
+
+  if(c->count >= c->cap) {
+    c->overflow = 1;
+    return 1;
+  }
+  snprintf(c->out[c->count].path, BD_PATH_MAX, "%s", e->path);
+  /* pdir is the folder's relative path ("剧集/第01话") or "" at the top; the
+   * name becomes "剧集/第01话/第03集.mkv" so the download recreates the tree. */
+  if(pdir && pdir[0]) {
+    snprintf(c->out[c->count].name, ADD_NAME_MAX, "%s/%s", pdir, e->name);
+  } else {
+    snprintf(c->out[c->count].name, ADD_NAME_MAX, "%s", e->name);
+  }
+  c->count++;
+  return 0;
+}
+
+/* Items are "path\tname\td" lines. The path is the identity here, exactly as
+ * the fid is for quark, and it travels to the queue as dl_add_src's fid
+ * argument - the one slot that holds "whatever this source calls a file". */
+static enum MHD_Result
+api_baidu_add(struct MHD_Connection *conn, const char *body, size_t size) {
+  char *items;
+  char dest[512];
+  char err[400];
+  char eerr[700];
+  char first[400];
+  char json[2400];
+  static bd_session s;
+  bd_collect_ctx cc;
+  bd_item *arr;
+  char *line;
+  int queued = 0;
+  int failed = 0;
+  int dirs = 0;
+  int picked = 0;
+  time_t started;
+
+  items = (char *)malloc((size_t)size + 1);
+  arr = (bd_item *)calloc(QUARK_ADD_MAX, sizeof(*arr));
+  if(!items || !arr) {
+    free(items);
+    free(arr);
+    return send_json(conn, MHD_HTTP_INTERNAL_SERVER_ERROR,
+                     "{\"ok\":false,\"error\":\"内存不足\"}");
+  }
+  started = time(NULL);
+  boot_trace("baidu add: 收到请求 body=%u 字节", (unsigned)size);
+  if(!form_field(body, size, "items", items, (size_t)size + 1)) {
+    free(items);
+    free(arr);
+    boot_trace("baidu add: 请求里没有 items 字段");
+    return send_json(conn, MHD_HTTP_BAD_REQUEST,
+                     "{\"ok\":false,\"error\":\"没有收到 items 字段\"}");
+  }
+  dest[0] = 0;
+  if(form_field(body, size, "dir", dest, sizeof(dest)) && dest[0] != '/') {
+    dest[0] = 0;
+  }
+  first[0] = 0;
+  bd_session_load(&s);
+  if(!s.valid) {
+    free(items);
+    free(arr);
+    boot_trace("baidu add: 会话无效（未登录）");
+    return send_json(conn, MHD_HTTP_OK,
+                     "{\"ok\":false,\"need_login\":true,"
+                     "\"error\":\"还没有登录百度账号\"}");
+  }
+  cc.out = arr;
+  cc.count = 0;
+  cc.cap = QUARK_ADD_MAX;
+  cc.overflow = 0;
+
+  for(line = strtok(items, "\n"); line; line = strtok(NULL, "\n")) {
+    char *tab = strchr(line, '\t');
+    char *flag = NULL;
+    const char *path = line;
+    const char *name = NULL;
+
+    if(tab) {
+      *tab = 0;
+      name = tab + 1;
+      flag = strchr(tab + 1, '\t');
+      if(flag) {
+        *flag = 0;
+        flag++;
+      }
+    }
+    if(!line[0] || line[0] != '/') {
+      continue;
+    }
+    picked++;
+    if(flag && flag[0] == 'd') {
+      int before = cc.count;
+
+      dirs++;
+      /* The walked root contributes its own name as the first path segment, so
+       * a file directly inside the picked folder still lands under a folder
+       * named after it. */
+      if(bd_walk(&s, path, name, 32, bd_collect_cb, &cc, NULL, err,
+                 sizeof(err))) {
+        failed++;
+        if(!first[0]) {
+          snprintf(first, sizeof(first), "%.100s: %.280s",
+                   name ? name : path, err);
+        }
+        continue;
+      }
+      if(cc.count == before) {
+        failed++;
+        if(!first[0]) {
+          snprintf(first, sizeof(first), "%.180s: 这个目录里没有文件",
+                   name ? name : path);
+        }
+      }
+      continue;
+    }
+    if(cc.count >= cc.cap) {
+      cc.overflow = 1;
+      break;
+    }
+    snprintf(arr[cc.count].path, BD_PATH_MAX, "%s", path);
+    snprintf(arr[cc.count].name, ADD_NAME_MAX, "%s", name ? name : "");
+    cc.count++;
+  }
+  free(items);
+
+  boot_trace("baidu add: 勾选 %d 项（目录 %d 个），展开 %d 个文件，目标 %s",
+             picked, dirs, cc.count, dest[0] ? dest : "(默认)");
+
+  if(cc.overflow) {
+    failed++;
+    if(!first[0]) {
+      snprintf(first, sizeof(first), "一次最多 %d 个文件，请分批加入",
+               QUARK_ADD_MAX);
+    }
+  }
+
+  /* Queued by path, not by a pre-signed link, for the same reason quark queues
+   * by fid: a link minted now is expired by the time the files ahead of it
+   * finish, and a baidu link carries a signature too. */
+  {
+    int i;
+
+    for(i = 0; i < cc.count; i++) {
+      if(dl_add_src(NULL, arr[i].path,
+                    arr[i].name[0] ? arr[i].name : NULL,
+                    dest[0] ? dest : NULL, DL_SRC_BAIDU, err,
+                    sizeof(err)) < 0) {
+        failed++;
+        if(!first[0]) {
+          snprintf(first, sizeof(first), "%.120s: %.250s", arr[i].name, err);
+        }
+        continue;
+      }
+      queued++;
+    }
+  }
+  free(arr);
+  boot_trace("baidu add: 完成 入队 %d 失败 %d 耗时 %ld 秒%s%.160s", queued,
+             failed, (long)(time(NULL) - started),
+             first[0] ? "，首个错误：" : "", first);
+  json_escape(eerr, sizeof(eerr), first);
+  {
+    char eraw[520];
+
+    json_escape(eraw, sizeof(eraw), failed ? bd_last_raw() : "");
+    snprintf(json, sizeof(json),
+             "{\"ok\":true,\"queued\":%d,\"failed\":%d,\"dirs\":%d,"
+             "\"error\":\"%s\",\"raw\":\"%s\"}",
+             queued, failed, dirs, eerr, eraw);
+    return send_json(conn, MHD_HTTP_OK, json);
+  }
+}
+
+static enum MHD_Result
+api_baidu_probe(struct MHD_Connection *conn) {
+  const char *path = path_arg(conn, "path");
+  static bd_session s;
+  char *out;
+  char err[400];
+
+  bd_session_load(&s);
+  if(!s.valid) {
+    return send_json(conn, MHD_HTTP_OK,
+                     "{\"ok\":false,\"need_login\":true,"
+                     "\"error\":\"还没有登录百度账号\"}");
+  }
+  out = (char *)malloc(320u * 1024u);
+  if(!out) {
+    return send_json(conn, MHD_HTTP_INTERNAL_SERVER_ERROR,
+                     "{\"ok\":false,\"error\":\"内存不足\"}");
+  }
+  if(bd_probe(&s, path ? path : "/rest/2.0/xpan/nas?method=uinfo", out,
+              320u * 1024u, err, sizeof(err))) {
+    char eerr[700];
+    char eraw[520];
+
+    json_escape(eerr, sizeof(eerr), err);
+    json_escape(eraw, sizeof(eraw), bd_last_raw());
+    snprintf(out, 320u * 1024u,
+             "{\"ok\":false,\"error\":\"%s\",\"raw\":\"%s\"}", eerr, eraw);
+  }
+  {
+    enum MHD_Result rc = send_json(conn, MHD_HTTP_OK, out);
+
+    free(out);
+    return rc;
+  }
+}
+
 enum MHD_Result
 api_request(struct MHD_Connection *conn, const char *url, const char *method,
             const char *body, size_t size) {
@@ -1823,6 +2239,27 @@ api_request(struct MHD_Connection *conn, const char *url, const char *method,
   }
   if(!strcmp(path, "/api/quark/probe")) {
     return is_get ? api_quark_probe(conn) : api_not_found(conn, path);
+  }
+
+  if(!strcmp(path, "/api/baidu/status")) {
+    return is_get ? api_baidu_status(conn) : api_not_found(conn, path);
+  }
+  if(!strcmp(path, "/api/baidu/login")) {
+    return is_post ? api_baidu_login(conn, body, size)
+                   : api_not_found(conn, path);
+  }
+  if(!strcmp(path, "/api/baidu/logout")) {
+    return api_baidu_logout(conn, method);
+  }
+  if(!strcmp(path, "/api/baidu/list")) {
+    return is_get ? api_baidu_list(conn) : api_not_found(conn, path);
+  }
+  if(!strcmp(path, "/api/baidu/add")) {
+    return is_post ? api_baidu_add(conn, body, size)
+                   : api_not_found(conn, path);
+  }
+  if(!strcmp(path, "/api/baidu/probe")) {
+    return is_get ? api_baidu_probe(conn) : api_not_found(conn, path);
   }
 
   return api_not_found(conn, path);

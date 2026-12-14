@@ -60,6 +60,13 @@ typedef struct {
    * the queue behind several 4 GB downloads is not handed an already-expired
    * signature. Empty for a plain URL pasted into /api/dl/add. */
   char fid[QUARK_FID_MAX];
+  /* The identity a baidu file is queued by, and the reason this field exists
+   * instead of reusing fid: a baidu download is minted from a *path*
+   * ("/我的视频/xxx.mp4"), which is far longer than 48 bytes, and an fs_id -
+   * the other candidate - is a numeric string that would be read back as a
+   * quark fid. Kept next to fid rather than behind a union so a task whose
+   * source is rewritten in place cannot inherit the other drive's identity. */
+  char srcpath[BD_PATH_MAX];
   char dir[300];
   /* A name can now be a relative path ("剧集/第01话.mkv") so the download
    * recreates the folder tree it came from, not a bare file name. */
@@ -441,12 +448,12 @@ save_locked(void) {
     /* A task interrupted by a crash comes back as queued, never as running:
      * nothing is downloading it once the process is gone. */
     state = (t->state == DL_RUNNING) ? DL_QUEUED : t->state;
-    /* Nine fields as of 0.13. The source goes last so a file written by an
-     * older version - eight or seven fields, no source - still parses: the
-     * loader treats a missing ninth field as "infer it", which is exactly what
-     * those versions meant. */
-    fprintf(f, "%d|%d|%lld|%lld|%s|%s|%s|%s|%d\n", t->id, state, t->done,
-            t->total, t->dir, t->name, t->fid, t->url, task_src(t));
+    /* Ten fields as of 0.13: id,state,done,total,dir,name,fid,url,src,srcpath.
+     * The versioned ones go last so a file written by an older version - nine,
+     * eight or seven fields - still parses: the loader treats a missing tenth
+     * field as "no path", which is exactly what those versions meant. */
+    fprintf(f, "%d|%d|%lld|%lld|%s|%s|%s|%s|%d|%s\n", t->id, state, t->done,
+            t->total, t->dir, t->name, t->fid, t->url, task_src(t), t->srcpath);
   }
   if(fclose(f) == 0) {
     rename(tmp, path);
@@ -560,7 +567,7 @@ load_queue(void) {
      * in files written by 0.13 and later. */
     field[0] = p;
     nfields = 1;
-    while(nfields < 9) {
+    while(nfields < 10) {
       char *bar = strchr(p, '|');
 
       if(!bar) {
@@ -597,8 +604,17 @@ load_queue(void) {
 
       t->src = (s >= DL_SRC_DRIVE && s <= DL_SRC_BAIDU) ? s : 0;
     }
-    /* A task that is neither a pasted URL nor a fid is not a download. */
-    if(!t->fid[0] && (!t->url[0] || strncmp(t->url, "http", 4))) {
+    /* The identity a baidu task is minted from. Last field, so a name holding
+     * a '|' survives instead of being cut at it. */
+    if(nfields >= 10) {
+      snprintf(t->srcpath, sizeof(t->srcpath), "%s", field[9]);
+    }
+    /* A task is not a download unless it is one of the three: a pasted URL, a
+     * fid to mint from, or a baidu path to mint from. A baidu task has neither
+     * of the first two - its link does not exist yet - so leaving this check
+     * alone would silently drop the whole baidu queue on every restart. */
+    if(!t->fid[0] && !t->srcpath[0] &&
+       (!t->url[0] || strncmp(t->url, "http", 4))) {
       g_count--;
       continue;
     }
@@ -1161,7 +1177,21 @@ dl_attempt(dl_task *t) {
    * signature (HTTP 412). The link may already hold a value from an earlier
    * attempt or a restart; it is refreshed either way so the signature and the
    * cookie are both current. */
-  if(t->fid[0]) {
+  if(task_src(t) == DL_SRC_BAIDU && t->srcpath[0]) {
+    char fresh[BD_URL_MAX];
+    char qerr[300];
+
+    /* Baidu mints from the path, not an id, and returns a link signed for the
+     * netdisk UA. Nothing is published back here: unlike quark, the download
+     * endpoint does not rotate the session, so the header block set at login
+     * is still current. */
+    if(bd_direct_fresh(t->srcpath, fresh, sizeof(fresh), qerr, sizeof(qerr))) {
+      snprintf(t->err, sizeof(t->err), "换直链失败：%.80s", qerr);
+      close(fd);
+      return -1;
+    }
+    snprintf(t->url, sizeof(t->url), "%s", fresh);
+  } else if(t->fid[0]) {
     char fresh[QUARK_URL_MAX];
     char qerr[300];
 
@@ -1587,6 +1617,22 @@ dl_add_src(const char *url, const char *fid, const char *name, const char *dir,
     src = DL_SRC_LINK;
   }
 
+  /* A baidu file arrives as its path in `fid` - the identity slot holds
+   * whatever the source calls a file. Checked before anything else because a
+   * baidu task with no path can never be minted, and one that got in would sit
+   * in the queue failing at every start with "路径必须以 / 开头". */
+  if(src == DL_SRC_BAIDU) {
+    if(!fid || fid[0] != '/') {
+      snprintf(err, cap, "百度文件必须带以 / 开头的完整路径");
+      return -1;
+    }
+    if(strlen(fid) >= BD_PATH_MAX) {
+      snprintf(err, cap, "路径太长：%u 字节，上限 %d", (unsigned)strlen(fid),
+               BD_PATH_MAX - 1);
+      return -1;
+    }
+  }
+
   /* A fid-queued task has no url up front: the link is minted at download time.
    * A plain pasted link has no fid and must be a full http(s) url. */
   if((!fid || !fid[0]) && (!url || !*url)) {
@@ -1639,7 +1685,9 @@ dl_add_src(const char *url, const char *fid, const char *name, const char *dir,
      * same by url. A fid and a pasted url never collide. The source is part of
      * the identity now: a quark fid and a baidu fs_id are both numeric strings,
      * so matching on the number alone would hand back the wrong task. */
-    if(fid && fid[0]) {
+    if(src == DL_SRC_BAIDU) {
+      same = e->srcpath[0] && !strcmp(e->srcpath, fid);
+    } else if(fid && fid[0]) {
       same = e->fid[0] && !strcmp(e->fid, fid) && task_src(e) == src;
     } else {
       same = !e->fid[0] && task_src(e) == src && !strcmp(e->url, url);
@@ -1674,8 +1722,13 @@ dl_add_src(const char *url, const char *fid, const char *name, const char *dir,
     e->done = 0;
     e->err[0] = 0;
     e->src = src;
-    if(fid && fid[0]) {
+    if(src == DL_SRC_BAIDU) {
+      snprintf(e->srcpath, sizeof(e->srcpath), "%s", fid);
+      e->fid[0] = 0;
+      e->url[0] = 0; /* stale link: it will be re-minted */
+    } else if(fid && fid[0]) {
       snprintf(e->fid, sizeof(e->fid), "%s", fid);
+      e->srcpath[0] = 0;
       e->url[0] = 0; /* stale link: it will be re-minted */
     }
     if(name && *name) {
@@ -1708,7 +1761,9 @@ dl_add_src(const char *url, const char *fid, const char *name, const char *dir,
   t->id = g_next_id++;
   t->state = DL_QUEUED;
   t->src = src;
-  if(fid && fid[0]) {
+  if(src == DL_SRC_BAIDU) {
+    snprintf(t->srcpath, sizeof(t->srcpath), "%s", fid);
+  } else if(fid && fid[0]) {
     snprintf(t->fid, sizeof(t->fid), "%s", fid);
   } else {
     snprintf(t->url, sizeof(t->url), "%s", url);
