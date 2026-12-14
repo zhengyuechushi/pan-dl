@@ -556,15 +556,18 @@ load_queue(void) {
     return;
   }
   while(fgets(line, sizeof(line), f) && g_count < DL_MAX) {
-    char *field[9];
+    /* Ten slots for ten fields: id,state,done,total,dir,name,fid,url,src,path.
+     * The last one takes the remainder of the line, so a file name holding a
+     * '|' survives instead of being cut at it. */
+    char *field[10];
     char *p = line;
     int nfields = 0;
     dl_task *t;
 
     line[strcspn(line, "\r\n")] = 0;
-    /* Split on '|'. Field 8 (the url) may itself be empty for a fid-queued task
-     * whose link is minted at download time; field 9, the source, only exists
-     * in files written by 0.13 and later. */
+    /* Split on '|'. Field 7 is the url and may be empty for a queued task whose
+     * link is minted at download time; field 8, the source, and field 9, the
+     * baidu path, only exist in files this version writes. */
     field[0] = p;
     nfields = 1;
     while(nfields < 10) {

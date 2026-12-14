@@ -153,6 +153,7 @@
     <div class="brand">Quark DL<span class="ver" id="version">—</span></div>
     <button class="nav-item active" data-pane="status"><span class="ic">◈</span>状态</button>
     <button class="nav-item" data-pane="drive"><span class="ic">☁</span>网盘</button>
+    <button class="nav-item" data-pane="baidu"><span class="ic">☁</span>百度</button>
     <button class="nav-item" data-pane="dl"><span class="ic">↓</span>直链下载</button>
     <button class="nav-item" data-pane="log"><span class="ic">≡</span>日志</button>
     <div class="nav-foot">
@@ -285,6 +286,83 @@
           这里的并发只算网盘任务，直链页那份单独设。
         </p>
         <div id="tasks"></div>
+      </div>
+    </section>
+
+    <!-- 百度网盘：与夸克页并列的第三个来源。
+         下载引擎、断点续传、队列、暂停/取消全部共用，只有「登录」和「取直链」
+         这两步是百度自己的。所以这一页只有三张卡：账号、目录、队列。 -->
+    <section class="pane" id="pane-baidu">
+      <div class="card">
+        <h2>百度账号</h2>
+        <div class="row"><span class="k">状态</span><span class="v" id="bStateV">未登录</span></div>
+        <p class="note" style="margin:8px 0 0">
+          百度把官方接口留给了企业开发者，个人申请不下来，所以这里按网页版的方式登录：
+          在电脑上取一次 Cookie 粘进来。BDUSS 通常能管几个月，粘一次能用很久。
+        </p>
+        <label class="field">Cookie —— 至少要有 BDUSS</label>
+        <textarea id="bCookie" placeholder="&#9312; BDUSS=…; STOKEN=…;&#10;&#9313; Cookie: BDUSS=…; STOKEN=…&#10;&#9314; 整块请求头&#10;&#9315; curl 'https://pan.baidu.com/…' -H 'cookie: …'" spellcheck="false"></textarea>
+        <div class="toolbar">
+          <button id="bLogin" class="small">用这段 Cookie 登录</button>
+          <button id="bLogout" class="small">退出登录</button>
+          <span class="muted" id="bCookieMsg"></span>
+        </div>
+        <details class="help">
+          <summary>怎么取这串 Cookie</summary>
+          <p class="note">在电脑浏览器打开 <code>pan.baidu.com</code> 并确认已登录，按 F12，
+          切到 <b>Network</b>，按 F5 刷新一次页面。</p>
+          <p class="note"><b>办法一：</b>在筛选框里打 <code>list</code>，点其中一条发往
+          <code>pan.baidu.com</code> 的请求，右侧 Headers → Request Headers 里找
+          <code>Cookie:</code>，<b>右键 → 复制值</b>。那串有六百多个字符，界面上是折行显示的，
+          手拖容易漏字符；漏了也能登录，但下载会 403。</p>
+          <p class="note"><b>办法二：</b>右键那条请求 → Copy → <b>Copy as cURL (bash)</b>，
+          整段粘到上面，里面的 <code>-H 'cookie: …'</code> 会被自动揪出来。</p>
+          <p class="note">别在控制台用 <code>document.cookie</code> 取：<code>BDUSS</code> 和
+          <code>STOKEN</code> 是 HttpOnly 的，那里根本看不到。</p>
+          <p class="note"><b>这串东西等于整个百度账号的钥匙</b>，不只是网盘：能读文件、改资料。
+          它只存在 <code>/data/quark-dl/baidu-cookie.txt</code>（权限 600），页面上不会明文回显。
+          不想留了就在这里点「退出登录」。</p>
+        </details>
+        <div class="result" id="bRaw" style="display:none"></div>
+      </div>
+
+      <div class="card">
+        <h2>百度网盘</h2>
+        <div class="crumb" id="bCrumb"></div>
+        <div id="bList"><p class="note" style="margin:0">登录后这里会列出根目录。</p></div>
+        <div class="toolbar">
+          <button id="bAdd">加入下载队列</button>
+          <span class="muted" id="bSel">已选 0 项</span>
+        </div>
+        <p class="note" id="bAddMsg" style="display:none"></p>
+        <p class="note">
+          勾目录会递归整个文件夹（最多 2000 个文件）。这个页面只读网盘，不会移动、改名或删除任何东西。
+          保存位置与网盘页共用同一个。
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>百度下载队列</h2>
+        <div class="toolbar">
+          <button id="clear3" class="small">清掉已完成</button>
+          <!-- 批量操作只作用于百度这一半（?src=baidu）：在别的页按「全部暂停」
+               不该把百度这批也冻住。 -->
+          <button id="pauseAll3" class="small">全部暂停</button>
+          <button id="cancelAll3" class="small danger">全部取消</button>
+          <span class="muted" id="bulkState3"></span>
+          <!-- 百度源默认 1 个并发：十几个分片叠两个文件，就是几十条连接打同一个
+               账号，这是风控雷达上的标准特征。这里能改，但默认值保守。 -->
+          <span class="muted">并发</span>
+          <select id="limitSel3" class="small">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+          </select>
+          <span class="muted" id="limitState3"></span>
+        </div>
+        <p class="note" id="q3Info"></p>
+        <div id="tasks3"></div>
       </div>
     </section>
 
@@ -714,8 +792,8 @@
    * 取消会删掉未完成的 .part，是真删除，所以要走两段：第一下只把按钮变成
    * 「再点一次确认」，4 秒内没有第二下就自己退回原状。不用 confirm() —— 控制台
    * 浏览器上是阻塞模态，弹出时正好挡住进度。 */
-  var bulkMode = { drive: 'idle', link: 'idle' };
-  var bulkArmed = { drive: 0, link: 0 };
+  var bulkMode = { drive: 'idle', link: 'idle', baidu: 'idle' };
+  var bulkArmed = { drive: 0, link: 0, baidu: 0 };
 
   function syncBulk(src, pauseBtn, cancelBtn, list) {
     var running = 0, paused = 0, live = 0, i, s;
@@ -790,25 +868,39 @@
       if (limLink && el('limitSel2').value !== String(limLink)) {
         el('limitSel2').value = String(limLink);
       }
+      var limBaidu = data.limit_baidu || 0;
+      if (limBaidu && el('limitSel3').value !== String(limBaidu)) {
+        el('limitSel3').value = String(limBaidu);
+      }
       var all = data.tasks || [];
-      var drive = [], link = [], running = 0;
+      var drive = [], link = [], baidu = [], running = 0;
       for (var i = 0; i < all.length; i++) {
         if (all[i].src === 'link') {
           link.push(all[i]);
           if (all[i].state === 'running') { running++; }
+        } else if (all[i].src === 'baidu') {
+          /* 三个来源共用一份队列，靠 src 分成三个视图。少了这一支，百度任务会
+           * 落进网盘那份列表里，看起来像是夸克下的。 */
+          baidu.push(all[i]);
         } else {
           drive.push(all[i]);
         }
       }
       renderQueue(el('tasks'), drive, '还没有网盘任务。');
       renderQueue(el('tasks2'), link, '还没有直链任务。');
+      renderQueue(el('tasks3'), baidu, '还没有百度任务。');
       /* 按钮的文案和可用状态跟着本页列表走：全都完了就变灰，全停了就变「继续」。 */
       syncBulk('drive', el('pauseAll'), el('cancelAll'), drive);
       syncBulk('link', el('pauseAll2'), el('cancelAll2'), link);
+      syncBulk('baidu', el('pauseAll3'), el('cancelAll3'), baidu);
       /* 这一页的并发是独立的一份，所以「等待中」只可能是本页的槽位占满了，
        * 不会出现「别的页面在跑，这里干等」那种看起来像卡死的情况。 */
       text('q2Info', '本页 ' + link.length + ' 个任务，' + running + ' 个下载中，并发上限 ' +
         limLink + ' 个（本页单独设置）');
+      /* 百度的并发默认是 1：十几个分片叠两个文件就是几十条连接打同一个账号，
+       * 这是风控最敏感的特征，所以这里把话说清楚。 */
+      text('q3Info', '本页 ' + baidu.length + ' 个任务，并发上限 ' + limBaidu +
+        ' 个（百度源建议保持 1，开大更容易被判成第三方客户端）');
     });
   }
 
@@ -1384,6 +1476,298 @@
     b.textContent = logOld ? '当前这份（boot.log）' : '上一份（boot.log.old）';
     pollLog();
   };
+
+  /* ----- 百度网盘 ----- */
+
+  /* 目录栈存的是完整路径，不是 id：百度取链接口认路径，路径本身就是它的身份。
+   * 根是 "/"。 */
+  var bPath = [{ path: '/', name: '根目录' }];
+  /* 勾选和夸克页一样记住「在哪一层勾的」，换目录就作废。 */
+  var bSel = {};
+
+  function bCurPath() {
+    return bPath[bPath.length - 1].path;
+  }
+
+  /* 只认当前这一层的勾选，理由同 qCurSel：看不见的旧勾选会被当成用户还想下
+   * 那个文件夹，最后一次性提交出去。 */
+  function bCurSel() {
+    var out = [], k;
+    for (k in bSel) {
+      if (bSel.hasOwnProperty(k) && bSel[k].pdir === bCurPath()) out.push(k);
+    }
+    return out;
+  }
+
+  function bSetSel() {
+    var n = bCurSel().length;
+    var box = el('bSel');
+    box.textContent = '已选 ' + n + ' 项';
+    box.style.color = n ? '#7aa2ff' : '';
+  }
+
+  function baMsg(s, tone) {
+    var box = el('bAddMsg');
+    box.textContent = s || '';
+    box.style.display = s ? 'block' : 'none';
+    box.style.color = (tone === 'bad') ? '#f87171' : (tone === 'ok' ? '#4ade80' : '');
+  }
+
+  function bShowRaw(s) {
+    var box = el('bRaw');
+    if (!s) { box.style.display = 'none'; box.textContent = ''; return; }
+    box.style.display = 'block';
+    box.textContent = s;
+  }
+
+  function bCrumb() {
+    var box = el('bCrumb');
+    box.textContent = '';
+    for (var i = 0; i < bPath.length; i++) {
+      if (i) box.appendChild(document.createTextNode(' / '));
+      (function (idx) {
+        var a = document.createElement('a');
+        a.textContent = bPath[idx].name;
+        a.onclick = function () {
+          bPath = bPath.slice(0, idx + 1);
+          bLoad();
+        };
+        box.appendChild(a);
+      })(i);
+    }
+  }
+
+  function bStatus() {
+    json('GET', '/api/baidu/status', null, function (err, d) {
+      if (err) { text('bStateV', '读不到状态：' + err.message); return; }
+      if (!d.logged_in) { text('bStateV', '未登录'); return; }
+      var s = d.nickname ? ('已登录：' + d.nickname) : '已登录';
+      if (d.total_bytes) {
+        s += '（已用 ' + fmtSize(d.used_bytes) + ' / ' + fmtSize(d.total_bytes) + '）';
+      }
+      text('bStateV', s);
+    });
+  }
+
+  function bRender(d) {
+    var box = el('bList');
+    box.textContent = '';
+    if (!d.entries || !d.entries.length) {
+      var p = document.createElement('p');
+      p.className = 'note';
+      p.style.margin = '0';
+      p.textContent = '这个目录是空的。';
+      box.appendChild(p);
+      return;
+    }
+    for (var i = 0; i < d.entries.length; i++) {
+      (function (e) {
+        var row = document.createElement('div');
+        row.className = 'qitem' + (bSel[e.path] ? ' on' : '');
+
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = !!bSel[e.path];
+        cb.onchange = function () {
+          if (cb.checked) {
+            bSel[e.path] = { name: e.name, dir: e.dir, pdir: bCurPath() };
+          } else {
+            delete bSel[e.path];
+          }
+          row.className = 'qitem' + (cb.checked ? ' on' : '');
+          bSetSel();
+        };
+        row.appendChild(cb);
+
+        /* 一行只做一件事：整行是「勾选」，进目录另有右边的「进入」。同一个行两套
+         * 手势，手指偏十来个像素就从「勾它」变成「进去」，而勾已经落在上一层里。 */
+        var go = null;
+        var nm = document.createElement('span');
+        nm.className = e.dir ? 'qn dir' : 'qn';
+        nm.textContent = e.name;
+        row.appendChild(nm);
+
+        row.onclick = function (ev) {
+          var t = (ev && ev.target) || (window.event && window.event.srcElement);
+          if (t === cb) return;
+          if (go && t === go) return;
+          cb.checked = !cb.checked;
+          if (cb.onchange) cb.onchange();
+        };
+
+        var meta = document.createElement('span');
+        meta.className = 'qd';
+        meta.textContent = e.dir ? '' : fmtSize(e.size);
+        row.appendChild(meta);
+
+        if (e.dir) {
+          go = document.createElement('button');
+          go.className = 'go';
+          go.textContent = '进入';
+          go.onclick = function (ev) {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            bPath.push({ path: e.path, name: e.name });
+            bLoad();
+            return false;
+          };
+          row.appendChild(go);
+        }
+
+        box.appendChild(row);
+      })(d.entries[i]);
+    }
+  }
+
+  function bLoad() {
+    bSel = {};
+    bSetSel();
+    bCrumb();
+    baMsg('正在读目录…');
+    json('GET', '/api/baidu/list?path=' + encodeURIComponent(bCurPath()), null,
+      function (err, d) {
+        baMsg('');
+        if (err) { baMsg('列目录失败：' + err.message, 'bad'); return; }
+        if (!d.ok) {
+          if (d.need_login) { text('bStateV', '未登录'); }
+          /* 原始响应也一并显示：百度这套接口没有文档，字段名是照着别人的实现
+           * 推出来的，空列表和错字段名在屏幕上长得一样。 */
+          baMsg(d.error || '列目录失败', 'bad');
+          bShowRaw(d.raw || '');
+          return;
+        }
+        bShowRaw('');
+        bRender(d);
+      }, 60000);
+  }
+
+  el('bLogin').onclick = function () {
+    var btn = el('bLogin');
+    var cookie = el('bCookie').value.trim();
+    if (!cookie) { text('bCookieMsg', '先把 cookie 粘进来'); return; }
+    if (cookie.indexOf('=') < 0) {
+      text('bCookieMsg', '这段里没有 a=b 这样的键值对，粘的不是 cookie');
+      return;
+    }
+    btn.disabled = true;
+    text('bCookieMsg', '正在向百度验证…');
+    json('POST', '/api/baidu/login', 'cookie=' + encodeURIComponent(cookie),
+      function (err, d) {
+        btn.disabled = false;
+        if (err) { text('bCookieMsg', '失败：' + err.message); return; }
+        if (!d.ok) {
+          text('bCookieMsg', '没登上：' + (d.error || ''));
+          bShowRaw(d.raw || '');
+          if (d.saved) { text('bStateV', 'cookie 已存下，但还没验证通过'); }
+          return;
+        }
+        bShowRaw('');
+        el('bCookie').value = '';
+        text('bCookieMsg', '已登录（' + (d.count || 0) + ' 个 cookie：' +
+          (d.keys || '') + '）');
+        bStatus();
+        bLoad();
+        pollQueue();
+      }, 60000);
+  };
+
+  el('bLogout').onclick = function () {
+    var btn = el('bLogout');
+    btn.disabled = true;
+    json('POST', '/api/baidu/logout', '', function (err) {
+      btn.disabled = false;
+      /* 退出后这一页立刻回到未登录的样子：留着上一次的目录会让人以为还连着，
+       * 点进去只得到一句"还没有登录"。 */
+      text('bCookieMsg', err ? ('退出失败：' + err.message) : '已退出');
+      text('bStateV', '未登录');
+      bPath = [{ path: '/', name: '根目录' }];
+      bSel = {};
+      bSetSel();
+      bCrumb();
+      el('bList').textContent = '';
+      var p = document.createElement('p');
+      p.className = 'note';
+      p.style.margin = '0';
+      p.textContent = '登录后这里会列出根目录。';
+      el('bList').appendChild(p);
+      bShowRaw('');
+      baMsg('');
+      pollQueue();
+    });
+  };
+
+  el('bAdd').onclick = function () {
+    var lines = [], keys = bCurSel(), n = keys.length, k, i;
+    if (!n) { baMsg('先在上面勾选文件或目录（点整行）', 'bad'); return; }
+    for (i = 0; i < n; i++) {
+      k = keys[i];
+      /* Tab-separated, same shape as the quark pane: a path may contain pipes,
+       * brackets and anything else a file name is allowed to contain. */
+      lines.push(k + '\t' + bSel[k].name + '\t' + (bSel[k].dir ? 'd' : 'f'));
+    }
+    var btn = el('bAdd');
+    var label = btn.textContent;
+    var t0 = Date.now();
+
+    btn.disabled = true;
+    addBusy = true;
+    baMsg('正在加入队列…（已选 ' + n + ' 项，目录越大越慢，页面别关）');
+
+    /* A silent spinner looks exactly like a dead button, and a folder of a
+     * thousand baidu files is one listing round trip per subdirectory. */
+    btn.textContent = '处理中 0 秒';
+    var tick = setInterval(function () {
+      btn.textContent = '处理中 ' + Math.floor((Date.now() - t0) / 1000) + ' 秒';
+    }, 1000);
+
+    function done() {
+      clearInterval(tick);
+      btn.textContent = label;
+      btn.disabled = false;
+      addBusy = false;
+    }
+
+    json('POST', '/api/baidu/add',
+      'items=' + encodeURIComponent(lines.join('\n')),
+      function (err, d) {
+        done();
+        var secs = Math.floor((Date.now() - t0) / 1000);
+
+        if (err) {
+          baMsg('加入失败（用时 ' + secs + ' 秒）：' + err.message, 'bad');
+          pollQueue();
+          return;
+        }
+        /* 入队的是路径，链接等到真开始下载才换，所以"排队"和"能下"是两件事：
+         * 失败信息必须原样带出来，否则用户只看到入队 0 个却不知道为什么。 */
+        var s = '已加入 ' + (d.queued || 0) + ' 个';
+        if (d.dirs) { s += '（其中 ' + d.dirs + ' 个目录展开）'; }
+        if (d.failed) { s += '，失败 ' + d.failed + ' 个：' + (d.error || ''); }
+        s += ' · 用时 ' + secs + ' 秒';
+        baMsg(s, d.failed ? 'bad' : 'ok');
+        if (d.raw) { bShowRaw(d.raw); }
+        if (d.queued) {
+          bSel = {};
+          bSetSel();
+          bRender({ entries: [] });
+          bLoad();
+        }
+        pollQueue();
+      }, 600000);
+  };
+
+  el('clear3').onclick = function () { clearDone('bulkState3', 'baidu'); };
+  el('limitSel3').onchange = function () {
+    var n = parseInt(el('limitSel3').value, 10) || 1;
+    json('POST', '/api/settings', 'src=baidu&limit=' + n, function (err, d) {
+      if (err) { text('limitState3', '并发没保存：' + err.message); return; }
+      text('limitState3', '并发数已设为 ' + d.limit_baidu);
+      pollQueue();
+    });
+  };
+  bindBulk('baidu', 'pauseAll3', 'cancelAll3', 'bulkState3');
+
+  bStatus();
+  bLoad();
 
   pollDiag();
   pollQueue();

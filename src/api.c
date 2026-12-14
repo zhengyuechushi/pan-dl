@@ -922,8 +922,12 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
     if(form_field(body, size, "limit", limit, sizeof(limit)) && limit[0]) {
       int which = DL_SRC_DRIVE;
 
-      if(form_field(body, size, "src", src, sizeof(src)) && !strcmp(src, "link")) {
-        which = DL_SRC_LINK;
+      if(form_field(body, size, "src", src, sizeof(src))) {
+        if(!strcmp(src, "link")) {
+          which = DL_SRC_LINK;
+        } else if(!strcmp(src, "baidu")) {
+          which = DL_SRC_BAIDU;
+        }
       }
       dl_set_limit(which, atoi(limit));
       touched = 1;
@@ -936,9 +940,9 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
   json_escape(safe, sizeof(safe), dl_default_dir());
   snprintf(reply, sizeof(reply),
            "{\"ok\":true,\"dir\":\"%s\",\"limit_drive\":%d,\"limit_link\":%d,"
-           "\"tasks\":%d,\"running\":%d}",
-           safe, dl_limit(DL_SRC_DRIVE), dl_limit(DL_SRC_LINK), dl_count(),
-           dl_running(DL_SRC_ALL));
+           "\"limit_baidu\":%d,\"tasks\":%d,\"running\":%d}",
+           safe, dl_limit(DL_SRC_DRIVE), dl_limit(DL_SRC_LINK),
+           dl_limit(DL_SRC_BAIDU), dl_count(), dl_running(DL_SRC_ALL));
   return send_json(conn, MHD_HTTP_OK, reply);
 }
 
