@@ -883,6 +883,13 @@ typedef struct seg_pool {
   unsigned char *bits;
   int nbits;
   int complete;         /* ranges marked done in bits */
+  /* Bytes written into a range that is not finished yet, per range. The bit
+   * alone says "this range is whole"; a range that was halfway through when the
+   * user paused has no bit and, without this, no record either - so the next
+   * attempt re-fetched it from its start. That is the other half of why 继续
+   * behaved like a restart: with eight ranges in flight and 32 MiB each, a
+   * short pause completed none of them, and every byte went. */
+  long long *part;
   long long total;
   char mapfile[1024];
 } seg_pool;
@@ -914,7 +921,8 @@ map_path(char *out, size_t cap, const dl_task *t) {
 }
 
 static void
-map_save(const char *path, long long total, const unsigned char *bits, int n) {
+map_save(const char *path, long long total, const unsigned char *bits,
+         const long long *part, int n) {
   char tmp[1100];
   FILE *f;
   int i;
@@ -927,11 +935,16 @@ map_save(const char *path, long long total, const unsigned char *bits, int n) {
   if(!f) {
     return;
   }
-  fprintf(f, "PanDLMAP 1\n%lld %d\n", total, n);
+  fprintf(f, "PanDLMAP 2\n%lld %d\n", total, n);
   for(i = 0; i < (n + 7) / 8; i++) {
     fprintf(f, "%02x", bits[i]);
   }
   fprintf(f, "\n");
+  /* One offset per range: how far into it the bytes really reached. Written for
+   * every range, finished or not, so the map parses as one predictable shape. */
+  for(i = 0; i < n; i++) {
+    fprintf(f, "%lld%s", part ? part[i] : 0LL, i + 1 < n ? " " : "\n");
+  }
   /* Flushed and synced before the rename: a map that promises a range the disk
    * does not hold would make a later resume skip real bytes. */
   (void)fflush(f);
@@ -944,13 +957,16 @@ map_save(const char *path, long long total, const unsigned char *bits, int n) {
 
 /* Number of complete ranges, or -1 when there is no map this run can trust.
  * `disk` is the .part's length as found before preallocation: a map that claims
- * bytes past it describes a file that is no longer there, and is discarded. */
+ * bytes past it describes a file that is no longer there, and is discarded.
+ * `part` receives the byte offset reached inside each unfinished range; a map
+ * written before this existed (version 1) simply has none. */
 static int
 map_load(const char *path, long long total, long long disk,
-         unsigned char *bits, int n) {
+         unsigned char *bits, long long *part, int n) {
   char line[160];
   long long mt = 0;
   int mn = 0;
+  int ver = 1;
   int i;
   int complete = 0;
   int hi = -1;
@@ -961,15 +977,21 @@ map_load(const char *path, long long total, long long disk,
   if(!path[0]) {
     return -1;
   }
+  for(i = 0; i < n; i++) {
+    part[i] = 0;
+  }
   f = fopen(path, "r");
   if(!f) {
     return -1;
   }
-  if(!fgets(line, sizeof(line), f) || strncmp(line, "PanDLMAP 1", 10) ||
-     fscanf(f, "%lld %d", &mt, &mn) != 2 || mt != total || mn != n) {
+  if(!fgets(line, sizeof(line), f) || strncmp(line, "PanDLMAP ", 9) ||
+     (line[9] != '1' && line[9] != '2') || fscanf(f, "%lld %d", &mt, &mn) != 2 ||
+     mt != total || mn != n) {
     fclose(f);
     return -1;
   }
+  ver = line[9] - '0';
+  (void)fgetc(f); /* the newline that ends the header */
   while((c = fgetc(f)) != EOF && idx < (n + 7) / 8) {
     int d;
 
@@ -989,6 +1011,22 @@ map_load(const char *path, long long total, long long disk,
       hi = -1;
     }
   }
+  if(ver >= 2) {
+    for(i = 0; i < n; i++) {
+      long long v = 0;
+
+      if(fscanf(f, "%lld", &v) != 1) {
+        break;
+      }
+      if(v < 0) {
+        v = 0;
+      }
+      if(v > SEG_BYTES) {
+        v = SEG_BYTES;
+      }
+      part[i] = v;
+    }
+  }
   fclose(f);
   for(i = 0; i < n; i++) {
     if(bits[i >> 3] & (1u << (i & 7))) {
@@ -999,6 +1037,9 @@ map_load(const char *path, long long total, long long disk,
       }
       if(e > disk) {
         memset(bits, 0, (size_t)((n + 7) / 8));
+        for(idx = 0; idx < n; idx++) {
+          part[idx] = 0;
+        }
         return -1;
       }
       complete++;
@@ -1028,17 +1069,32 @@ seg_worker(void *arg) {
       sleep((unsigned)(1u << (unsigned)(attempt - 1)));
     }
   }
+  /* The bytes have to reach the disk before the map claims them. A bit that
+   * outlives a power cut while its four megabytes do not is a file with a hole
+   * in the middle that every later run believes is complete - silent corruption
+   * instead of a re-download. One fsync per finished range is affordable now
+   * that a range is 4 MB; it was the reason this could not be done at 32. */
+  if(st->rc == 0 && r->idx >= 0 && r->idx < pool->nbits &&
+     r->offset == r->end - r->begin + 1) {
+    (void)fsync(r->fd);
+  }
   pthread_mutex_lock(&pool->lock);
   if(st->rc == 0 && r->idx >= 0 && r->idx < pool->nbits &&
      r->offset == r->end - r->begin + 1 &&
      !(pool->bits[r->idx >> 3] & (1u << (r->idx & 7)))) {
-    /* One bit, written per range rather than once at the end: the map is the
-     * only record of what the preallocated .part really contains, and losing it
-     * to a power cut is the same as losing the download. A kilobyte of write
-     * against a 32 MB range is not a cost worth optimising. */
     pool->bits[r->idx >> 3] |= (unsigned char)(1u << (r->idx & 7));
+    pool->part[r->idx] = 0;
     pool->complete++;
-    map_save(pool->mapfile, pool->total, pool->bits, pool->nbits);
+    map_save(pool->mapfile, pool->total, pool->bits, pool->part, pool->nbits);
+  }
+  /* A range that stopped halfway keeps its offset here; it is folded into the
+   * saved map at the stop, once the data behind it has been synced. The offset
+   * is cumulative within the range: this attempt may have started mid-range.
+   * Recorded whether the range failed, was cancelled, or came back 416 - in
+   * every case the bytes below that offset are real. */
+  if(r->idx >= 0 && r->idx < pool->nbits &&
+     !(pool->bits[r->idx >> 3] & (1u << (r->idx & 7)))) {
+    pool->part[r->idx] = (r->begin - (long long)r->idx * SEG_BYTES) + r->offset;
   }
   pool->in_flight--;
   st->done = 1;
@@ -1063,7 +1119,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
   int next = 0;
   int result = 0;
   long long done_bytes = 0;
-  long long keep = 0;
+  long long part_bytes = 0;
   int i;
   seg_pool pool;
   seg_thread *st;
@@ -1099,13 +1155,16 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
   pool.total = total;
   pool.nbits = n;
   pool.bits = (unsigned char *)calloc((size_t)((n + 7) / 8), 1);
-  if(!pool.bits) {
+  pool.part = (long long *)calloc((size_t)n, sizeof(long long));
+  if(!pool.bits || !pool.part) {
+    free(pool.bits);
+    free(pool.part);
     free(st);
     snprintf(t->err, sizeof(t->err), "内存不足");
     return -3;
   }
   map_path(pool.mapfile, sizeof(pool.mapfile), t);
-  pool.complete = map_load(pool.mapfile, total, disk, pool.bits, n);
+  pool.complete = map_load(pool.mapfile, total, disk, pool.bits, pool.part, n);
   if(pool.complete < 0) {
     /* No map, or one this run cannot trust. The only thing still known to be
      * real is a contiguous run from byte 0: that is what a single-connection
@@ -1134,20 +1193,30 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
     }
   }
   for(i = 0; i < n; i++) {
-    if(pool.bits[i >> 3] & (1u << (i & 7))) {
-      long long b = (long long)i * SEG_BYTES;
-      long long e = b + SEG_BYTES;
+    long long b = (long long)i * SEG_BYTES;
+    long long e = b + SEG_BYTES;
+    long long got;
 
-      if(e > total) {
-        e = total;
-      }
+    if(e > total) {
+      e = total;
+    }
+    if(pool.bits[i >> 3] & (1u << (i & 7))) {
       done_bytes += e - b;
+    } else {
+      got = pool.part[i];
+      if(got > e - b) {
+        got = e - b;
+      }
+      if(got > 0) {
+        part_bytes += got;
+      }
     }
   }
+  done_bytes += part_bytes;
   t->done = done_bytes;
-  boot_trace("下载 %s：分片 %d 片（每片 %lld 字节），已完成 %d 片 / %lld 字节，登录头=%s",
-             t->name, n, SEG_BYTES, pool.complete, done_bytes,
-             ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
+  boot_trace("下载 %s：分片 %d 片（每片 %lld 字节），已完成 %d 片 / %lld 字节（另有 %lld 字节留在未完成的片里），登录头=%s",
+             t->name, n, SEG_BYTES, pool.complete, done_bytes - part_bytes,
+             part_bytes, ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
   /* Launch only the missing ranges, at most seg_conns() in flight. The slot
    * wait is per candidate, so a file whose map is already full costs nothing. */
@@ -1173,10 +1242,25 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
     }
     pthread_mutex_unlock(&pool.lock);
 
-    begin = (long long)next * SEG_BYTES;
-    end = begin + SEG_BYTES - 1;
+    /* A range that a previous stop left half-written resumes at the byte it
+     * reached, not at its start. This is the difference between a pause costing
+     * the bytes still in flight and a pause costing the whole file. */
+    begin = (long long)next * SEG_BYTES + pool.part[next];
+    end = (long long)next * SEG_BYTES + SEG_BYTES - 1;
     if(end >= total) {
       end = total - 1;
+    }
+    if(begin > end) {
+      /* Already whole but the bit was lost; adopt it instead of asking for an
+       * empty range, which some CDNs answer 416. Locked because the bits of
+       * this byte are shared with the worker of an adjacent range. */
+      pthread_mutex_lock(&pool.lock);
+      pool.bits[next >> 3] |= (unsigned char)(1u << (next & 7));
+      pool.part[next] = 0;
+      pool.complete++;
+      pthread_mutex_unlock(&pool.lock);
+      next++;
+      continue;
     }
     s = &st[next];
     memset(s, 0, sizeof(*s));
@@ -1236,11 +1320,12 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
    * trust - not the length (preallocated) and not the prefix (ranges land out
    * of order, and range zero is often the last one to write). */
   done_bytes = 0;
-  keep = 0;
+  part_bytes = 0;
   pool.complete = 0;
   for(i = 0; i < n; i++) {
     long long b = (long long)i * SEG_BYTES;
     long long e = b + SEG_BYTES;
+    long long got;
 
     if(e > total) {
       e = total;
@@ -1248,9 +1333,17 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
     if(pool.bits[i >> 3] & (1u << (i & 7))) {
       pool.complete++;
       done_bytes += e - b;
-      keep = e;
+    } else {
+      got = pool.part[i];
+      if(got > e - b) {
+        got = e - b;
+      }
+      if(got > 0) {
+        part_bytes += got;
+      }
     }
   }
+  done_bytes += part_bytes;
   t->done = done_bytes;
 
   if(pool.complete == n) {
@@ -1265,18 +1358,23 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
     result = -1;
   }
   if(result != 0) {
-    /* Hand back the space above the last complete range and keep everything
-     * below it. A range's bytes are addressed by its offset, so dropping the
-     * tail costs nothing that a resume could have used. */
-    if(ftruncate(fd, (off_t)keep) != 0) {
-      boot_trace("下载 %s：.part 截到 %lld 字节失败：%s", t->name, keep,
-                 strerror(errno));
+    /* Nothing is truncated and nothing is thrown away. An earlier version cut
+     * the .part back to the end of the last finished range, which sounds
+     * harmless and is the reason 继续 restarted: when a stop lands before the
+     * first range is whole - eight connections sharing a slow link, which is
+     * the normal case - the last finished range is the zeroth, and the cut is
+     * to zero bytes. The bytes of an unfinished range are addressed by its own
+     * offset, so keeping them costs nothing but the space that was already
+     * preallocated. */
+    if(fsync(fd) != 0) {
+      boot_trace("下载 %s：.part 落盘失败：%s", t->name, strerror(errno));
     }
-    map_save(pool.mapfile, total, pool.bits, n);
-    boot_trace("下载 %s：未完成（rc=%d），%d/%d 片已完成，保留 %lld/%lld 字节",
-               t->name, result, pool.complete, n, keep, total);
+    map_save(pool.mapfile, total, pool.bits, pool.part, n);
+    boot_trace("下载 %s：未完成（rc=%d），%d/%d 片已完成，保留 %lld/%lld 字节（其中 %lld 在未完成的片里）",
+               t->name, result, pool.complete, n, done_bytes, total, part_bytes);
   }
 
+  free(pool.part);
   free(pool.bits);
   free(st);
   pthread_cond_destroy(&pool.cond);

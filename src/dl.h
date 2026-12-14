@@ -36,10 +36,19 @@
 
 /* Multi-connection segmented download. A Quark CDN throttles a single
  * connection, so one big file crawled at ~100 KB/s while the working exFAT
- * build, which fetches 32 MiB ranges over 8 parallel connections, saturates
- * the link. A file this size or larger is split into SEG_BYTES ranges fetched
- * SEG_CONNS at a time; anything smaller stays on the single-connection path. */
-#define SEG_BYTES (32LL * 1024 * 1024)  /* bytes per range */
+ * build, which fetches ranges over 8 parallel connections, saturates the link.
+ * A file this size or larger is split into SEG_BYTES ranges fetched SEG_CONNS
+ * at a time; anything smaller stays on the single-connection path.
+ *
+ * 4 MiB, not 32: the console stayed at 32 because a range that is not finished
+ * is a range whose bytes a pause cannot claim, and eight connections sharing a
+ * slow link spend a very long time with all eight halfway through a 32 MiB
+ * range. A pause then saves nothing at all - measured on a 448 MB file: 0 of 14
+ * ranges in 17 seconds, which is why 继续 restarted from zero no matter how the
+ * progress was recorded. At 4 MiB a range lands in a few seconds, so a stop
+ * always has something to keep, and a stop that costs at most four in-flight
+ * ranges costs 16 MB instead of 256 MB. */
+#define SEG_BYTES (4LL * 1024 * 1024)   /* bytes per range */
 #define SEG_CONNS 8                     /* parallel connections per file */
 #define SEG_MIN_BYTES (2 * SEG_BYTES)   /* split only above this */
 

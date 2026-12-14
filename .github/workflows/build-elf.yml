@@ -410,24 +410,35 @@ jobs:
       # 它是 ftruncate 预分配到整份大小的；后者是把"连续前缀"当续传点——八条连接
       # 乱序回写，0 号分片没写就等于什么都没有，真机上两个源都栽在这上面。
       # 现在只有一张分片位图说得清"哪些片是真的"，位图落在 .part 旁边。
+      # 真机日志再补一刀：448 MB 的文件 17 秒里 0 片完成——32 MB 的片、八条连接
+      # 同时只走了三分之一，整片才置位的规则于是什么都没保住。位图之外还要记
+      # "片内写到了第几字节"，片也缩到 4 MB。
       - name: Resume does not restart and does not finish a hollow file
         run: |
           set -e
           python3 - <<'PY'
           import io
-          dl = io.open('src/dl.c', encoding='utf-8').read()
+          dl  = io.open('src/dl.c', encoding='utf-8').read()
+          dlh = io.open('src/dl.h', encoding='utf-8').read()
           # 续传点来自位图，不来自长度，也不来自前缀。
           assert 'seg_prefix' not in dl, 'the contiguous-prefix rule is back'
-          assert 'PanDLMAP 1' in dl and 'map_save(' in dl and 'map_load(' in dl, \
+          assert 'PanDLMAP 2' in dl and 'map_save(' in dl and 'map_load(' in dl, \
               'nothing records which ranges are really on disk'
-          assert 'map_load(pool.mapfile, total, disk, pool.bits, n)' in dl, \
+          assert 'map_load(pool.mapfile, total, disk, pool.bits, pool.part, n)' in dl, \
               'the resume point is not read from the range map'
+          assert 'begin = (long long)next * SEG_BYTES + pool.part[next]' in dl, \
+              'a half-written range is fetched again from its start'
+          assert 'map_save(pool.mapfile, total, pool.bits, pool.part, n)' in dl, \
+              'the byte offset inside an unfinished range is never saved'
+          # 不该再按"最后一个完成片的末尾"截断：0 片完成时那就是 0 字节。
+          assert 'ftruncate(fd, (off_t)keep)' not in dl, \
+              'the .part is cut back to the last complete range again'
+          assert 'SEG_BYTES (4LL * 1024 * 1024)' in dlh, \
+              'ranges are large enough that a short pause completes none of them'
           assert 'r->offset == r->end - r->begin + 1' in dl, \
               'a range is marked complete without proving its span'
           assert 'if(pool.complete == n)' in dl, \
               'the file can be declared finished with ranges still missing'
-          assert 'ftruncate(fd, (off_t)keep)' in dl, \
-              'an unfinished .part keeps the space above its last complete range'
           # 单连接那条路仍然不能用 EOF 当续传点。
           assert 'if(t->total > 0 && have >= t->total)' in dl, \
               'a .part as large as the file is resumed at EOF again'
