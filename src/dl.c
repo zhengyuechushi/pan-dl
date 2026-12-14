@@ -1574,9 +1574,10 @@ dl_attempt(dl_task *t) {
    * one whose ranges the server will no longer serve. Its bytes cannot be told
    * apart from holes here, and resuming at its end is what once turned 继续 into
    * an instant 完成, so this path starts over and says so. */
-  if(total > 0 && have >= total) {
+  /* `total` was scoped to the probe above; the task carries the same number. */
+  if(t->total > 0 && have >= t->total) {
     boot_trace("下载 %s：.part 有 %lld 字节，文件 %lld 字节，按预分配重置",
-               t->name, have, total);
+               t->name, have, t->total);
     if(ftruncate(fd, 0) != 0) {
       snprintf(t->err, sizeof(t->err), "重置 .part 失败: %s", strerror(errno));
       close(fd);

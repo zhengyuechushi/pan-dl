@@ -429,7 +429,7 @@ jobs:
           assert 'ftruncate(fd, (off_t)keep)' in dl, \
               'an unfinished .part keeps the space above its last complete range'
           # 单连接那条路仍然不能用 EOF 当续传点。
-          assert 'if(total > 0 && have >= total)' in dl, \
+          assert 'if(t->total > 0 && have >= t->total)' in dl, \
               'a .part as large as the file is resumed at EOF again'
           assert 'finish_file(dl_task *t, const char *part, const char *final)' in dl, \
               'rename is not guarded by a length check'
