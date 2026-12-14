@@ -353,9 +353,17 @@ bd_set_cookie(const char *raw, bd_session *s, char *err, size_t cap) {
    * catches a quark cookie pasted into the wrong pane - it would otherwise be
    * stored happily and fail every request with a 403 about nothing. */
   if(!strstr(clean, "BDUSS=")) {
+    /* Name what was recognised. "No BDUSS" alone is the sentence that had a
+     * user staring at a paste that plainly contained BDUSS, unable to say
+     * which of four parsers had gone wrong. */
+    char keys[300];
+    int nk = 0;
+
+    bd_cookie_keys(clean, keys, sizeof(keys), &nk);
     snprintf(err, cap,
-             "这串 cookie 里没有 BDUSS，不是百度网盘的登录态。百度那边至少要有"
-             " BDUSS（通常还有 STOKEN）。");
+             "这段里没有 BDUSS，不是百度网盘的登录态。认出了 %d 个字段：%.200s。"
+             "百度那边至少要有 BDUSS（通常还有 STOKEN）。",
+             nk, nk ? keys : "（一个都没有）");
     return -1;
   }
   if(n < 16) {
@@ -684,8 +692,12 @@ bd_qr_gid(void) {
  * {"errno":1}. Thirty seconds on the console's only server thread is what the
  * page reported as "查询扫码状态失败：超时", and it starved every other request
  * while it waited. Sampling it briefly and reading the timeout as "nothing yet"
- * is what makes the scan area usable at all. */
-#define BD_QR_POLL_READ_MS 2500
+ * is what makes the scan area usable at all.
+ *
+ * Kept well under a second and a half: while this call is waiting, the web
+ * server is not answering anything else, and a console browsing its own pages
+ * at the same time has no spare thread to hide it behind. */
+#define BD_QR_POLL_READ_MS 1200
 
 /* Percent-decodes in place into `out`. '+' is deliberately left alone: BDUSS is
  * base64, so a literal '+' is part of the credential and turning it into a

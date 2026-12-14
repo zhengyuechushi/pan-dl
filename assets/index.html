@@ -1572,7 +1572,11 @@
       return;
     }
     bQrBusy = true;
-    json('GET', '/api/baidu/qr?act=poll&sign=' + encodeURIComponent(bQrSign), null,
+    /* 时间戳不是防缓存（接口已经带 no-store），是防「同一个 URL 的上一条还没
+       回来，浏览器把这一条并进去」—— 在控制台的 WebKit 上它就表现为 onerror
+       的「网络错误」，而服务端其实一条都没收到。 */
+    json('GET', '/api/baidu/qr?act=poll&sign=' + encodeURIComponent(bQrSign) +
+      '&_=' + Date.now(), null,
       function (err, d) {
         bQrBusy = false;
         if (!bQrSign) return;               /* 期间已经重新开始或退出 */
@@ -1631,9 +1635,8 @@
       img.style.display = 'block';
       text('bQrHint', '用手机上的百度 App 扫码，扫完在手机上点「确认登录」。');
       bQrDeadline = Date.now() + 120000;
-      /* 比服务端那 2.5 秒的等待长一点：两秒一轮会和上一轮撞上，日志里就变成
-         一轮隔一轮，看上去像丢包。 */
-      bQrTimer = setInterval(bQrPoll, 3000);
+      /* 要长过服务端那 1.2 秒的采样，否则每一轮都撞上一轮还没回来的请求。 */
+      bQrTimer = setInterval(bQrPoll, 2000);
     }, 30000);
   };
 

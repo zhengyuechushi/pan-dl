@@ -76,6 +76,39 @@ test_shapes(void) {
   expect("curl 'https://x/' -H 'referer: https://pan.quark.cn/' "
          "-H 'cookie: " VAL "'",
          VAL, "cookie after other headers");
+
+  /* The shape that actually failed on a console. A Baidu cookie keeps its
+   * session in BDUSS/STOKEN and carries RT="z=1&...", whose value is a query
+   * string with a UUID in it. Two independent bugs ate this paste:
+   *
+   *   - "-b4f5" inside that UUID was read as cURL's -b flag, so the parser
+   *     returned a 56-byte fragment of the RT value;
+   *   - the quote that opens RT ended the value early, dropping every pair
+   *     after it (BDCLND, PANPSC).
+   *
+   * Both surfaced as "this paste has no BDUSS", with BDUSS in plain sight. */
+  {
+    const char *baidu =
+      "BAIDUID=3D7284FE:FG=1; BDUSS=ZJUGlZV2plaXl2UzlFbVZ4VE5vTU95; "
+      "STOKEN=bdaf99dc8509fc90ad40c812895d4769; "
+      "RT=\"z=1&dm=baidu.com&si=846468ea-b4f5-4869-b7dd-73393ceb1f52"
+      "&ss=mxfzttfq&hd=37g\"; "
+      "BDCLND=f4a78hg6hEsBL7esi%2BSPH7cEUh9Rh9zUKj; "
+      "PANPSC=4174647025727371561%3A03RYNSbDvu%2BQUGHyhWufe1cS2d9ns3O5C61tf8";
+
+    expect(baidu, baidu, "baidu cookie with a quoted RT holding a UUID");
+    /* And the parts that were being lost are the ones the download endpoints
+     * want, so the tail is asserted by name rather than only by length. */
+    {
+      char out[8192];
+
+      cookie_extract(baidu, out, sizeof(out));
+      CHECK(strstr(out, "BDUSS=") != NULL, "baidu BDUSS survives the RT value");
+      CHECK(strstr(out, "STOKEN=") != NULL, "baidu STOKEN survives");
+      CHECK(strstr(out, "BDCLND=") != NULL, "pairs after RT survive");
+      CHECK(strstr(out, "PANPSC=") != NULL, "PANPSC after RT survives");
+    }
+  }
 }
 
 static void

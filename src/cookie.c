@@ -50,6 +50,44 @@ looks_like_cookie(const char *s) {
   return s && s[0] && strchr(s, '=') != NULL;
 }
 
+/* Whether p can be the start of a shell word. This is what separates a real
+ * "-b" flag from the "-b" that shows up inside a value: a pasted Baidu cookie
+ * carried RT="z=1&si=846468ea-b4f5-4869-..." and taking that "-b" seriously
+ * returned a 56-byte fragment of the RT value instead of the cookie, which
+ * then failed with "this paste has no BDUSS" while BDUSS was right there. */
+static int
+at_word_start(const char *raw, const char *p) {
+  char c;
+
+  if(p <= raw) {
+    return 1;
+  }
+  c = p[-1];
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\'' ||
+         c == '"' || c == '(' || c == ';' || c == '-';
+}
+
+/* Trims one whole line for the no-marker case. Quotes are content here, never
+ * delimiters: a cookie header legitimately carries RT="z=1&dm=baidu.com&...",
+ * and stopping at that quote kept BDUSS and STOKEN but silently dropped every
+ * pair after RT - BDCLND, PANPSC and the rest of the tail. */
+static int
+take_line(const char *p, char *out, size_t cap) {
+  size_t o = 0;
+
+  while(*p == ' ' || *p == '\t') {
+    p++;
+  }
+  for(; *p && *p != '\r' && *p != '\n'; p++) {
+    if(o + 1 < cap) out[o++] = *p;
+  }
+  while(o && (out[o - 1] == ' ' || out[o - 1] == '\t' || out[o - 1] == ';')) {
+    o--;
+  }
+  out[o] = 0;
+  return (int)o;
+}
+
 /* "cookie:" anywhere in the text. Covers the header block, the single header
  * line, and -H 'cookie: ..' inside a cURL command. */
 static int
@@ -61,11 +99,12 @@ scan_header(const char *raw, char *out, size_t cap) {
     int n;
 
     if(*p != 'c' && *p != 'C') continue;
+    if(!at_word_start(raw, p)) continue;
     if(!ci_word(p, "cookie")) continue;
-    /* A word boundary is not checked on the left: it would have to accept the
-     * quote of a shell argument, a dash of -H, and the start of a line anyway,
-     * and requiring a colon after the word is what actually excludes the cases
-     * that matter. */
+    /* The left side must be a word start (quote, dash, line break, space), so
+     * "xmycookie:" is not a header name and a value that happens to contain
+     * "cookie:" is not read as one. Requiring the colon is what still excludes
+     * the cases that matter. */
     v = p + 6;
     while(*v == ' ' || *v == '\t') v++;
     if(*v != ':') continue;
@@ -87,6 +126,7 @@ scan_curl_b(const char *raw, char *out, size_t cap) {
     int n;
 
     if(p[0] != '-') continue;
+    if(!at_word_start(raw, p)) continue;
     if(p[1] == 'b') {
       /* -b takes its value either attached or after a space. */
       v = p + 2;
@@ -126,8 +166,8 @@ scan_lines(const char *raw, char *out, size_t cap) {
       memcpy(line, p, (size_t)len);
       line[len] = 0;
       /* Same trimming as a header value, so a selection that caught the spaces
-       * on either side still stores a usable cookie. */
-      n = take_value(line, cand, sizeof(cand));
+       * on either side still stores a usable cookie. Quotes survive. */
+      n = take_line(line, cand, sizeof(cand));
       if(n > best && n < (int)cap && looks_like_cookie(cand)) {
         best = n;
         memcpy(out, cand, (size_t)n + 1);

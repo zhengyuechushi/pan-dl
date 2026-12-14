@@ -496,7 +496,7 @@ jobs:
               'a sampled timeout is reported as a failure'
           assert 'code == 1 || code == -1' in bd, 'errno=1 is treated as an error'
           # 两轮之间要留出比服务端那 2.5 秒更长的间隔，否则每轮都撞上一轮。
-          assert 'setInterval(bQrPoll, 3000)' in page, \
+          assert 'setInterval(bQrPoll, 2000)' in page, \
               'poll interval races the server-side wait'
           print('ok')
           PY
@@ -751,9 +751,16 @@ jobs:
       # in" rather than "the paste was mangled".
       - name: Cookie paste and jar
         run: |
+          set -e
           cc -std=c11 -Wall -Wextra -Werror -Isrc -o /tmp/test-cookie \
              tools/test-cookie.c src/cookie.c
           /tmp/test-cookie
+          # 真机上"粘了明明有 BDUSS 的串，页面说没有 BDUSS"是这样来的：RT 的
+          # 值里有 UUID，其中的 "-b4f5" 被当成 cURL 的 -b 取走了；而引号又被
+          # 当成结束符，截掉了 RT 之后的全部字段。两条都必须钉住。
+          grep -q 'at_word_start(raw, p)' src/cookie.c
+          grep -q 'take_line(line, cand' src/cookie.c
+          ! grep -q 'n = take_value(line, cand' src/cookie.c
 
       - name: Log on failure
         if: failure()
