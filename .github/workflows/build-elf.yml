@@ -386,6 +386,42 @@ jobs:
           print('ok')
           PY
 
+      # 百度是第三个来源，不是夸克那份的复制粘贴。这一组钉住的都是"看起来
+      # 能跑、实际会把两个网盘串在一起"的地方：UA 配反只得到 403、身份字段
+      # 混用会让重启后的队列认错来源、拉黑码被重试会加重标记。
+      - name: Baidu is a third source, not a copy of the quark path
+        run: |
+          set -e
+          grep -q "src/baidu.c" Makefile
+          python3 - <<'PY'
+          import io
+          hdr = io.open('src/baidu.h', encoding='utf-8').read()
+          bd = io.open('src/baidu.c', encoding='utf-8').read()
+          dl = io.open('src/dl.c', encoding='utf-8').read()
+          api = io.open('src/api.c', encoding='utf-8').read()
+          # 两个 UA 必须都在，且互不相同：列目录用 pan.baidu.com，下载用 netdisk。
+          assert '#define BD_API_UA "pan.baidu.com"' in hdr, 'listing UA is gone'
+          assert '#define BD_DL_UA "netdisk"' in hdr, 'download UA is gone'
+          assert 'BD_API_UA' in bd, 'listing does not use the listing UA'
+          assert 'BD_DL_UA' in dl, 'download does not use the netdisk UA'
+          # 拉黑码必须单独一支并且直接返回，不能被当成可重试的失败。
+          assert 'BD_CODE_BLACKLIST_A' in bd and 'BD_CODE_BLACKLIST_B' in bd, \
+              'blacklist codes are not classified'
+          assert '不要再重试' in bd, 'blacklist is reported as retryable'
+          # 队列按路径作为百度身份，且下载时按来源取链。
+          assert 'char srcpath[BD_PATH_MAX]' in dl, 'queue has no room for a baidu path'
+          assert 'bd_direct_fresh(t->srcpath' in dl, 'baidu links are not minted lazily'
+          assert 'char *field[10]' in dl, 'queue file still holds nine fields'
+          # 入队走 dl_add_src，不能借道 dl_add 把百度当成夸克的 fid。
+          assert 'DL_SRC_BAIDU, err' in api, 'baidu add does not name its source'
+          assert '/api/baidu/list' in api and '/api/baidu/add' in api, \
+              'baidu endpoints are not routed'
+          # 百度入队不能借道 dl_add：那条路按"fid 非空"推断来源，会把路径当成
+          # 夸克 fid，重启后整个百度队列就归到网盘页去了。
+          assert 'dl_add(NULL, arr[i].path' not in api, 'baidu add borrows dl_add'
+          print('ok')
+          PY
+
       # 0.12.7 的事故：勾了文件夹却点进了文件夹，勾选没取消只是看不见，接着勾一个
       # 文件就把整个文件夹提交了。三处必须同时成立，少一处这个 bug 就会复发：
       # 整行只勾选（目录名不许绑导航）、进目录只有一颗按钮、换层清空勾选。

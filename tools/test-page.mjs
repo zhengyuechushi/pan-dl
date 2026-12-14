@@ -755,6 +755,88 @@ check('变灰后点它不发请求',
       requests.filter((r) => r.url.indexOf('/api/dl/') === 0).length === 0,
       requests.map((r) => r.url).join(','));
 
+console.log('\n百度页（0.13）');
+/* 百度是第三个来源，不是夸克那份的副本：目录按路径走、队列按 src 分桶、
+ * 并发与批量操作各有一份。这几条钉住的正是"会和夸克串在一起"的地方。 */
+DEFAULTS['/api/baidu/list'] = () => ({
+  ok: true, path: '/', start: 0, total: -1,
+  entries: [
+    { fid: '111', path: '/视频', name: '视频', dir: true, size: 0, updated_at: 0 },
+    { fid: '222', path: '/影片.mp4', name: '影片.mp4', dir: false, size: 1024, updated_at: 0 },
+  ],
+});
+requests.length = 0;
+nodeFor('bCrumb').children[0].onclick();
+/* 先看已经发出的请求，再 drain：drain 会把队列里的请求逐个投递并移出数组。 */
+const bListReq = requests.find((r) => r.url.indexOf('/api/baidu/list') === 0);
+check('百度页读的是根目录', !!bListReq && /path=%2F/.test(bListReq.url),
+      bListReq && bListReq.url);
+drain();
+
+const bList = nodeFor('bList');
+check('百度目录列出两行', bList.children.length === 2, String(bList.children.length));
+const bGo = bList.children[0].getElementsByTagName('BUTTON')
+  .find((x) => x.textContent === '进入');
+check('百度目录行有「进入」按钮', !!bGo);
+requests.length = 0;
+if (bGo) bGo.onclick();
+const bSubReq = requests.find((r) => r.url.indexOf('/api/baidu/list') === 0);
+check('进入子目录发的是路径，不是 id',
+      !!bSubReq && /path=%2F%E8%A7%86%E9%A2%91/.test(bSubReq.url),
+      bSubReq && bSubReq.url);
+drain();
+check('进了子目录，面包屑多一级', nodeFor('bCrumb').children.length === 3,
+      String(nodeFor('bCrumb').children.length));
+
+/* 回到根，勾一个文件再提交：items 必须是「路径 \t 名字 \t f」。 */
+nodeFor('bCrumb').children[0].onclick();
+drain();
+const bFileRow = nodeFor('bList').children[1];
+const bFileCb = bFileRow.children.find((c) => c.tagName === 'INPUT');
+bFileCb.checked = true;
+if (bFileCb.onchange) bFileCb.onchange();
+check('百度页已选 1 项', /已选 1 项/.test(nodeFor('bSel').textContent),
+      nodeFor('bSel').textContent);
+requests.length = 0;
+DEFAULTS['/api/baidu/add'] = () => ({
+  ok: true, queued: 1, failed: 0, dirs: 0, error: '', raw: '',
+});
+nodeFor('bAdd').onclick();
+const bAddReq = requests.find((r) => r.url === '/api/baidu/add');
+check('百度提交发到 /api/baidu/add', !!bAddReq);
+check('百度 items 带的是完整路径',
+      !!bAddReq && /items=%2F%E5%BD%B1%E7%89%87\.mp4%09/.test(bAddReq.body),
+      bAddReq && bAddReq.body);
+drain();
+
+console.log('\n百度页的队列只放百度任务');
+DEFAULTS['/api/dl/list'] = () => ({
+  ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1,
+  tasks: [
+    { id: 40, state: 'running', src: 'baidu', done: 1, total: 2, attempts: 0,
+      speed: 1, name: '影片.mp4', dir: '/d', exists: null },
+    { id: 41, state: 'queued', src: 'drive', done: 0, total: 2, attempts: 0,
+      speed: 0, name: '夸克.mkv', dir: '/d', exists: null },
+  ],
+});
+requests.length = 0;
+nodeFor('clear').onclick();       /* 先发清空，再由回调重新拉一次队列 */
+drain();
+const bTasks = allText(nodeFor('tasks3'));
+check('百度任务进了百度列表', /影片\.mp4/.test(bTasks), bTasks);
+check('网盘任务没有跑进百度列表', !/夸克\.mkv/.test(bTasks), bTasks);
+check('百度任务没有跑进网盘列表', !/影片\.mp4/.test(allText(nodeFor('tasks'))),
+      allText(nodeFor('tasks')));
+check('百度页并发选择器读到 limit_baidu',
+      nodeFor('limitSel3').value === '1', nodeFor('limitSel3').value);
+check('百度页的批量按钮可用', nodeFor('pauseAll3').disabled !== true);
+requests.length = 0;
+nodeFor('pauseAll3').onclick();
+const bBulkReq = requests.find((r) => r.url.indexOf('/api/dl/pause') === 0);
+check('百度页的全部暂停只动百度那一半',
+      !!bBulkReq && /src=baidu/.test(bBulkReq.url), bBulkReq && bBulkReq.url);
+drain();
+
 console.log('');
 if (failures) {
   console.log(`${failures} 项失败`);
