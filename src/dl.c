@@ -992,9 +992,15 @@ map_load(const char *path, long long total, long long disk,
   }
   ver = line[9] - '0';
   (void)fgetc(f); /* the newline that ends the header */
-  while((c = fgetc(f)) != EOF && idx < (n + 7) / 8) {
+  /* One line of hex, then a line of offsets. The newline has to end the first
+   * one: every digit of the offsets line is also a hex digit, so a reader that
+   * only stopped at EOF would fold "0 1048576 ..." into the bitmap. */
+  while((c = fgetc(f)) != EOF) {
     int d;
 
+    if(c == '\n') {
+      break;
+    }
     if(c >= '0' && c <= '9') {
       d = c - '0';
     } else if(c >= 'a' && c <= 'f') {
@@ -1002,6 +1008,11 @@ map_load(const char *path, long long total, long long disk,
     } else if(c >= 'A' && c <= 'F') {
       d = c - 'A' + 10;
     } else {
+      continue;
+    }
+    if(idx >= (n + 7) / 8) {
+      /* More hex than this many ranges needs; skip the rest of the line rather
+       * than letting it spill into the offsets below. */
       continue;
     }
     if(hi < 0) {
