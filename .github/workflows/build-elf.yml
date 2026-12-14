@@ -416,8 +416,12 @@ jobs:
           python3 - <<'PY'
           import io
           dl = io.open('src/dl.c', encoding='utf-8').read()
-          assert 'seg_prefix(const seg_thread *st, int launched)' in dl, \
+          assert 'seg_prefix(const seg_thread *st, int launched, long long base)' in dl, \
               'nothing computes the real byte count of a pre-sized .part'
+          # 基准点是 have，不是 0：续传后第一个分片从 have 起，从 0 走第一步就
+          # break，答案永远是 0，于是"续传过的下载再暂停"会把 .part 截成 0。
+          assert 'seg_prefix(st, launched, have)' in dl, \
+              'the prefix walk starts below the range it was given'
           assert 'ftruncate(fd, (off_t)p)' in dl, \
               'an unfinished .part keeps claiming the full size'
           assert 'if(total > 0 && have >= total)' in dl, \
