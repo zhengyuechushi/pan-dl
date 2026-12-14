@@ -1114,8 +1114,9 @@ api_init(void) {
   boot_trace("dl_init 开始 (%s)", data_dir());
   dl_init(data_dir());
   boot_trace("dl_init 完成");
-  /* Same directory as the queue: cookie.txt and account.txt sit next to
-   * downloads.txt so one folder holds everything a reset has to delete. */
+  /* Same directory as the queue: quark-cookie.txt and quark-account.txt sit
+   * next to downloads.txt so one folder holds everything a reset has to
+   * delete. */
   quark_init(data_dir());
   boot_trace("quark_init 完成");
   /* Without this the baidu session directory stays empty, save writes to

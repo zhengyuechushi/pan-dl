@@ -56,7 +56,9 @@ typedef struct {
   long long updated_at;   /* unix seconds, 0 when absent */
 } quark_entry;
 
-/* Stores the data directory used for cookie.txt. Call once at start-up. */
+/* Stores the data directory used for quark-cookie.txt and quark-account.txt.
+ * Call once at start-up. Those two files are the only place a quark login is
+ * kept, and quark_load is the only way back in. */
 int quark_init(const char *data_dir);
 
 int quark_load(quark_session *s);

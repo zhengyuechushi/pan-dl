@@ -460,6 +460,17 @@ jobs:
           api  = io.open('src/api.c', encoding='utf-8').read()
           assert 'return "/data/pan-dl";' in api, \
               'api still writes to the 0.12 data directory'
+          # 夸克会话只认 quark-cookie.txt / quark-account.txt 这两个文件。改名
+          # 必须把旧文件搬过去，否则升级一次就等于全员掉登录。
+          qk = io.open('src/quark.c', encoding='utf-8').read()
+          assert '"%s/quark-cookie.txt"' in qk, 'the quark cookie file lost its prefix'
+          assert '"%s/quark-account.txt"' in qk, 'the quark account file lost its prefix'
+          assert 'take_over("cookie.txt", "quark-cookie.txt")' in qk, \
+              'an existing login is stranded in cookie.txt'
+          assert 'take_over("account.txt", "quark-account.txt")' in qk, \
+              'an existing nickname is stranded in account.txt'
+          assert '/data/pan-dl/quark-cookie.txt' in page, \
+              'the page still points at the unprefixed session file'
           # 下载目录：新默认 + 旧目录整体 rename，队列里的路径跟着改。
           assert '#define DL_DEFAULT_DIR "/data/homebrew/Pandownload"' in hdr, \
               'the download directory is not Pandownload'

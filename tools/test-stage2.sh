@@ -89,6 +89,11 @@ say "start quark-dl"
 # written is planted here. It is what /hotlink below checks for: the download
 # engine only ever sees a cookie through the boot path or dl_set_cookie(), and
 # planting it before start is what proves the boot path publishes it.
+#
+# It is planted under the pre-0.13.1 name on purpose: quark_load is supposed to
+# take cookie.txt over to quark-cookie.txt, and this run is the only place that
+# can prove it without a console. If the rename is broken, the session is never
+# published and the hotlink check below fails.
 printf '__pus=test-session; __puus=test-puus; _uid=1000; __kp=test-kp' \
   >"$DATA/cookie.txt"
 QDL_DATA_DIR="$DATA" QDL_DEFAULT_DIR="$DEST" QDL_CA_FILE="$WORK/good-ca.pem" \
@@ -100,6 +105,12 @@ for _ in $(seq 1 40); do
   sleep 0.25
 done
 curl -fsS "$BASE/api/health" >/dev/null || fail "app did not start"
+
+say "the 0.12 session file is renamed, not ignored"
+[ -f "$DATA/quark-cookie.txt" ] || fail "cookie.txt was not taken over"
+if [ -e "$DATA/cookie.txt" ]; then
+  fail "cookie.txt is still on disk after the rename"
+fi
 
 say "diag reports the TLS layer and the root store"
 curl -fsS "$BASE/api/diag?format=json" >"$WORK/diag.json"

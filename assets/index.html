@@ -238,7 +238,8 @@
           <code>https://pan.quark.cn</code>，把 <code>__pus</code>、<code>__puus</code>、<code>__kp</code>、
           <code>__kps</code>、<code>__uid</code> 这些行按 <code>名字=值; 名字=值</code> 拼起来。
           HttpOnly 的项在 Application 里照样能看到值，<code>document.cookie</code> 看不到，别在控制台里取。</p>
-          <p class="note">cookie 存在 <code>/data/pan-dl/cookie.txt</code>（权限 600）。
+          <p class="note">cookie 存在 <code>/data/pan-dl/quark-cookie.txt</code>（权限 600），昵称和容量在同目录的
+          <code>quark-account.txt</code>。
           它等同于登录凭证，别外传；不想留了在页面上点「退出登录」就会删掉。</p>
         </details>
         <div class="result" id="qRaw" style="display:none"></div>
@@ -467,7 +468,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.13.0';
+  var PAGE_V = '0.13.1';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;

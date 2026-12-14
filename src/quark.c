@@ -6,6 +6,7 @@
 #include "httpc.h"
 #include "json.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,18 +199,46 @@ quark_init(const char *data_dir) {
 
 static void
 session_path(char *out, size_t cap) {
-  snprintf(out, cap, "%s/cookie.txt", g_data);
+  snprintf(out, cap, "%s/quark-cookie.txt", g_data);
 }
 
 static void
 account_path(char *out, size_t cap) {
-  snprintf(out, cap, "%s/account.txt", g_data);
+  snprintf(out, cap, "%s/quark-account.txt", g_data);
 }
 
-/* Two files rather than one. cookie.txt holds nothing but the cookie, so it can
- * be opened, replaced or deleted by hand and still mean exactly one thing;
- * account.txt holds the nickname and quota, which are display data that may
- * legitimately be stale and must never be mistaken for credentials. */
+/* Until 0.13.1 these were plain cookie.txt and account.txt, sitting next to
+ * baidu-cookie.txt with nothing in the name to say whose they were. The rename
+ * is cosmetic, but doing it without moving the files would log every existing
+ * install out on upgrade - and a login is the one piece of state nobody wants
+ * to redo. So the old name is moved into place once, before anything reads it:
+ * rename() inside one directory carries both the bytes and the 0600 mode, and
+ * does nothing when the new name is already there. */
+static void
+take_over(const char *old_name, const char *new_name) {
+  char oldp[600];
+  char newp[600];
+
+  snprintf(oldp, sizeof(oldp), "%s/%s", g_data, old_name);
+  snprintf(newp, sizeof(newp), "%s/%s", g_data, new_name);
+  if(access(newp, F_OK) == 0 || access(oldp, F_OK) != 0) {
+    return;
+  }
+  if(rename(oldp, newp) == 0) {
+    boot_trace("%s 改用 %s（沿用旧登录态）", old_name, new_name);
+  } else {
+    boot_trace("%s -> %s 失败：%s", old_name, new_name, strerror(errno));
+  }
+}
+
+/* Two files rather than one. quark-cookie.txt holds nothing but the cookie, so
+ * it can be opened, replaced or deleted by hand and still mean exactly one
+ * thing; quark-account.txt holds the nickname and quota, which are display data
+ * that may legitimately be stale and must never be mistaken for credentials.
+ *
+ * These two are the sole source of the quark login: nothing else on disk holds
+ * a quark session, so a caller that wants the account has to come through
+ * quark_load here. */
 int
 quark_load(quark_session *s) {
   char path[600];
@@ -217,6 +246,11 @@ quark_load(quark_session *s) {
   size_t n;
 
   memset(s, 0, sizeof(*s));
+  /* Done here rather than in quark_init: this is the first thing that touches
+   * the files, and the migration has to be finished before it does. Both calls
+   * are no-ops once the new names exist. */
+  take_over("cookie.txt", "quark-cookie.txt");
+  take_over("account.txt", "quark-account.txt");
   session_path(path, sizeof(path));
   f = fopen(path, "r");
   if(!f) {
@@ -307,6 +341,13 @@ quark_logout(void) {
   session_path(path, sizeof(path));
   unlink(path);
   account_path(path, sizeof(path));
+  unlink(path);
+  /* If a rename could not happen, the session that is in memory came from the
+   * old name - deleting only the new one would leave a valid cookie on disk and
+   * the next boot would log the user straight back in. */
+  snprintf(path, sizeof(path), "%s/cookie.txt", g_data);
+  unlink(path);
+  snprintf(path, sizeof(path), "%s/account.txt", g_data);
   unlink(path);
   /* The download jar belongs to the account that just left. Keeping it would
    * let the next login mint links under the previous session's __puus. */
@@ -602,8 +643,8 @@ qr_exchange(const char *ticket, quark_session *s, char *err, size_t errcap) {
    * round trip for information the caller already has. */
   s->verified = 1;
   if(quark_save(s)) {
-    boot_trace("写 cookie.txt 失败");
-    snprintf(err, errcap, "会话已拿到但写入 cookie.txt 失败");
+    boot_trace("写 quark-cookie.txt 失败");
+    snprintf(err, errcap, "会话已拿到但写入 quark-cookie.txt 失败");
     return -1;
   }
   boot_trace("登录完成, 会话 %d 字节已落盘", (int)strlen(s->cookie));
