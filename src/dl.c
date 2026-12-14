@@ -898,6 +898,36 @@ seg_worker(void *arg) {
   return NULL;
 }
 
+/* How much of the .part is real, as opposed to preallocation.
+ *
+ * Ranges are launched in ascending order but land out of order, so the only
+ * answer a later resume can use is the contiguous run from byte 0: walk them in
+ * that order and stop at the first range that has written nothing, because
+ * everything behind a hole is unreachable to a resume.
+ *
+ * A pause needs this. The file was pre-sized to `total` with ftruncate, so its
+ * length claims "finished" from the first second on - and a resume that trusts
+ * the length asks for the bytes after EOF, gets 416 or an empty 206, and calls
+ * a hollow file done. This is the number that keeps that from happening. */
+static long long
+seg_prefix(const seg_thread *st, int launched) {
+  long long p = 0;
+  int i;
+
+  for(i = 0; i < launched; i++) {
+    long long b = st[i].r.begin;
+    long long e = b + st[i].r.offset;
+
+    if(b > p) {
+      break;
+    }
+    if(e > p) {
+      p = e;
+    }
+  }
+  return p;
+}
+
 /* Segmented download of one file. Returns the same codes as dl_attempt.
  * `have` is the number of contiguous bytes already on disk; ranges wholly below
  * it are skipped, and the first partial range resumes from its offset. */
@@ -1024,6 +1054,24 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
     }
   }
 
+  /* Not finished - paused, cancelled, or a range gave up - so the .part must
+   * stop claiming a length it does not have. Cut it at the last contiguous
+   * byte: the next attempt reads that length as its resume point, and leaving
+   * the preallocation behind is exactly what made 继续 finish instantly on a
+   * file that was barely a third downloaded. It also hands the untouched space
+   * back, so a paused download no longer occupies its full size on disk. */
+  if(result != 0) {
+    long long p = seg_prefix(st, launched);
+
+    if(ftruncate(fd, (off_t)p) != 0) {
+      boot_trace("下载 %s：.part 截到 %lld 字节失败：%s", t->name, p,
+                 strerror(errno));
+    }
+    t->done = p;
+    boot_trace("下载 %s：未完成（rc=%d），.part 保留 %lld/%lld 字节", t->name,
+               result, p, total);
+  }
+
   free(st);
   pthread_cond_destroy(&pool.cond);
   pthread_mutex_destroy(&pool.lock);
@@ -1099,6 +1147,36 @@ dl_probe_total(dl_task *t, const char *hdrs, const char *ua, long long *total) {
     return res.status == 412 ? -3 : -1;
   }
   return res.status == 206 ? 0 : 1;
+}
+
+/* Renames the .part into place, but only when the bytes on disk really are all
+ * of them. Every "this download is finished" path goes through here.
+ *
+ * The reason it exists: a segmented .part is pre-sized to the file's full
+ * length, so its size is not evidence of anything until the last range lands.
+ * Renaming on the strength of a state flag is how "暂停 → 继续" became "立刻
+ * 完成" with a hollow file occupying its full size. One length check in front
+ * of the rename makes that shape unreachable, whatever put the flag there.
+ *
+ * Returns 0 done, -1 retry, -3 permanent. */
+static int
+finish_file(dl_task *t, const char *part, const char *final) {
+  struct stat st;
+
+  if(t->total > 0 && stat(part, &st) == 0 &&
+     (long long)st.st_size != t->total) {
+    snprintf(t->err, sizeof(t->err), "只到 %lld / %lld 字节，不当作完成",
+             (long long)st.st_size, t->total);
+    boot_trace("下载 %s：不改名，磁盘 %lld 字节，应为 %lld", t->name,
+               (long long)st.st_size, t->total);
+    /* Permanent: the same bytes would be renamed on the next attempt. */
+    return -3;
+  }
+  if(rename(part, final) != 0) {
+    snprintf(t->err, sizeof(t->err), "重命名失败: %s", strerror(errno));
+    return -1;
+  }
+  return 0;
 }
 
 /* 0 done, -1 retry, -2 cancelled, -3 permanent. */
@@ -1235,6 +1313,26 @@ dl_attempt(dl_task *t) {
     if(total > 0) {
       t->total = total;
     }
+    if(total > 0 && have >= total) {
+      /* A .part that already covers the whole file cannot be a finished
+       * download: finished ones are renamed out of the way. What is left at
+       * full length is the preallocation of a segmented run that stopped -
+       * paused, killed, or failed mid-way - and there is no way to tell how
+       * much of it is real. Resuming at its end is what turned 继续 into an
+       * instant 完成 on a barely-downloaded file, so start this one over.
+       *
+       * The bytes are already lost either way; the difference is that this
+       * says so instead of silently keeping the holes. */
+      boot_trace("下载 %s：.part 有 %lld 字节，文件 %lld 字节，按预分配重置",
+                 t->name, have, total);
+      if(ftruncate(fd, 0) != 0) {
+        snprintf(t->err, sizeof(t->err), "重置 .part 失败: %s",
+                 strerror(errno));
+        close(fd);
+        return -3;
+      }
+      have = 0;
+    }
     if(total >= SEG_MIN_BYTES && prc == 0) {
       /* Big file and the server ranges: segmented download. It writes straight
        * into this fd, so nothing here touches the single-connection sink. */
@@ -1252,12 +1350,15 @@ dl_attempt(dl_task *t) {
           return -1;
         }
         close(fd);
-        if(rename(part, final) != 0) {
-          snprintf(t->err, sizeof(t->err), "重命名失败: %s", strerror(errno));
-          return -1;
-        }
         if(t->total <= 0) {
           t->total = t->done;
+        }
+        {
+          int frc = finish_file(t, part, final);
+
+          if(frc != 0) {
+            return frc;
+          }
         }
         t->err[0] = 0;
         return 0;
@@ -1319,15 +1420,20 @@ dl_attempt(dl_task *t) {
     t->total = res.length;
   }
   if(res.status == 416) {
-    /* The .part already holds everything the server has. */
+    /* The .part already holds everything the server has - or, since a 416 is
+     * also what a Range starting past EOF gets, it thinks it does. finish_file
+     * is what tells those two apart: a preallocated .part is the wrong length
+     * and is refused instead of being renamed into a hollow "完成". */
+    int frc;
+
     close(fd);
-    if(rename(part, final) == 0) {
+    frc = finish_file(t, part, final);
+    if(frc == 0) {
       t->done = t->total > 0 ? t->total : have;
       t->err[0] = 0;
       return 0;
     }
-    snprintf(t->err, sizeof(t->err), "重命名失败: %s", strerror(errno));
-    return -1;
+    return frc;
   }
   if(res.status == 400 || res.status == 401 || res.status == 403 ||
      res.status == 404 || res.status == 410) {
@@ -1377,20 +1483,22 @@ dl_attempt(dl_task *t) {
     snprintf(t->err, sizeof(t->err), "关闭文件失败: %s", strerror(errno));
     return -1;
   }
-  if(rename(part, final) != 0) {
-    snprintf(t->err, sizeof(t->err), "重命名失败: %s", strerror(errno));
-    return -1;
-  }
   if(t->total <= 0) {
     t->total = t->done;
+  }
+  {
+    int frc = finish_file(t, part, final);
+
+    if(frc != 0) {
+      return frc;
+    }
   }
   t->err[0] = 0;
   return 0;
 }
 
 static void *
-dl_worker(void *arg) {
-  dl_task *t = (dl_task *)arg;
+dl_worker(void *arg) {  dl_task *t = (dl_task *)arg;
   int rc = -1;
   int attempt;
 
