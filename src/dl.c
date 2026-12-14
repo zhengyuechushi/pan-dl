@@ -32,6 +32,7 @@
 #endif
 
 #include "boot.h"
+#include "baidu.h"
 #include "httpc.h"
 #include "quark.h"
 

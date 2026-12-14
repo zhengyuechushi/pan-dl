@@ -1,0 +1,930 @@
+/* The Baidu Netdisk client.
+ *
+ * Same three jobs as quark.c - hold a session, list a directory, mint a
+ * download link - because those are the three things a download queue needs
+ * from any drive. What differs is every wire detail, and the differences are
+ * the reason this is its own file rather than a branch inside quark.c:
+ *
+ *   - the session is a BDUSS cookie, and the listing and the download want
+ *     *opposite* User-Agents (see BD_API_UA / BD_DL_UA in baidu.h);
+ *   - a file is addressed by path, not by a short id;
+ *   - paging is offset/limit, not page number;
+ *   - some failures are account-level and must never be retried.
+ *
+ * The endpoint shapes come from OpenList's drivers/baidu_netdisk (the AList
+ * successor) and were cross-checked against BaiduPCS-Go, which is the one
+ * implementation known to reach the official client's speed on an SVIP
+ * account. Neither is documentation, so every failure keeps the raw body: a
+ * guessed field name should show up as the actual bytes, not as "no files". */
+
+#include "baidu.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "boot.h"
+#include "cookie.h"
+#include "httpc.h"
+#include "json.h"
+
+#define BD_HOST "https://pan.baidu.com"
+#define BD_RAW_MAX 600
+
+static char g_data[512];
+static char g_raw[BD_RAW_MAX + 1];
+static char g_err[320];
+
+/* Every business call goes through one shared request buffer that is not
+ * re-entrant, so the calls are serialised. The API handlers already run one at
+ * a time; the queue's worker threads do not, and each of them mints its own
+ * link at start. */
+static pthread_mutex_t g_call_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* ------------------------------------------------------------- utilities */
+
+const char *
+bd_last_raw(void) {
+  return g_raw;
+}
+
+const char *
+bd_last_error(void) {
+  return g_err;
+}
+
+/* Keeps the head of a response so a failure can quote what actually arrived. */
+static void
+keep_raw(const char *body, size_t len) {
+  size_t n = len < BD_RAW_MAX ? len : BD_RAW_MAX;
+
+  if(!body) {
+    g_raw[0] = 0;
+    return;
+  }
+  memcpy(g_raw, body, n);
+  g_raw[n] = 0;
+  for(n = 0; g_raw[n]; n++) {
+    if(g_raw[n] == '\r' || g_raw[n] == '\n' || g_raw[n] == '\t') {
+      g_raw[n] = ' ';
+    }
+  }
+}
+
+/* Copies at most `max` bytes of src without splitting a UTF-8 sequence. The
+ * message a refusal carries is Chinese, and cutting it mid-character puts a
+ * replacement glyph exactly where the reason was. */
+static void
+clip_utf8(char *out, size_t cap, const char *src, size_t max) {
+  size_t i = 0;
+  size_t keep = 0;
+
+  if(cap == 0) {
+    return;
+  }
+  out[0] = 0;
+  if(!src) {
+    return;
+  }
+  while(src[i] && i < max) {
+    unsigned char c = (unsigned char)src[i];
+    size_t len = c < 0x80 ? 1
+                 : (c >> 5) == 0x6 ? 2
+                 : (c >> 4) == 0xE ? 3
+                 : (c >> 3) == 0x1E ? 4
+                                    : 1;
+
+    if(i + len > max || i + len >= cap) {
+      break;
+    }
+    i += len;
+    keep = i;
+  }
+  memcpy(out, src, keep);
+  out[keep] = 0;
+}
+
+/* A growable body buffer. A listing of a thousand entries runs past a hundred
+ * kilobytes, so this cannot live on a worker thread's stack. */
+typedef struct {
+  char *p;
+  size_t len;
+  size_t cap;
+  int oom;
+} body_buf;
+
+static int
+body_write(void *ctx, const void *data, size_t len) {
+  body_buf *b = (body_buf *)ctx;
+  size_t need;
+
+  if(b->oom) {
+    return -1;
+  }
+  need = b->len + len + 1;
+  if(need > b->cap) {
+    size_t want = b->cap ? b->cap : 4096;
+    char *np;
+
+    while(want < need) {
+      want *= 2;
+    }
+    if(want > 8u * 1024u * 1024u) {
+      b->oom = 1;
+      return -1;
+    }
+    np = (char *)realloc(b->p, want);
+    if(!np) {
+      b->oom = 1;
+      return -1;
+    }
+    b->p = np;
+    b->cap = want;
+  }
+  memcpy(b->p + b->len, data, len);
+  b->len += len;
+  b->p[b->len] = 0;
+  return 0;
+}
+
+/* Percent-encodes into `out`. `keep_slash` leaves '/' literal, which keeps a
+ * path query readable in a log and stays inside RFC 3986 either way. */
+static int
+url_enc(const char *s, char *out, size_t cap, int keep_slash) {
+  static const char hex[] = "0123456789ABCDEF";
+  size_t o = 0;
+
+  if(!out || cap == 0) {
+    return -1;
+  }
+  out[0] = 0;
+  for(; s && *s; s++) {
+    unsigned char c = (unsigned char)*s;
+    int plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
+                c == '~' || (keep_slash && c == '/');
+
+    if(plain) {
+      if(o + 2 > cap) {
+        return -1;
+      }
+      out[o++] = (char)c;
+    } else {
+      if(o + 4 > cap) {
+        return -1;
+      }
+      out[o++] = '%';
+      out[o++] = hex[c >> 4];
+      out[o++] = hex[c & 0x0f];
+    }
+  }
+  out[o] = 0;
+  return (int)o;
+}
+
+/* Joins a directory and a name into one path, skipping the double slash that a
+ * naive join produces at the root ("/" + "/x"). */
+static void
+path_join(const char *dir, const char *name, char *out, size_t cap) {
+  size_t len;
+
+  if(!dir || !dir[0] || !strcmp(dir, "/")) {
+    snprintf(out, cap, "/%s", name ? name : "");
+    return;
+  }
+  snprintf(out, cap, "%s", dir);
+  len = strlen(out);
+  if(len + 1 < cap && out[len - 1] != '/') {
+    out[len] = '/';
+    out[len + 1] = 0;
+  }
+  len = strlen(out);
+  if(len + 1 < cap) {
+    snprintf(out + len, cap - len, "%s", name ? name : "");
+  }
+}
+
+/* The name part of a path. The listing normally carries server_filename, but
+ * the path is what the download needs and the two must not drift apart: when
+ * only one of them arrives, the other is derived from it rather than left
+ * empty and failing later with "参数错误". */
+static const char *
+path_name(const char *path) {
+  const char *slash = strrchr(path ? path : "", '/');
+
+  return slash && slash[1] ? slash + 1 : (path ? path : "");
+}
+
+/* ---------------------------------------------------------------- session */
+
+int
+bd_init(const char *data_dir) {
+  snprintf(g_data, sizeof(g_data), "%.500s", data_dir ? data_dir : ".");
+  return 0;
+}
+
+/* Two files, and neither of them is called cookie.txt.
+ *
+ * That name already belongs to the quark session, and a shared one would be the
+ * worst kind of bug: a quark cookie pasted into the baidu pane would be read
+ * back as a valid session, pass the "is it non-empty" check, and fail every
+ * request with a 403 that says nothing. Separate names make the two logins
+ * impossible to confuse on disk. */
+static void
+session_path(char *out, size_t cap) {
+  snprintf(out, cap, "%.480s/baidu-cookie.txt", g_data);
+}
+
+static void
+account_path(char *out, size_t cap) {
+  snprintf(out, cap, "%.480s/baidu-account.txt", g_data);
+}
+
+int
+bd_load(bd_session *s) {
+  char path[600];
+  FILE *f;
+  size_t n;
+
+  memset(s, 0, sizeof(*s));
+  session_path(path, sizeof(path));
+  f = fopen(path, "rb");
+  if(!f) {
+    return 0;
+  }
+  n = fread(s->cookie, 1, sizeof(s->cookie) - 1, f);
+  fclose(f);
+  s->cookie[n] = 0;
+  while(n && (s->cookie[n - 1] == '\n' || s->cookie[n - 1] == '\r')) {
+    s->cookie[--n] = 0;
+  }
+  s->valid = n > 0;
+
+  account_path(path, sizeof(path));
+  f = fopen(path, "rb");
+  if(f) {
+    char line[160];
+
+    if(fgets(line, sizeof(line), f)) {
+      line[strcspn(line, "\r\n")] = 0;
+      snprintf(s->nickname, sizeof(s->nickname), "%.60s", line);
+    }
+    if(fgets(line, sizeof(line), f)) {
+      long long total = 0;
+      long long used = 0;
+
+      if(sscanf(line, "%lld %lld", &total, &used) == 2) {
+        s->total_bytes = total;
+        s->used_bytes = used;
+      }
+    }
+    fclose(f);
+  }
+  return 0;
+}
+
+int
+bd_save(const bd_session *s) {
+  char path[600];
+  FILE *f;
+
+  session_path(path, sizeof(path));
+  f = fopen(path, "w");
+  if(!f) {
+    return -1;
+  }
+  /* 0600 from the first byte: the directory is reachable over FTP and a
+   * BDUSS is a whole-account credential, not a netdisk-only token. */
+  fchmod(fileno(f), 0600);
+  fwrite(s->cookie, 1, strlen(s->cookie), f);
+  fclose(f);
+  chmod(path, 0600);
+
+  account_path(path, sizeof(path));
+  f = fopen(path, "w");
+  if(f) {
+    fchmod(fileno(f), 0600);
+    if(s->nickname[0]) {
+      fprintf(f, "%s\n", s->nickname);
+    } else {
+      fprintf(f, "\n");
+    }
+    fprintf(f, "%lld %lld\n", s->total_bytes, s->used_bytes);
+    fclose(f);
+    chmod(path, 0600);
+  }
+  return 0;
+}
+
+void
+bd_logout(void) {
+  char path[600];
+
+  session_path(path, sizeof(path));
+  unlink(path);
+  account_path(path, sizeof(path));
+  unlink(path);
+}
+
+/* ---------------------------------------------------------- cookie import */
+
+int
+bd_set_cookie(const char *raw, bd_session *s, char *err, size_t cap) {
+  char clean[BD_COOKIE_MAX];
+  int n;
+
+  if(!raw) {
+    snprintf(err, cap, "内容为空");
+    return -1;
+  }
+  n = cookie_extract(raw, clean, sizeof(clean));
+  if(n == 0) {
+    snprintf(err, cap,
+             "这段内容里没有 cookie。它应该长这样：BDUSS=xxx; STOKEN=yyy。"
+             "若开发者工具显示「Provisional headers are shown」，说明那条请求"
+             "没真正发出，换一条状态 200 的再复制。");
+    return -1;
+  }
+  /* A session without BDUSS is not a baidu session. This is the check that
+   * catches a quark cookie pasted into the wrong pane - it would otherwise be
+   * stored happily and fail every request with a 403 about nothing. */
+  if(!strstr(clean, "BDUSS=")) {
+    snprintf(err, cap,
+             "这串 cookie 里没有 BDUSS，不是百度网盘的登录态。百度那边至少要有"
+             " BDUSS（通常还有 STOKEN）。");
+    return -1;
+  }
+  if(n < 16) {
+    snprintf(err, cap, "cookie 太短了（%d 字节），BDUSS 本身就有几百个字符",
+             n);
+    return -1;
+  }
+  memset(s, 0, sizeof(*s));
+  snprintf(s->cookie, sizeof(s->cookie), "%.6800s", clean);
+  s->valid = 1;
+  s->verified = 0;
+  return 0;
+}
+
+int
+bd_cookie_keys(const char *cookie, char *out, size_t cap, int *count) {
+  const char *p = cookie;
+  size_t o = 0;
+  int n = 0;
+
+  if(out && cap) {
+    out[0] = 0;
+  }
+  if(count) {
+    *count = 0;
+  }
+  if(!cookie) {
+    return 0;
+  }
+  while(*p) {
+    const char *name = p;
+    size_t len;
+
+    while(*p && *p != '=' && *p != ';') {
+      p++;
+    }
+    len = (size_t)(p - name);
+    while(len && (*name == ' ' || *name == '\t')) {
+      name++;
+      len--;
+    }
+    if(len) {
+      n++;
+      /* Names only. A cookie value is a credential and this string is shown. */
+      if(out && o + len + 2 < cap) {
+        if(o) {
+          out[o++] = ',';
+        }
+        memcpy(out + o, name, len);
+        o += len;
+        out[o] = 0;
+      }
+    }
+    while(*p && *p != ';') {
+      p++;
+    }
+    if(*p == ';') {
+      p++;
+    }
+  }
+  if(count) {
+    *count = n;
+  }
+  return n;
+}
+
+/* -------------------------------------------------------------- transport */
+
+static int
+fetch(const char *url, const char *cookie, const char *ua, char **out,
+      http_result *meta, char *err, size_t errcap) {
+  http_req req;
+  body_buf buf;
+  char *hdr = NULL;
+  int rc;
+
+  memset(&req, 0, sizeof(req));
+  memset(&buf, 0, sizeof(buf));
+  memset(meta, 0, sizeof(*meta));
+  if(out) {
+    *out = NULL;
+  }
+
+  /* Heap, not stack: the header is a few kilobytes of credential on a worker
+   * thread whose stack is not ours to gamble with. */
+  {
+    size_t need = (cookie ? strlen(cookie) : 0) + 220;
+
+    hdr = (char *)malloc(need);
+    if(!hdr) {
+      snprintf(err, errcap, "内存不足");
+      return -1;
+    }
+    snprintf(hdr, need,
+             "Cookie: %.6800s\r\n"
+             "Accept: application/json, text/plain, */*\r\n"
+             "Accept-Language: zh-CN,zh;q=0.9\r\n"
+             "Referer: https://pan.baidu.com/disk/home\r\n"
+             "Origin: https://pan.baidu.com\r\n",
+             cookie ? cookie : "");
+  }
+
+  req.url = url;
+  req.method = "GET";
+  req.extra_headers = hdr;
+  req.user_agent = ua;
+  req.timeout_ms = 25000;
+  /* Without these two the body goes nowhere and every call looks like an
+   * account with no files. */
+  req.write = body_write;
+  req.write_ctx = &buf;
+
+  rc = http_perform(&req, meta);
+  free(hdr);
+  if(rc != 0) {
+    free(buf.p);
+    snprintf(err, errcap, "%.200s", meta->err[0] ? meta->err : "请求失败");
+    return -1;
+  }
+  if(out) {
+    *out = buf.p;
+  } else {
+    free(buf.p);
+  }
+  return 0;
+}
+
+/* ---------------------------------------------------------------- request */
+
+/* Runs one GET against the API host and leaves the parsed body in *out.
+ *
+ * `path` starts with '/' and may carry a query string. The answer is checked
+ * for a business-level failure before the caller ever sees it, because baidu
+ * reports "not logged in" and "blacklisted" as errno fields inside a 200
+ * response - the HTTP status alone would call those successes. */
+static int
+bd_call(const bd_session *s, const char *path, json_value **out, char *err,
+        size_t errcap) {
+  char url[2048];
+  http_result meta;
+  char *body = NULL;
+  json_value *root;
+  char jerr[120];
+  char *q;
+  long long code;
+
+  if(out) {
+    *out = NULL;
+  }
+  if(!s || !s->valid || !s->cookie[0]) {
+    snprintf(err, errcap, "还没有登录百度账号，先粘贴 cookie 或扫码");
+    return -1;
+  }
+  if(!path || path[0] != '/') {
+    snprintf(err, errcap, "接口路径必须以 / 开头");
+    return -1;
+  }
+  snprintf(url, sizeof(url), "%s%.1600s", BD_HOST, path);
+  if(fetch(url, s->cookie, BD_API_UA, &body, &meta, err, errcap)) {
+    keep_raw(NULL, 0);
+    snprintf(g_err, sizeof(g_err), "%.260s", err);
+    free(body);
+    return -1;
+  }
+  keep_raw(body, body ? strlen(body) : 0);
+  if(meta.status != 200) {
+    /* 403 with an empty body is what a wrong User-Agent looks like, so the
+     * status is reported with the body attached even when the body is empty. */
+    char why[200];
+
+    clip_utf8(why, sizeof(why), body ? body : "", 170);
+    snprintf(g_err, sizeof(g_err), "HTTP %d: %.200s", meta.status,
+             body ? body : "");
+    snprintf(err, errcap, "HTTP %d（请求被拒）%s%.160s", meta.status,
+             why[0] ? "：" : "", why);
+    free(body);
+    return -1;
+  }
+  if(!body) {
+    snprintf(err, errcap, "服务器返回了空内容");
+    return -1;
+  }
+  q = body;
+  while(*q == '\r' || *q == '\n' || *q == ' ' || *q == '\t') {
+    q++;
+  }
+  if((unsigned char)q[0] == 0xef && (unsigned char)q[1] == 0xbb &&
+     (unsigned char)q[2] == 0xbf) {
+    q += 3;
+  }
+  if(*q != '{' && *q != '[') {
+    snprintf(err, errcap, "返回的不是 JSON：%.120s", q);
+    snprintf(g_err, sizeof(g_err), "返回的不是 JSON：%.240s", q);
+    free(body);
+    return -1;
+  }
+  root = json_parse(q, jerr, sizeof(jerr));
+  free(body);
+  if(!root) {
+    snprintf(err, errcap, "JSON 解析失败：%.80s", jerr);
+    return -1;
+  }
+
+  code = json_int(json_get(root, "errno"), 0);
+  if(code == 0) {
+    code = json_int(json_get(root, "error_code"), 0);
+  }
+  if(code != 0) {
+    const char *msg = json_str(json_get(root, "errmsg"), NULL);
+    /* Copied out before the tree is freed: json_str points into it, and the
+     * refusal text is the only statement of *why* the service said no. */
+    char why[200];
+
+    if(!msg || !msg[0]) {
+      msg = json_str(json_get(root, "error_msg"), NULL);
+    }
+    clip_utf8(why, sizeof(why), msg ? msg : "", 150);
+    json_free(root);
+    if(code == BD_CODE_BLACKLIST_A || code == BD_CODE_BLACKLIST_B) {
+      /* Not a transient failure. Retrying is what deepens the mark, so the
+       * sentence the user gets says stop rather than try again. */
+      snprintf(err, errcap,
+               "百度把这次请求判成了第三方客户端（%lld），账号可能已被限速。"
+               "不要再重试，先换网络或等几小时；继续重试只会加重标记。",
+               code);
+      snprintf(g_err, sizeof(g_err), "%.280s", err);
+      return -1;
+    }
+    if(code == BD_CODE_NEED_LOGIN || code == BD_CODE_PCS_NEED_LOGIN ||
+       code == BD_CODE_XPAN_NO_SESSION || code == BD_CODE_XPAN_NEED_LOGIN ||
+       code == 20017) {
+      snprintf(err, errcap, "百度登录已失效（%lld），请重新扫码或粘贴 cookie",
+               code);
+      snprintf(g_err, sizeof(g_err), "%.280s", err);
+      return -1;
+    }
+    if(code == 31023 || code == 2) {
+      snprintf(err, errcap, "百度说参数不对（%lld）：%.120s", code,
+               why[0] ? why : "没有给出原因");
+      snprintf(g_err, sizeof(g_err), "%.280s", err);
+      return -1;
+    }
+    snprintf(err, errcap, "百度返回错误 %lld：%.120s", code,
+             why[0] ? why : "没有给出原因");
+    snprintf(g_err, sizeof(g_err), "%.280s", err);
+    return -1;
+  }
+  *out = root;
+  return 0;
+}
+
+/* ------------------------------------------------------------------ calls */
+
+int
+bd_whoami(bd_session *s, char *err, size_t cap) {
+  json_value *root = NULL;
+
+  if(bd_call(s, "/rest/2.0/xpan/nas?method=uinfo&app_id=" BD_APP_ID, &root,
+             err, cap)) {
+    return -1;
+  }
+  {
+    const char *name = json_str(json_get(root, "netdisk_name"), NULL);
+
+    if(!name || !name[0]) {
+      name = json_str(json_get(root, "baidu_name"), NULL);
+    }
+    if(name && name[0]) {
+      snprintf(s->nickname, sizeof(s->nickname), "%.60s", name);
+    }
+  }
+  json_free(root);
+
+  /* Quota is display data: a failure here must not make a working login look
+   * broken, so it is fetched separately and silently ignored. */
+  root = NULL;
+  if(bd_call(s, "/api/quota?checkfree=1&checkexpire=1&app_id=" BD_APP_ID, &root,
+             err, cap) == 0) {
+    s->total_bytes = json_int(json_get(root, "total"), 0);
+    s->used_bytes = json_int(json_get(root, "used"), 0);
+    json_free(root);
+  }
+  s->verified = 1;
+  bd_save(s);
+  return 0;
+}
+
+int
+bd_list(const bd_session *s, const char *dir, int start, int size,
+        bd_entry *out, int cap, int *total, char *err, size_t errcap) {
+  char enc[BD_PATH_MAX * 3];
+  char path[2048];
+  json_value *root = NULL;
+  const json_value *list;
+  int n;
+  int i;
+
+  if(total) {
+    *total = -1;
+  }
+  if(!out || cap <= 0) {
+    snprintf(err, errcap, "列表缓冲区无效");
+    return -1;
+  }
+  if(url_enc(dir && dir[0] ? dir : "/", enc, sizeof(enc), 1) < 0) {
+    snprintf(err, errcap, "目录路径太长");
+    return -1;
+  }
+  if(size <= 0 || size > 1000) {
+    size = 1000;
+  }
+  snprintf(path, sizeof(path),
+           "/rest/2.0/xpan/file?method=list&dir=%s&start=%d&limit=%d&web=web"
+           "&app_id=" BD_APP_ID,
+           enc, start < 0 ? 0 : start, size);
+  if(bd_call(s, path, &root, err, errcap)) {
+    return -1;
+  }
+  list = json_get(root, "list");
+  n = json_count(list);
+  if(n < 0) {
+    n = 0;
+  }
+  if(n > cap) {
+    n = cap;
+  }
+  for(i = 0; i < n; i++) {
+    const json_value *e = json_at(list, i);
+    const char *name = json_str(json_get(e, "server_filename"), NULL);
+    const char *full = json_str(json_get(e, "path"), NULL);
+    long long size_bytes = json_int(json_get(e, "size"), 0);
+    long long fsid = json_int(json_get(e, "fs_id"), 0);
+
+    memset(&out[i], 0, sizeof(out[i]));
+    snprintf(out[i].fsid, sizeof(out[i].fsid), "%lld", fsid);
+    if(full && full[0]) {
+      snprintf(out[i].path, sizeof(out[i].path), "%.500s", full);
+    } else {
+      /* An entry without a path is undownloadable, and the listing is the only
+       * place the path comes from. Rebuild it rather than ship a row that fails
+       * at download time with "参数错误". */
+      path_join(dir, name ? name : "", out[i].path, sizeof(out[i].path));
+    }
+    if(name && name[0]) {
+      snprintf(out[i].name, sizeof(out[i].name), "%.250s", name);
+    } else {
+      snprintf(out[i].name, sizeof(out[i].name), "%.250s",
+               path_name(out[i].path));
+    }
+    out[i].is_dir = (int)json_int(json_get(e, "isdir"), 0);
+    out[i].size = out[i].is_dir ? 0 : size_bytes;
+    out[i].updated_at = json_int(json_get(e, "server_mtime"), 0);
+  }
+  /* The xpan listing is cursor based and does not report a total. -1 means
+   * "unknown", and the caller pages until it gets a short page. */
+  {
+    long long t = json_int(json_get(root, "total"), -1);
+
+    if(total) {
+      *total = (int)t;
+    }
+  }
+  json_free(root);
+  return n;
+}
+
+/* One path to one link. The path is the only identity a queued task stores,
+ * because an fs_id is a numeric string that a restored queue would read as a
+ * quark fid. */
+static int
+direct_locked(const bd_session *s, const char *file_path, char *url, size_t cap,
+              char *err, size_t errcap) {
+  char enc[BD_PATH_MAX * 3];
+  char path[2048];
+  json_value *root = NULL;
+  const json_value *list;
+  const char *link = NULL;
+
+  if(url && cap) {
+    url[0] = 0;
+  }
+  if(!file_path || file_path[0] != '/') {
+    snprintf(err, errcap, "百度文件路径必须以 / 开头");
+    return -1;
+  }
+  if(url_enc(file_path, enc, sizeof(enc), 1) < 0) {
+    snprintf(err, errcap, "文件路径太长");
+    return -1;
+  }
+  /* `origin=dlna` is not cosmetic: it is the flavour the download client asks
+   * for, and it is also the one this endpoint is watched on - a burst of these
+   * is what 31119/31329 is about. One request per file, at download start. */
+  snprintf(path, sizeof(path),
+           "/api/filemetas?target=%%5B%%22%s%%22%%5D&dlink=1&web=5"
+           "&origin=dlna&app_id=" BD_APP_ID,
+           enc);
+  if(bd_call(s, path, &root, err, errcap)) {
+    return -1;
+  }
+  /* Two shapes for the same thing, depending on how the file was named. Asked
+   * by path the answer is `info`; the fs_id form answers `list`. */
+  list = json_get(root, "info");
+  if(json_count(list) <= 0) {
+    list = json_get(root, "list");
+  }
+  if(json_count(list) > 0) {
+    link = json_str(json_get(json_at(list, 0), "dlink"), NULL);
+  }
+  if(!link || !link[0]) {
+    json_free(root);
+    snprintf(err, errcap, "百度没有给出下载地址（可能没有权限或文件已删除）");
+    return -1;
+  }
+  snprintf(url, cap, "%.2000s", link);
+  json_free(root);
+  return 0;
+}
+
+int
+bd_direct(const bd_session *s, const char *file_path, char *url, size_t cap,
+          char *err, size_t errcap) {
+  int rc;
+
+  pthread_mutex_lock(&g_call_lock);
+  rc = direct_locked(s, file_path, url, cap, err, errcap);
+  pthread_mutex_unlock(&g_call_lock);
+  return rc;
+}
+
+int
+bd_direct_fresh(const char *file_path, char *url, size_t cap, char *err,
+                size_t errcap) {
+  bd_session s;
+  int rc;
+
+  pthread_mutex_lock(&g_call_lock);
+  bd_load(&s);
+  rc = direct_locked(&s, file_path, url, cap, err, errcap);
+  pthread_mutex_unlock(&g_call_lock);
+  return rc;
+}
+
+/* ------------------------------------------------------------------- walk */
+
+int
+bd_walk(const bd_session *s, const char *pdir, const char *root_name,
+        int depth_limit, bd_visit_cb cb, void *ctx, int *visited, char *err,
+        size_t errcap) {
+  /* An explicit stack rather than recursion: a deep tree on a console thread
+   * with request headers already in the frame is a bad place to recurse, and a
+   * pending list is what makes the depth limit expressible. */
+  typedef struct {
+    char path[BD_PATH_MAX];
+    char rel[BD_NAME_MAX * 4];
+    int depth;
+  } pending;
+  pending *stack;
+  int sp = 0;
+  int cap = 64;
+  int seen = 0;
+  int failed = 0;
+  bd_entry *page;
+
+  if(visited) {
+    *visited = 0;
+  }
+  stack = (pending *)malloc((size_t)cap * sizeof(*stack));
+  page = (bd_entry *)malloc(200 * sizeof(*page));
+  if(!stack || !page) {
+    free(stack);
+    free(page);
+    snprintf(err, errcap, "内存不足");
+    return -1;
+  }
+  snprintf(stack[0].path, sizeof(stack[0].path), "%.500s",
+           (pdir && pdir[0]) ? pdir : "/");
+  /* The walked root contributes its own name as the first segment, so a file
+   * directly inside the folder you picked lands under a folder named after it
+   * instead of loose in the destination. */
+  if(root_name && root_name[0]) {
+    snprintf(stack[0].rel, sizeof(stack[0].rel), "%.900s", root_name);
+  } else {
+    stack[0].rel[0] = 0;
+  }
+  stack[0].depth = 0;
+  sp = 1;
+
+  while(sp > 0) {
+    char cur[BD_PATH_MAX];
+    char currel[sizeof(stack[0].rel)];
+    int depth;
+    int start = 0;
+
+    sp--;
+    depth = stack[sp].depth;
+    snprintf(cur, sizeof(cur), "%.500s", stack[sp].path);
+    snprintf(currel, sizeof(currel), "%.900s", stack[sp].rel);
+
+    for(;;) {
+      int n = bd_list(s, cur, start, 200, page, 200, NULL, err, errcap);
+      int i;
+
+      if(n < 0) {
+        failed = 1;
+        break;
+      }
+      for(i = 0; i < n; i++) {
+        if(page[i].is_dir) {
+          if(depth + 1 > depth_limit) {
+            /* Stopping silently here produces a download that looks complete
+             * and is not, so it is a failure. */
+            snprintf(err, errcap, "目录层级超过 %d 层（%.200s），没有继续深入",
+                     depth_limit, page[i].name);
+            failed = 1;
+            break;
+          }
+          if(sp >= cap) {
+            pending *ns;
+
+            cap *= 2;
+            ns = (pending *)realloc(stack, (size_t)cap * sizeof(*stack));
+            if(!ns) {
+              snprintf(err, errcap, "内存不足");
+              failed = 1;
+              break;
+            }
+            stack = ns;
+          }
+          snprintf(stack[sp].path, sizeof(stack[sp].path), "%.500s",
+                   page[i].path);
+          if(currel[0]) {
+            snprintf(stack[sp].rel, sizeof(stack[sp].rel), "%.400s/%.400s",
+                     currel, page[i].name);
+          } else {
+            snprintf(stack[sp].rel, sizeof(stack[sp].rel), "%.900s",
+                     page[i].name);
+          }
+          stack[sp].depth = depth + 1;
+          sp++;
+        } else {
+          if(cb && cb(ctx, &page[i], currel)) {
+            failed = 1;
+            /* The callback owns the explanation; overwriting `err` here would
+             * also mean snprintf-ing onto its own source buffer. */
+            if(!err[0]) {
+              snprintf(err, errcap, "回调中止");
+            }
+            break;
+          }
+          seen++;
+        }
+      }
+      if(failed) {
+        break;
+      }
+      /* A short page is the end of the directory; the listing reports no
+       * total, so this is the only stopping rule that works. */
+      if(n < 200) {
+        break;
+      }
+      start += n;
+    }
+    if(failed) {
+      break;
+    }
+  }
+  free(stack);
+  free(page);
+  if(visited) {
+    *visited = seen;
+  }
+  return failed ? -1 : 0;
+}

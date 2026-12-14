@@ -61,8 +61,11 @@
  * client answers 403 to anything else, and pan.baidu.com - the value the
  * official OAuth path wants - is the wrong one for a cookie session. Getting
  * this backwards is the single easiest way to make a download fail with no
- * explanation, which is why it lives here next to the other per-source knobs. */
-#define BD_DL_UA "netdisk"
+ * explanation.
+ *
+ * The value itself lives in baidu.h, next to the listing UA it is the opposite
+ * of, because the two are only meaningful as a pair. dl.c includes that header
+ * for exactly this constant. */
 
 /* Loads the persisted queue and settings, creating the data directory. */
 int dl_init(const char *data_dir);
