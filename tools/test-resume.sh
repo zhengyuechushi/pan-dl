@@ -180,13 +180,19 @@ lines = open(sys.argv[1], errors='replace').read().splitlines()
 skip, edge = int(sys.argv[2]), int(sys.argv[3])
 starts = []
 for line in lines[skip:]:
-    if line.startswith('RANGE /slowseg') and 'bytes=' in line:
-        try:
-            starts.append(int(line.split('bytes=', 1)[1].split('-', 1)[0]))
-        except ValueError:
-            pass
+    if not line.startswith('RANGE /slowseg') or 'bytes=' not in line:
+        continue
+    try:
+        first, _, last = line.split('bytes=', 1)[1].partition('-')
+        a, b = int(first), int(last)
+    except ValueError:
+        continue
+    # The size probe is a two-byte request; it says nothing about resuming.
+    if b - a + 1 <= (1 << 20):
+        continue
+    starts.append(a)
 print('range starts after the resume:', starts)
-assert starts, 'the resume fetched nothing at all'
+assert starts, 'the resume fetched no real range at all'
 bad = [s for s in starts if s < edge]
 assert not bad, 'ranges %r were fetched again: the download restarted instead of resuming' % bad
 PY
