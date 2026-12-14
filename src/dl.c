@@ -37,6 +37,11 @@
 
 typedef struct {
   int id; /* 0 means the slot is free */
+  /* Which surface queued it: DL_SRC_DRIVE, DL_SRC_LINK or DL_SRC_BAIDU. Stored
+   * rather than inferred, because a baidu fs_id is a numeric string exactly
+   * like a quark fid. 0 means "written by a version that did not record it",
+   * and task_src() falls back to the old inference for those. */
+  int src;
   int state;
   int attempts;
   volatile int cancel;
@@ -66,8 +71,9 @@ static int g_count;
 /* Two independent sets of download slots, indexed by task_src() - 1: [0] is a
  * file picked from the drive, [1] a pasted link. They are separate budgets on
  * purpose - see dl_limit() in dl.h. */
-static int g_running[2];
-static int g_limit[2] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT};
+static int g_running[3];
+static int g_limit[3] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT,
+                         DL_DEFAULT_LIMIT_BD};
 static int g_next_id = 1;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Guards settings.txt only. save_settings is called from dl_set_default_dir and
@@ -84,9 +90,18 @@ static char g_dir[300] = DL_DEFAULT_DIR;
  * task takes is cheap next to the file it is about to fetch. */
 static char g_hdr[QUARK_COOKIE_MAX + 96];
 
+/* "Cookie: ...\r\n" for baidu downloads, and nothing else. No Referer: a baidu
+ * CDN link is minted per file and does not repeat the browser's anti-hotlink
+ * check, but it does insist on the netdisk UA. Kept separate from g_hdr so a
+ * quark session can never be sent to a baidu host or the other way round. */
+static char g_hdr_bd[QUARK_COOKIE_MAX + 96];
+
 static void pump_locked(void);
 static void save_locked(void);
 static int task_src(const dl_task *t);
+static const char *task_ua(const dl_task *t);
+static void hdr_snapshot_for(const dl_task *t, char *out, size_t cap);
+static int seg_conns(const dl_task *t);
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -267,11 +282,13 @@ quark_host(const char *url) {
 }
 
 /* The header block the API thread last published, copied under the lock so a
- * download that takes a minute never holds it. */
+ * download that takes a minute never holds it. Which block depends on where the
+ * task came from: a baidu download presents its own session and nothing else,
+ * and everything else presents the quark one. */
 static void
-hdr_snapshot(char *out, size_t cap) {
+hdr_snapshot_for(const dl_task *t, char *out, size_t cap) {
   pthread_mutex_lock(&g_lock);
-  snprintf(out, cap, "%s", g_hdr);
+  snprintf(out, cap, "%s", task_src(t) == DL_SRC_BAIDU ? g_hdr_bd : g_hdr);
   pthread_mutex_unlock(&g_lock);
 }
 
@@ -423,8 +440,12 @@ save_locked(void) {
     /* A task interrupted by a crash comes back as queued, never as running:
      * nothing is downloading it once the process is gone. */
     state = (t->state == DL_RUNNING) ? DL_QUEUED : t->state;
-    fprintf(f, "%d|%d|%lld|%lld|%s|%s|%s|%s\n", t->id, state, t->done, t->total,
-            t->dir, t->name, t->fid, t->url);
+    /* Nine fields as of 0.13. The source goes last so a file written by an
+     * older version - eight or seven fields, no source - still parses: the
+     * loader treats a missing ninth field as "infer it", which is exactly what
+     * those versions meant. */
+    fprintf(f, "%d|%d|%lld|%lld|%s|%s|%s|%s|%d\n", t->id, state, t->done,
+            t->total, t->dir, t->name, t->fid, t->url, task_src(t));
   }
   if(fclose(f) == 0) {
     rename(tmp, path);
@@ -472,6 +493,11 @@ load_settings(void) {
       set_limit_value(0, atoi(line + 12));
     } else if(!strncmp(line, "limit_link=", 11)) {
       set_limit_value(1, atoi(line + 11));
+    } else if(!strncmp(line, "limit_baidu=", 12)) {
+      /* Absent in a settings file from before this version, which leaves the
+       * baidu default of one in place - the right answer for an account that
+       * has never been used from here. */
+      set_limit_value(2, atoi(line + 12));
     }
   }
   fclose(f);
@@ -496,8 +522,8 @@ save_settings(void) {
     pthread_mutex_unlock(&g_cfg_lock);
     return;
   }
-  fprintf(f, "dir=%s\nlimit_drive=%d\nlimit_link=%d\n", g_dir, g_limit[0],
-          g_limit[1]);
+  fprintf(f, "dir=%s\nlimit_drive=%d\nlimit_link=%d\nlimit_baidu=%d\n", g_dir,
+          g_limit[0], g_limit[1], g_limit[2]);
   if(fclose(f) == 0) {
     rename(tmp, path);
   }
@@ -522,17 +548,18 @@ load_queue(void) {
     return;
   }
   while(fgets(line, sizeof(line), f) && g_count < DL_MAX) {
-    char *field[8];
+    char *field[9];
     char *p = line;
     int nfields = 0;
     dl_task *t;
 
     line[strcspn(line, "\r\n")] = 0;
-    /* Split on '|'. The last field is always the url, and it may itself be
-     * empty for a fid-queued task whose link is minted at download time. */
+    /* Split on '|'. Field 8 (the url) may itself be empty for a fid-queued task
+     * whose link is minted at download time; field 9, the source, only exists
+     * in files written by 0.13 and later. */
     field[0] = p;
     nfields = 1;
-    while(nfields < 8) {
+    while(nfields < 9) {
       char *bar = strchr(p, '|');
 
       if(!bar) {
@@ -543,7 +570,7 @@ load_queue(void) {
       nfields++;
       p = bar + 1;
     }
-    if(nfields != 7 && nfields != 8) {
+    if(nfields < 7) {
       continue;
     }
     t = &g_task[g_count++];
@@ -554,11 +581,20 @@ load_queue(void) {
     t->total = strtoll(field[3], NULL, 10);
     snprintf(t->dir, sizeof(t->dir), "%s", field[4]);
     snprintf(t->name, sizeof(t->name), "%s", field[5]);
-    if(nfields == 8) {
+    if(nfields >= 8) {
       snprintf(t->fid, sizeof(t->fid), "%s", field[6]);
       snprintf(t->url, sizeof(t->url), "%s", field[7]);
     } else {
       snprintf(t->url, sizeof(t->url), "%s", field[6]);
+    }
+    /* A missing or nonsensical source is left at 0, which task_src() reads as
+     * "work it out from the fid" - the rule every earlier version used. A value
+     * outside the known range is dropped here rather than trusted, because it
+     * indexes g_running[] a few lines later. */
+    if(nfields >= 9) {
+      int s = atoi(field[8]);
+
+      t->src = (s >= DL_SRC_DRIVE && s <= DL_SRC_BAIDU) ? s : 0;
     }
     /* A task that is neither a pasted URL nor a fid is not a download. */
     if(!t->fid[0] && (!t->url[0] || strncmp(t->url, "http", 4))) {
@@ -678,7 +714,7 @@ typedef struct {
   char errbody[220];
   char url[QUARK_URL_MAX];
   char hdrs[QUARK_COOKIE_MAX + 96];
-  int isq;
+  const char *ua;
   seg_pool *pool;      /* shared coordinator, for the in-flight counter */
 } seg_range;
 
@@ -745,8 +781,8 @@ seg_fetch(seg_range *r) {
   req.write_ctx = r;
   req.abort = &r->t->cancel;
   req.timeout_ms = 15000;
-  if(r->isq) {
-    req.user_agent = QUARK_DL_UA;
+  if(r->ua) {
+    req.user_agent = r->ua;
     if(r->hdrs[0]) {
       req.extra_headers = r->hdrs;
     }
@@ -852,7 +888,7 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
   seg_pool pool;
   seg_thread *st;
   char hdrs[QUARK_COOKIE_MAX + 96];
-  int isq;
+  const char *ua;
 
   if(n <= 0) {
     return 0;
@@ -869,8 +905,8 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
     return -3;
   }
 
-  hdr_snapshot(hdrs, sizeof(hdrs));
-  isq = quark_host(t->url);
+  ua = task_ua(t);
+  hdr_snapshot_for(t, hdrs, sizeof(hdrs));
 
   st = (seg_thread *)calloc((size_t)n, sizeof(*st));
   if(!st) {
@@ -884,10 +920,10 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
 
   boot_trace("下载 %s：分片 %d 片（每片 %lld 字节），续传 %lld 字节，登录头=%s",
              t->name, n, SEG_BYTES, have,
-             isq ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
+             ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
-  /* Launch ranges, at most SEG_CONNS in flight, until all are started. When the
-   * pool is full, wait for one to finish before launching the next. */
+  /* Launch ranges, at most seg_conns() in flight, until all are started. When
+   * the pool is full, wait for one to finish before launching the next. */
   while(next < n) {
     long long begin;
     long long end;
@@ -895,7 +931,7 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
     seg_thread *s;
 
     pthread_mutex_lock(&pool.lock);
-    while(pool.in_flight >= SEG_CONNS && !t->cancel) {
+    while(pool.in_flight >= seg_conns(t) && !t->cancel) {
       pthread_cond_wait(&pool.cond, &pool.lock);
     }
     if(t->cancel) {
@@ -925,7 +961,7 @@ dl_segmented(dl_task *t, int fd, long long have, long long total) {
     r->pool = &pool;
     snprintf(r->url, sizeof(r->url), "%s", t->url);
     snprintf(r->hdrs, sizeof(r->hdrs), "%s", hdrs);
-    r->isq = isq;
+    r->ua = ua;
 
     pthread_mutex_lock(&pool.lock);
     if(pool.cancelled) {
@@ -988,7 +1024,7 @@ probe_abort(void *ctx, const void *data, size_t len) {
 }
 
 static int
-dl_probe_total(dl_task *t, const char *hdrs, int isq, long long *total) {
+dl_probe_total(dl_task *t, const char *hdrs, const char *ua, long long *total) {
   http_req req;
   http_result res;
 
@@ -1005,8 +1041,8 @@ dl_probe_total(dl_task *t, const char *hdrs, int isq, long long *total) {
   req.write_ctx = NULL;
   req.abort = &t->cancel;
   req.timeout_ms = 15000;
-  if(isq) {
-    req.user_agent = QUARK_DL_UA;
+  if(ua) {
+    req.user_agent = ua;
     if(hdrs[0]) {
       req.extra_headers = hdrs;
     }
@@ -1059,7 +1095,7 @@ dl_attempt(dl_task *t) {
    * then spends minutes streaming. Threads here are pthread_create'd, so a few
    * more kilobytes of frame is not the hazard it is inside the web server. */
   char hdrs[QUARK_COOKIE_MAX + 96];
-  int isq;
+  const char *ua;
 
   if(path_join(part, sizeof(part), t->dir, t->name, ".part") ||
      path_join(final, sizeof(final), t->dir, t->name, "")) {
@@ -1143,8 +1179,8 @@ dl_attempt(dl_task *t) {
     dl_set_cookie(quark_download_cookie());
   }
 
-  hdr_snapshot(hdrs, sizeof(hdrs));
-  isq = quark_host(t->url);
+  ua = task_ua(t);
+  hdr_snapshot_for(t, hdrs, sizeof(hdrs));
 
   /* Learn the size before choosing a path: a big file is split into ranges and
    * fetched over several connections (a single connection is CDN-throttled),
@@ -1152,7 +1188,7 @@ dl_attempt(dl_task *t) {
    * Range, which the segmented path depends on. */
   {
     long long total = -1;
-    int prc = dl_probe_total(t, hdrs, isq, &total);
+    int prc = dl_probe_total(t, hdrs, ua, &total);
 
     if(prc < 0) {
       close(fd);
@@ -1216,8 +1252,8 @@ dl_attempt(dl_task *t) {
   req.write_ctx = &sink;
   req.abort = &t->cancel;
   req.timeout_ms = 15000;
-  if(isq) {
-    req.user_agent = QUARK_DL_UA;
+  if(ua) {
+    req.user_agent = ua;
     if(hdrs[0]) {
       req.extra_headers = hdrs;
     }
@@ -1231,7 +1267,7 @@ dl_attempt(dl_task *t) {
    * problems and are not. */
   boot_trace("下载 %s：URL %u 字节，续传 %lld 字节，登录头=%s", t->name,
              (unsigned)strlen(t->url), have,
-             isq ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
+             ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
   t->done = have;
   if(http_perform(&req, &res) < 0) {
@@ -1395,7 +1431,7 @@ pump_locked(void) {
       continue;
     }
     slot = task_src(t) - 1;
-    if(slot < 0 || slot > 1) {
+    if(slot < 0 || slot > 2) {
       continue;
     }
     /* Each source has its own budget, checked per candidate rather than by the
@@ -1433,6 +1469,19 @@ pump_locked(void) {
 }
 
 /* ------------------------------------------------------------ public API */
+
+void
+dl_set_baidu_cookie(const char *cookie) {
+  pthread_mutex_lock(&g_lock);
+  if(cookie && *cookie) {
+    /* No Referer. A baidu CDN link is not tied to a page, but it is tied to the
+     * netdisk UA - which task_ua() supplies per request - and to this cookie. */
+    snprintf(g_hdr_bd, sizeof(g_hdr_bd), "Cookie: %s\r\n", cookie);
+  } else {
+    g_hdr_bd[0] = 0;
+  }
+  pthread_mutex_unlock(&g_lock);
+}
 
 void
 dl_set_cookie(const char *cookie) {
@@ -1517,10 +1566,25 @@ dl_set_default_dir(const char *dir, char *err, size_t cap) {
 int
 dl_add(const char *url, const char *fid, const char *name, const char *dir,
        char *err, size_t cap) {
+  /* The old inference, kept so every existing caller - including the CI steps
+   * that grep for "dl_add(NULL, arr[i].fid" - carries on unchanged. A baidu
+   * task cannot use it, because a baidu fs_id is a numeric string that looks
+   * exactly like a quark fid. */
+  return dl_add_src(url, fid, name, dir,
+                    (fid && fid[0]) ? DL_SRC_DRIVE : DL_SRC_LINK, err, cap);
+}
+
+int
+dl_add_src(const char *url, const char *fid, const char *name, const char *dir,
+           int src, char *err, size_t cap) {
   char clean[512];
   dl_task *t = NULL;
   int i;
   int id;
+
+  if(src != DL_SRC_BAIDU && src != DL_SRC_DRIVE && src != DL_SRC_LINK) {
+    src = DL_SRC_LINK;
+  }
 
   /* A fid-queued task has no url up front: the link is minted at download time.
    * A plain pasted link has no fid and must be a full http(s) url. */
@@ -1571,11 +1635,13 @@ dl_add(const char *url, const char *fid, const char *name, const char *dir,
       continue;
     }
     /* Two fid-queued tasks are the same file by fid; two pasted links are the
-     * same by url. A fid and a pasted url never collide. */
+     * same by url. A fid and a pasted url never collide. The source is part of
+     * the identity now: a quark fid and a baidu fs_id are both numeric strings,
+     * so matching on the number alone would hand back the wrong task. */
     if(fid && fid[0]) {
-      same = e->fid[0] && !strcmp(e->fid, fid);
+      same = e->fid[0] && !strcmp(e->fid, fid) && task_src(e) == src;
     } else {
-      same = !e->fid[0] && !strcmp(e->url, url);
+      same = !e->fid[0] && task_src(e) == src && !strcmp(e->url, url);
     }
     if(!same) {
       continue;
@@ -1606,6 +1672,7 @@ dl_add(const char *url, const char *fid, const char *name, const char *dir,
     e->attempts = 0;
     e->done = 0;
     e->err[0] = 0;
+    e->src = src;
     if(fid && fid[0]) {
       snprintf(e->fid, sizeof(e->fid), "%s", fid);
       e->url[0] = 0; /* stale link: it will be re-minted */
@@ -1639,6 +1706,7 @@ dl_add(const char *url, const char *fid, const char *name, const char *dir,
   memset(t, 0, sizeof(*t));
   t->id = g_next_id++;
   t->state = DL_QUEUED;
+  t->src = src;
   if(fid && fid[0]) {
     snprintf(t->fid, sizeof(t->fid), "%s", fid);
   } else {
@@ -1817,9 +1885,46 @@ dl_retry(int id) {
 /* A drive task is queued by fid, a pasted link has no fid to fetch a link for.
  * That is the whole difference, and it survives a restart because fid is
  * persisted with the task. */
+/* Which surface queued a task.
+ *
+ * A task restored from a queue file written before 0.13 has src 0 and is
+ * classified the way every earlier version did it: a stored fid means the
+ * drive, a bare URL means a pasted link. A baidu task always carries an
+ * explicit source, because its fs_id is a numeric string that would otherwise
+ * be read as a quark fid - the collision this field exists to prevent. */
 static int
 task_src(const dl_task *t) {
+  if(t->src == DL_SRC_BAIDU || t->src == DL_SRC_DRIVE ||
+     t->src == DL_SRC_LINK) {
+    return t->src;
+  }
   return t->fid[0] ? DL_SRC_DRIVE : DL_SRC_LINK;
+}
+
+/* The UA this task's requests have to present, or NULL when it needs none.
+ *
+ * A quark file gets the client UA; a baidu file gets "netdisk"; a pasted link
+ * gets nothing unless it points at a quark host, which is how a manually pasted
+ * quark direct link has always been handled and must keep being handled. The
+ * two values are not interchangeable - a baidu link handed the quark UA, or the
+ * other way round, is answered 403 with nothing in the body to explain it. */
+static const char *
+task_ua(const dl_task *t) {
+  switch(task_src(t)) {
+    case DL_SRC_BAIDU:
+      return BD_DL_UA;
+    case DL_SRC_DRIVE:
+      return QUARK_DL_UA;
+    default:
+      return quark_host(t->url) ? QUARK_DL_UA : NULL;
+  }
+}
+
+/* Ranges in flight per file. Quark's CDN throttles a single connection, so
+ * eight; baidu throttles the account, so twelve and no more. */
+static int
+seg_conns(const dl_task *t) {
+  return task_src(t) == DL_SRC_BAIDU ? SEG_CONNS_BD : SEG_CONNS;
 }
 
 int
@@ -1850,10 +1955,10 @@ dl_running(int src) {
   int n;
 
   pthread_mutex_lock(&g_lock);
-  if(src == DL_SRC_DRIVE || src == DL_SRC_LINK) {
+  if(src >= DL_SRC_DRIVE && src <= DL_SRC_BAIDU) {
     n = g_running[src - 1];
   } else {
-    n = g_running[0] + g_running[1];
+    n = g_running[0] + g_running[1] + g_running[2];
   }
   pthread_mutex_unlock(&g_lock);
   return n;
@@ -1862,7 +1967,7 @@ dl_running(int src) {
 int
 dl_limit(int src) {
   int n;
-  int slot = (src == DL_SRC_LINK) ? 1 : 0;
+  int slot = (src >= DL_SRC_DRIVE && src <= DL_SRC_BAIDU) ? src - 1 : 0;
 
   pthread_mutex_lock(&g_lock);
   n = g_limit[slot];
@@ -1872,7 +1977,7 @@ dl_limit(int src) {
 
 int
 dl_set_limit(int src, int n) {
-  int slot = (src == DL_SRC_LINK) ? 1 : 0;
+  int slot = (src >= DL_SRC_DRIVE && src <= DL_SRC_BAIDU) ? src - 1 : 0;
   int before;
   int changed = 0;
 
@@ -1935,9 +2040,11 @@ dl_json(char *out, size_t cap) {
   if(app(out, cap, &used, "{\"dir\":") < 0 ||
      jstr(out, cap, &used, g_dir) < 0 ||
      app(out, cap, &used,
-         ",\"limit_drive\":%d,\"limit_link\":%d,"
-         "\"running_drive\":%d,\"running_link\":%d,\"tasks\":[",
-         g_limit[0], g_limit[1], g_running[0], g_running[1]) < 0) {
+         ",\"limit_drive\":%d,\"limit_link\":%d,\"limit_baidu\":%d,"
+         "\"running_drive\":%d,\"running_link\":%d,\"running_baidu\":%d,"
+         "\"tasks\":[",
+         g_limit[0], g_limit[1], g_limit[2], g_running[0], g_running[1],
+         g_running[2]) < 0) {
     return -1;
   }
   pthread_mutex_lock(&g_lock);
@@ -1990,7 +2097,10 @@ dl_json(char *out, size_t cap) {
              "\"done\":%lld,\"total\":%lld,\"speed\":%lld,\"exists\":%s,"
              "\"name\":",
              t->id, state_name(t->state),
-             task_src(t) == DL_SRC_DRIVE ? "drive" : "link", t->attempts,
+             task_src(t) == DL_SRC_DRIVE   ? "drive"
+             : task_src(t) == DL_SRC_BAIDU ? "baidu"
+                                           : "link",
+             t->attempts,
              t->done, t->total,
              speed, exists < 0 ? "null" : (exists ? "true" : "false")) < 0 ||
          jstr(out, cap, &used, t->name) < 0 ||

@@ -43,6 +43,27 @@
 #define SEG_CONNS 8                     /* parallel connections per file */
 #define SEG_MIN_BYTES (2 * SEG_BYTES)   /* split only above this */
 
+/* Baidu is the opposite case, and the reason this is now per source. A quark
+ * CDN throttles one connection, so eight ranges are how a four-gigabyte file
+ * saturates the link; baidu throttles the account, so ranges past a dozen buy
+ * almost nothing. Sixteen measured ~46 MB/s on a gigabit line, twelve lands a
+ * few percent under and looks like far less traffic to the risk control. */
+#define SEG_CONNS_BD 12
+
+/* One baidu file at a time. Two files at sixteen ranges each is 32 concurrent
+ * requests to a single account, which is the pattern that gets an account
+ * flagged; the speed that buys is not worth the account. */
+#define DL_DEFAULT_LIMIT_BD 1
+
+/* What a baidu CDN request has to look like.
+ *
+ * Not the browser UA and not the console's: a link minted for the netdisk
+ * client answers 403 to anything else, and pan.baidu.com - the value the
+ * official OAuth path wants - is the wrong one for a cookie session. Getting
+ * this backwards is the single easiest way to make a download fail with no
+ * explanation, which is why it lives here next to the other per-source knobs. */
+#define BD_DL_UA "netdisk"
+
 /* Loads the persisted queue and settings, creating the data directory. */
 int dl_init(const char *data_dir);
 
@@ -75,6 +96,14 @@ int dl_set_default_dir(const char *dir, char *err, size_t cap);
 int dl_add(const char *url, const char *fid, const char *name, const char *dir,
            char *err, size_t cap);
 
+/* The same queue, told which surface the task came from. dl_add keeps its
+ * three-argument shape and infers the source the old way (a fid means the
+ * drive, a bare URL means a pasted link) so none of the existing call sites -
+ * or the CI steps that grep them - had to change. Baidu calls this one, because
+ * a baidu fs_id looks exactly like a quark fid and cannot be guessed. */
+int dl_add_src(const char *url, const char *fid, const char *name,
+               const char *dir, int src, char *err, size_t cap);
+
 /* The session a quark download has to present, and the last word on it.
  *
  * A CDN-hosted quark link answers HTTP 412 to any request that does not look
@@ -87,6 +116,13 @@ int dl_add(const char *url, const char *fid, const char *name, const char *dir,
  * The copy is taken here rather than borrowed so the queue never reads a
  * session the API thread is rewriting. */
 void dl_set_cookie(const char *cookie);
+
+/* Publishes the baidu session, which is a different header block on purpose: a
+ * baidu CDN request carries the cookie and a netdisk UA and nothing else, while
+ * a quark one adds a pan.quark.cn Referer. Kept as its own entry point rather
+ * than a source parameter on dl_set_cookie so the two logins cannot be merged
+ * by a careless call. NULL clears it on logout. */
+void dl_set_baidu_cookie(const char *cookie);
 
 /* Puts a finished task back in the queue. id < 0 retries every finished task.
  * Returns the number of tasks queued. */
@@ -117,6 +153,11 @@ int dl_cancel(int id, int src);
 #define DL_SRC_ALL   0
 #define DL_SRC_DRIVE 1
 #define DL_SRC_LINK  2
+/* A file picked from the baidu pane. Its id is a baidu fs_id, a numeric string
+ * indistinguishable from a quark fid, so "fid is non-empty" stopped being a way
+ * to tell the two apart: the source is stored on the task instead. Everything
+ * else - the file layout, the .part resume, the speed sampling - is shared. */
+#define DL_SRC_BAIDU 3
 
 /* Concurrent download limit, one budget per source. Two counters rather than
  * one shared: a 40-file drive batch used to fill every slot, so a link the user
