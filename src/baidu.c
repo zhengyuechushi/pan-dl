@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #include "boot.h"
+#include "bdqrb.h"
 #include "cookie.h"
 #include "httpc.h"
 #include "json.h"
@@ -685,6 +686,15 @@ bd_gid(char *out, size_t cap) {
  * to. */
 static char g_qr_gid[64];
 
+/* The scan's own cookie jar. getqrcode sets BAIDUID on passport.baidu.com, and
+ * the exchange at the end of the flow only hands out a session to a caller that
+ * comes back with it - a request from a "different browser" is answered with a
+ * login page instead of credentials. One mutex guards this jar and the waiter's
+ * state below, because a new scan starts on a request thread while the previous
+ * waiter may still be inside a poll. */
+static pthread_mutex_t g_qr_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_qr_jar[BD_COOKIE_MAX];
+
 static const char *
 bd_qr_gid(void) {
   if(!g_qr_gid[0]) {
@@ -855,6 +865,14 @@ bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
     json_free(v);
     return -1;
   }
+  /* Kept for the exchange at the end of the flow. qrbdusslogin only hands out a
+   * session to the caller that asked for the code - the BAIDUID set here is how
+   * it recognises them, and a request without it gets a login page back. */
+  pthread_mutex_lock(&g_qr_lock);
+  g_qr_jar[0] = 0;
+  cookie_jar_merge(g_qr_jar, sizeof(g_qr_jar), meta.set_cookie);
+  pthread_mutex_unlock(&g_qr_lock);
+  boot_trace("百度扫码：取码带回 Set-Cookie %d 字节", (int)strlen(meta.set_cookie));
   /* What the live service actually returns here is neither an absolute URL nor
    * a path: imgurl comes back as "passport.baidu.com/v2/api/qrcode?sign=..."
    * with no scheme at all. Handed to <img src> that resolves against the console
@@ -880,16 +898,149 @@ bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap, char *err,
   return 0;
 }
 
+/* Step 3 of the scan login, and the one that is easy to miss.
+ *
+ * The value the channel hands over after the confirm tap is not a BDUSS. It is
+ * a one-shot ticket, worth a session only at qrbdusslogin, and only when the
+ * call comes back with the cookie jar that asked for the code. Storing the
+ * ticket as if it were a BDUSS is the mistake that produces an account which
+ * reports "logged in" and then answers -6 to every listing - which is what the
+ * first build did: it waited for a status the service never sends, so nothing
+ * was ever exchanged at all.
+ *
+ * The session arrives as Set-Cookie on this response, and the same values also
+ * sit in the body under data.session. Both are used: the header is what a
+ * browser keeps, the body survives a deployment that stops setting the header.
+ * Which one this service honours is settled by asking it who we are, not by
+ * guessing. */
+static int
+qr_exchange(const char *ticket, const char *jar, bd_session *s, char *err,
+            size_t errcap) {
+  char url[1400];
+  char enc[900];
+  char pair[700];
+  char bduss[600];
+  char stoken[200];
+  char setc[BD_COOKIE_MAX];
+  char cand[2][BD_COOKIE_MAX];
+  char note[260];
+  char werr[300];
+  char *body = NULL;
+  size_t blen = 0;
+  http_result meta;
+  long long tt = (long long)time(NULL) * 1000;
+  int i;
+
+  bduss[0] = 0;
+  stoken[0] = 0;
+  setc[0] = 0;
+  note[0] = 0;
+  werr[0] = 0;
+  cand[0][0] = 0;
+  cand[1][0] = 0;
+  for(i = 0; i < 2 && !bduss[0]; i++) {
+    /* Appended the way the browser appends it - as it came back from the
+     * channel. A ticket that turns up percent-encoded is retried decoded,
+     * because both forms are in circulation and the service accepts one. */
+    if(i == 0) {
+      snprintf(enc, sizeof(enc), "%s", ticket);
+    } else {
+      bd_url_dec(ticket, enc, sizeof(enc));
+    }
+    snprintf(url, sizeof(url),
+             BD_PASSPORT "/v3/login/main/qrbdusslogin?bduss=%s"
+             "&u=https%%3A%%2F%%2Fpan.baidu.com%%2Fdisk%%2Fhome"
+             "&loginVersion=v4&qrcode=1&tpl=netdisk&apiver=v3"
+             "&tt=%lld&v=%lld&traceid=&callback=",
+             enc, tt, tt);
+    free(body);
+    body = NULL;
+    blen = 0;
+    memset(&meta, 0, sizeof(meta));
+    if(fetch_n(url, jar && jar[0] ? jar : NULL, BD_WEB_UA, &body, &blen, &meta,
+               0, err, errcap)) {
+      continue;
+    }
+    snprintf(setc, sizeof(setc), "%s", meta.set_cookie);
+    boot_trace("百度扫码：换登录态 HTTP %d，%d 字节，Set-Cookie %d 字节",
+               meta.status, (int)blen, (int)strlen(setc));
+    bd_login_body(body, bduss, sizeof(bduss), stoken, sizeof(stoken));
+  }
+  /* The service's own sentence, kept for the page: 310005 means the ticket was
+   * already spent or the code had expired, and that is a different instruction
+   * than "the session was not accepted". */
+  bd_login_msg(body, note, sizeof(note));
+  if(!bduss[0] && body && blen) {
+    keep_raw(body, blen);
+  }
+  free(body);
+  if(!setc[0] && !bduss[0] && !note[0]) {
+    if(!err[0]) {
+      snprintf(err, errcap, "换登录态没有响应");
+    }
+    return -1;
+  }
+  if(bduss[0]) {
+    snprintf(cand[0], sizeof(cand[0]), "%s", setc);
+    snprintf(pair, sizeof(pair), "BDUSS=%s", bduss);
+    cookie_jar_put(cand[0], sizeof(cand[0]), pair);
+    if(stoken[0]) {
+      snprintf(pair, sizeof(pair), "STOKEN=%s", stoken);
+      cookie_jar_put(cand[0], sizeof(cand[0]), pair);
+    }
+    /* Second candidate: the credentials alone. The jar is what pan.baidu.com
+     * expects, but a stripped cookie is what this service has accepted
+     * historically, and one extra request settles it. */
+    snprintf(cand[1], sizeof(cand[1]), "BDUSS=%s%s%s", bduss,
+             stoken[0] ? "; STOKEN=" : "", stoken[0] ? stoken : "");
+  } else {
+    /* No body credential: fall back to the header, which is where a browser
+     * would have got it from. */
+    snprintf(cand[0], sizeof(cand[0]), "%s", setc);
+  }
+
+  for(i = 0; i < 2; i++) {
+    if(!strstr(cand[i], "BDUSS=")) {
+      continue;
+    }
+    memset(s, 0, sizeof(*s));
+    snprintf(s->cookie, sizeof(s->cookie), "%.6800s", cand[i]);
+    s->valid = 1;
+    werr[0] = 0;
+    if(!bd_whoami(s, werr, sizeof(werr))) {
+      /* Nothing is reported as a login before the service has named the
+       * account, so the page and the queue can trust `valid` from here on. */
+      if(bd_save(s)) {
+        snprintf(err, errcap,
+                 "扫码成功但写 baidu-cookie.txt 失败（数据目录不可写）");
+        return -1;
+      }
+      boot_trace("百度扫码：换到会话（候选 %d，%d 字节）", i + 1,
+                 (int)strlen(s->cookie));
+      return 0;
+    }
+    boot_trace("百度扫码：候选 %d 未被接受（%.160s）", i + 1, werr);
+  }
+  if(!strstr(cand[0], "BDUSS=") && !strstr(cand[1], "BDUSS=")) {
+    if(note[0]) {
+      snprintf(err, errcap, "百度没换出会话：%.220s", note);
+    } else {
+      snprintf(err, errcap,
+               "换登录态的响应里没有 BDUSS（Set-Cookie %d 字节），扫码未生效",
+               (int)strlen(setc));
+    }
+    return -1;
+  }
+  snprintf(err, errcap, "扫到了，但百度没认这个会话：%.280s", werr);
+  return -1;
+}
+
 int
-bd_qr_poll(const char *sign, bd_session *s, int read_ms, char *err,
-           size_t errcap) {
+bd_qr_poll(const char *sign, const char *jar, bd_session *s, int read_ms,
+           char *err, size_t errcap) {
   char url[1000];
   char jerr[120];
   char cv[600];
-  /* On the stack now that the only caller is the waiter thread, which is given
-   * a stack of its own for exactly this. It used to be static because the call
-   * ran on libmicrohttpd's worker, whose stack is not ours to spend 7 KB of. */
-  char dec[BD_COOKIE_MAX];
   char *body = NULL;
   size_t blen = 0;
   http_result meta;
@@ -909,7 +1060,7 @@ bd_qr_poll(const char *sign, bd_session *s, int read_ms, char *err,
            BD_PASSPORT "/channel/unicast?channel_id=%s&tpl=netdisk&gid=%s"
            "&callback=&apiver=v3&tt=%lld&_=%lld",
            sign, bd_qr_gid(), tt, tt);
-  if(fetch_n(url, NULL, BD_WEB_UA, &body, &blen, &meta,
+  if(fetch_n(url, jar && jar[0] ? jar : NULL, BD_WEB_UA, &body, &blen, &meta,
              read_ms > 0 ? read_ms : BD_QR_POLL_READ_MS, err, errcap)) {
     /* Giving up first is the normal case here, not a failure: nothing has
      * happened on the channel yet. Reported as a plain "not yet" so the page
@@ -954,32 +1105,18 @@ bd_qr_poll(const char *sign, bd_session *s, int read_ms, char *err,
   }
   st = json_int(json_get(cvj, "status"), -1);
   val = json_str(json_get(cvj, "v"), NULL);
-  if(st == 2 && val && val[0]) {
-    char werr[400];
-
-    bd_url_dec(val, dec, sizeof(dec));
+  /* The confirm tap is status 0 carrying a ticket in v. It is not a BDUSS, so
+   * nothing here is a login until qr_exchange has bought a real session with
+   * it. status 1 is "scanned, waiting for the tap"; 3 and 4 are the phone
+   * backing out. 2 with a ticket is what some client libraries renumber the
+   * success case to, and waiting for one exact number is what left the page
+   * sitting on "已扫码" forever, so both are accepted. */
+  if((st == 0 || st == 2) && val && val[0]) {
     json_free(cvj);
-    if(!dec[0]) {
-      snprintf(err, errcap, "扫码已完成但没拿到 BDUSS");
-      return -1;
-    }
-    /* v is the BDUSS value itself, and it is all these endpoints need. The
-     * session is written before it is verified so a verification failure still
-     * leaves something to inspect, but nothing is reported as a login until the
-     * service answers with an identity. */
-    memset(s, 0, sizeof(*s));
-    snprintf(s->cookie, sizeof(s->cookie), "BDUSS=%s", dec);
-    s->valid = 1;
-    if(bd_save(s)) {
-      snprintf(err, errcap, "扫码成功但写 baidu-cookie.txt 失败（数据目录不可写）");
-      return -1;
-    }
-    boot_trace("百度扫码：拿到 BDUSS %d 字节，开始验证", (int)strlen(dec));
-    if(bd_whoami(s, werr, sizeof(werr))) {
-      snprintf(err, errcap, "扫到了，但百度没认这个会话：%.300s", werr);
-      return -1;
-    }
-    return BD_QR_OK;
+    /* BD_QR_FAILED, not -1: an exchange that came back without a usable
+     * session is a conclusion, not a hiccup. Retrying it would just spend the
+     * same consumed ticket again, three times, against a service that counts. */
+    return qr_exchange(val, jar, s, err, errcap) ? BD_QR_FAILED : BD_QR_OK;
   }
   json_free(cvj);
   switch(st) {
@@ -999,10 +1136,16 @@ bd_qr_poll(const char *sign, bd_session *s, int read_ms, char *err,
  * this; the number is only here so a waiter that nobody ever answers stops. */
 #define BD_QR_LIFETIME_S 240
 
+/* How long to keep saying "已扫码" after the phone has scanned but never
+ * confirmed. The code itself dies after a couple of minutes, and a channel that
+ * was scanned and then abandoned answers "nothing yet" forever - without this
+ * the page would sit on a hint telling the user to tap a button that is no
+ * longer connected to anything. */
+#define BD_QR_CONFIRM_WAIT_S 120
+
 /* The state below belongs to whichever scan was started last. `gen` is what
  * makes a superseded waiter harmless: it checks that it is still the current
  * one before publishing anything, and exits without touching the state. */
-static pthread_mutex_t g_qr_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_qr_state = BD_QR_IDLE;
 static int g_qr_gen;
 static char g_qr_sign[224];
@@ -1041,13 +1184,19 @@ static void *
 qr_worker(void *arg) {
   int gen = (int)(intptr_t)arg;
   char sign[224];
+  /* Snapshotted once: a new scan on the request thread replaces the jar, and a
+   * waiter that has been superseded must not carry the next scan's BAIDUID to
+   * the previous channel. */
+  char jar[BD_COOKIE_MAX];
   char err[400];
   int shaky = 0;
   time_t deadline;
+  time_t scanned_at = 0;
   bd_session s;
 
   pthread_mutex_lock(&g_qr_lock);
   snprintf(sign, sizeof(sign), "%s", g_qr_sign);
+  snprintf(jar, sizeof(jar), "%s", g_qr_jar);
   pthread_mutex_unlock(&g_qr_lock);
   deadline = time(NULL) + BD_QR_LIFETIME_S;
 
@@ -1056,13 +1205,22 @@ qr_worker(void *arg) {
 
     memset(&s, 0, sizeof(s));
     err[0] = 0;
-    rc = bd_qr_poll(sign, &s, BD_QR_POLL_READ_MS, err, sizeof(err));
+    rc = bd_qr_poll(sign, jar, &s, BD_QR_POLL_READ_MS, err, sizeof(err));
     if(!qr_current(gen)) {
       break;                  /* superseded: publish nothing over the new scan */
     }
     if(rc == BD_QR_WAITING || rc == BD_QR_SCANNED) {
       if(rc == BD_QR_SCANNED) {
+        if(!scanned_at) {
+          scanned_at = time(NULL);
+        }
         qr_publish(gen, BD_QR_SCANNED, NULL, NULL);
+        /* Scanned and then abandoned: say the code is spent instead of leaving
+         * the hint up for four minutes. */
+        if(time(NULL) - scanned_at > BD_QR_CONFIRM_WAIT_S) {
+          qr_publish(gen, BD_QR_EXPIRED, NULL, NULL);
+          break;
+        }
       }
       if(time(NULL) > deadline) {
         qr_publish(gen, BD_QR_EXPIRED, NULL, NULL);
@@ -1076,6 +1234,10 @@ qr_worker(void *arg) {
     }
     if(rc == BD_QR_EXPIRED) {
       qr_publish(gen, BD_QR_EXPIRED, NULL, NULL);
+      break;
+    }
+    if(rc == BD_QR_FAILED) {
+      qr_publish(gen, BD_QR_FAILED, NULL, err);
       break;
     }
     /* A transport hiccup is not a dead QR code. The usual cause is a wait that

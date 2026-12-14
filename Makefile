@@ -50,7 +50,7 @@ BIN       := quark-dl_v$(APP_VERSION).elf
 LINUX_BIN := quark-dl-linux
 SRCS      := src/main.c src/websrv.c src/api.c src/kern.c src/asset.c src/notify.c \
              src/net.c src/httpc.c src/dl.c src/json.c src/cookie.c src/quark.c \
-             src/baidu.c \
+             src/baidu.c src/bdqrb.c \
              src/boot.c src/shell.c src/launcher.c
 HEADERS   := $(wildcard src/*.h)
 

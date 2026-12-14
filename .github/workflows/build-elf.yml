@@ -487,6 +487,9 @@ jobs:
               'the waiter is not declared'
           assert 'pthread_create(&th, &at, qr_worker' in bd, 'no waiter thread'
           assert 'BD_QR_LIFETIME_S' in bd, 'a waiter nobody answers never stops'
+          # 扫了不确认时通道永远回"没动静"，页面会一直停在"已扫码"提示上。
+          assert 'BD_QR_CONFIRM_WAIT_S' in bd, \
+              'an unconfirmed scan is waited on forever'
           assert 'BD_QR_FAILED' in hdr, 'waiter failure has no state'
           assert 'bd_qr_bg_start(sign)' in api, 'scan start does not launch the waiter'
           assert 'bd_qr_bg_fetch(' in api, 'poll does not read the cache'
@@ -507,6 +510,23 @@ jobs:
           assert 'strstr(err, "读取超时")' in bd, \
               'a sampled timeout is reported as a failure'
           assert 'code == 1 || code == -1' in bd, 'errno=1 is treated as an error'
+          # 手机点「确认登录」之后 channel 给的是 status=0 加一张一次性票据，不是
+          # BDUSS：票据要到 /v3/login/main/qrbdusslogin 换，而且必须带上取码时
+          # 那份 cookie jar。上一版等的是 status=2，服务端从来不发，页面就一直
+          # 停在"已扫码，在手机上点确认"——真机上就是这个现象。
+          qrb = io.open('src/bdqrb.c', encoding='utf-8').read()
+          qrbh = io.open('src/bdqrb.h', encoding='utf-8').read()
+          assert 'st == 0 || st == 2' in bd, 'the confirm status is not recognised'
+          assert '/v3/login/main/qrbdusslogin' in bd, 'the ticket is never exchanged'
+          assert 'bd_login_body(' in qrb and 'int bd_login_body(' in qrbh, \
+              'no reader for the exchange body'
+          assert 'bd_login_body(body, bduss' in bd, 'the exchange ignores the body'
+          assert 'BD_BODY_BDUSS_MIN 64' in qrb, \
+              'the 32-character ticket can be stored as a BDUSS'
+          assert 'netdisk#' in qrb, 'stokenList is not read for the netdisk token'
+          assert 'cookie_jar_merge(g_qr_jar' in bd, 'getqrcode Set-Cookie is dropped'
+          assert 'bd_qr_poll(sign, jar,' in bd, 'the waiter does not carry the jar'
+          assert 'bd_whoami(s, werr' in bd, 'the exchanged session is not verified'
           # 缓存里没有"在等"这件事时，页面必须让用户重取一张，不能干等。
           assert "d.state === 'idle'" in page, 'page keeps waiting on a dead scan'
           assert 'setInterval(bQrPoll, 2000)' in page, \
@@ -781,6 +801,17 @@ jobs:
           grep -q 'at_word_start(raw, p)' src/cookie.c
           grep -q 'take_line(line, cand' src/cookie.c
           ! grep -q 'n = take_value(line, cand' src/cookie.c
+
+      # 扫码换会话那一步只有真机扫一次才走得到，而这正是"扫了没反应"卡住的地方。
+      # 响应是伪 JSONP（单引号 + &quot;，或纯 JSON），真正要的两个值深在
+      # data.session 里；更要紧的是 32 位的临时票据绝不能当 BDUSS 存下来 ——
+      # 那样会得到一个"显示已登录、每个接口 -6"的账号。这些都在这里离线钉住。
+      - name: Scan login body
+        run: |
+          set -e
+          cc -std=c11 -Wall -Wextra -Werror -Isrc -o /tmp/test-bdbody \
+             tools/test-bdbody.c src/bdqrb.c
+          /tmp/test-bdbody
 
       - name: Log on failure
         if: failure()

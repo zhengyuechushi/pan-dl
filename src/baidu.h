@@ -114,7 +114,13 @@ int bd_cookie_keys(const char *cookie, char *out, size_t cap, int *count);
  * a cached answer and always gets one in microseconds.
  *
  * On BD_QR_OK the session handed back has been verified against the service and
- * saved, so no second confirmation call is needed. */
+ * saved, so no second confirmation call is needed.
+ *
+ * What the channel says after the confirm tap is a *ticket*, not a BDUSS: the
+ * unconfirmed scan is status 1, the tap is status 0 with a one-shot value, and
+ * that value only becomes a session at /v3/login/main/qrbdusslogin - with the
+ * cookie jar from bd_qr_new's getqrcode call. bd_qr_poll does that exchange
+ * itself so no caller can store the ticket by mistake. */
 #define BD_QR_IDLE (-1)   /* nothing is being waited on */
 #define BD_QR_WAITING 0
 #define BD_QR_SCANNED 1   /* phone scanned, waiting for the confirm tap */
@@ -124,10 +130,12 @@ int bd_cookie_keys(const char *cookie, char *out, size_t cap, int *count);
 
 int bd_qr_new(char *imgurl, size_t urlcap, char *sign, size_t signcap,
               char *err, size_t errcap);
-/* `read_ms` bounds one wait; 0 means the stock 30 s. Returns a BD_QR_* code or
- * -1 with err set. Called from the waiter thread, never from a request. */
-int bd_qr_poll(const char *sign, bd_session *s, int read_ms, char *err,
-               size_t errcap);
+/* `read_ms` bounds one wait; 0 means the stock 30 s. `jar` is the cookie jar
+ * captured by bd_qr_new - both the channel and the exchange want it.
+ * Returns a BD_QR_* code or -1 with err set. Called from the waiter thread,
+ * never from a request. */
+int bd_qr_poll(const char *sign, const char *jar, bd_session *s, int read_ms,
+               char *err, size_t errcap);
 
 /* The waiter. start replaces any waiter already running; stop drops it (logout,
  * or a manual cookie paste, which must not be overwritten by a late scan).
