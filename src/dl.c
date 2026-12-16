@@ -113,7 +113,6 @@ static void save_locked(void);
 static int task_src(const dl_task *t);
 static const char *task_ua(const dl_task *t);
 static void hdr_snapshot_for(const dl_task *t, char *out, size_t cap);
-static int seg_conns(const dl_task *t);
 /* Reads the business code out of a refusal body; defined with the probe it
  * belongs to, used by every path that has to explain a 4xx. */
 static int refusal_code(const char *body);
@@ -1235,7 +1234,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
              t->name, n, SEG_BYTES, pool.complete, done_bytes - part_bytes,
              part_bytes, ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
-  /* Launch only the missing ranges, at most seg_conns() in flight. The slot
+  /* Launch only the missing ranges, at most SEG_CONNS in flight. The slot
    * wait is per candidate, so a file whose map is already full costs nothing. */
   while(next < n) {
     long long begin;
@@ -1248,7 +1247,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
       continue;
     }
     pthread_mutex_lock(&pool.lock);
-    while(pool.in_flight >= seg_conns(t) && !t->cancel) {
+    while(pool.in_flight >= SEG_CONNS && !t->cancel) {
       pthread_cond_wait(&pool.cond, &pool.lock);
     }
     if(t->cancel) {
@@ -1383,10 +1382,15 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
      * to zero bytes. The bytes of an unfinished range are addressed by its own
      * offset, so keeping them costs nothing but the space that was already
      * preallocated. */
-    if(fsync(fd) != 0) {
-      boot_trace("下载 %s：.part 落盘失败：%s", t->name, strerror(errno));
+    /* A true cancel (not a pause: dl_pause also sets cancel to abort the
+     * transport) deletes the files itself, so do not write a map back after
+     * the user already asked for the bytes to be gone. */
+    if(!t->cancel || t->pause) {
+      if(fsync(fd) != 0) {
+        boot_trace("下载 %s：.part 落盘失败：%s", t->name, strerror(errno));
+      }
+      map_save(pool.mapfile, total, pool.bits, pool.part, n);
     }
-    map_save(pool.mapfile, total, pool.bits, pool.part, n);
     boot_trace("下载 %s：未完成（rc=%d），%d/%d 片已完成，保留 %lld/%lld 字节（其中 %lld 在未完成的片里）",
                t->name, result, pool.complete, n, done_bytes, total, part_bytes);
   }
@@ -1501,6 +1505,14 @@ dl_probe_total(dl_task *t, const char *hdrs, const char *ua, long long *total) {
   if(res.status == 400 || res.status == 401 || res.status == 403 ||
      res.status == 404 || res.status == 410 || res.status == 412) {
     int code = refusal_code(ps.body);
+    /* Baidu's CDN answers a freshly minted link with 403/412 often enough that
+     * treating every refusal as permanent is what made downloads "fail all the
+     * time". Only the blacklist codes are truly permanent; anything else gets a
+     * fresh link on the worker's next attempt. Return -4 so the caller knows to
+     * try the other link flavour once before handing it back as retryable. */
+    int bd_retry = task_src(t) == DL_SRC_BAIDU &&
+                   (res.status == 403 || res.status == 412) &&
+                   code != BD_CODE_BLACKLIST_A && code != BD_CODE_BLACKLIST_B;
 
     if(res.status == 412) {
       if(code) {
@@ -1520,7 +1532,7 @@ dl_probe_total(dl_task *t, const char *hdrs, const char *ua, long long *total) {
                "code=%d 响应体=%.150s",
                t->name, res.status, res.redirects, (unsigned)strlen(t->url),
                (unsigned)strlen(res.final_url), code, ps.body);
-    return -3;
+    return bd_retry ? -4 : -3;
   }
   if(res.status != 200 && res.status != 206) {
     if(res.status == 0 && res.err[0]) {
@@ -1575,7 +1587,8 @@ finish_file(dl_task *t, const char *part, const char *final) {
 }
 
 
-/* 0 done, -1 retry, -2 cancelled, -3 permanent. */
+/* 0 done, -1 retry, -2 cancelled, -3 permanent, -4 probe refused but a fresh
+ * baidu link may work (never leaves this file; -1 is returned to the worker). */
 static int
 dl_attempt(dl_task *t) {
   /* dir (300) + name (512) + a slash and ".part" suffix. The name can now be a
@@ -1603,6 +1616,22 @@ dl_attempt(dl_task *t) {
      path_join(final, sizeof(final), t->dir, t->name, "")) {
     snprintf(t->err, sizeof(t->err), "目标路径过长");
     return -3;
+  }
+  /* A cancel can land between pump starting this thread and the first open();
+   * without this check the task would create a fresh .part after cancel had
+   * already cleaned up. */
+  if(t->cancel) {
+    return -2;
+  }
+  /* Baidu runs the single-connection path below and never reads a range map.
+   * A map left by an older segmented build would only be a stray file. */
+  if(task_src(t) == DL_SRC_BAIDU) {
+    char oldmap[1024];
+
+    map_path(oldmap, sizeof(oldmap), t);
+    if(oldmap[0]) {
+      unlink(oldmap);
+    }
   }
   /* A name can now carry a relative path ("剧集/第01话/第03集.mkv"). The base
    * directory was made at add time, but the folders under it are made here,
@@ -1655,6 +1684,10 @@ dl_attempt(dl_task *t) {
    * ends up with the same permissions as everything else under /data/homebrew
    * - which is also what lets a tool on the console replace or rename it. */
   (void)fchmod(fd, 0777);
+  if(t->cancel) {
+    close(fd);
+    return -2;
+  }
 
   /* A fid-queued file mints its direct link here, at the moment it actually
    * starts, instead of at add time. That is what keeps a file that waited in
@@ -1710,6 +1743,10 @@ dl_attempt(dl_task *t) {
 
   ua = task_ua(t);
   hdr_snapshot_for(t, hdrs, sizeof(hdrs));
+  if(t->cancel) {
+    close(fd);
+    return -2;
+  }
 
   /* Learn the size before choosing a path: a big file is split into ranges and
    * fetched over several connections (a single connection is CDN-throttled),
@@ -1726,7 +1763,8 @@ dl_attempt(dl_task *t) {
      * the caller can know in advance. One extra mint on a failure costs an API
      * call; the alternative was a folder of six files all reporting "链接无效"
      * with the same bytes fetchable a second earlier. */
-    if(prc == -3 && task_src(t) == DL_SRC_BAIDU && t->srcpath[0] && !used_dlna) {
+    if((prc == -3 || prc == -4) && task_src(t) == DL_SRC_BAIDU &&
+       t->srcpath[0] && !used_dlna) {
       char again[BD_URL_MAX];
       char qerr[300];
 
@@ -1745,12 +1783,21 @@ dl_attempt(dl_task *t) {
     }
     if(prc < 0) {
       close(fd);
-      return prc;
+      /* -4 is "the CDN refused this link but a fresh one may work". The worker
+       * retries dl_attempt (which mints a new link) instead of failing the task
+       * on the first 403/412. */
+      return prc == -4 ? -1 : prc;
     }
     if(total > 0) {
       t->total = total;
     }
-    if(total >= SEG_MIN_BYTES && prc == 0) {
+    /* Baidu has its own scheme: one connection, Range-resumed from the .part's
+     * length, no ranges and no map. It is slower than eight connections on a
+     * gigabit line, but it is one request at a time against a service that
+     * refuses concurrent signed requests often enough to fail the whole file.
+     * Quark (and pasted direct links) keep the 0.12.8 shape: 32 MiB ranges over
+     * 8 connections with the bitmap that makes pause/resume honest. */
+    if(total >= SEG_MIN_BYTES && prc == 0 && task_src(t) != DL_SRC_BAIDU) {
       /* Big file and the server ranges: segmented download. It writes straight
        * into this fd, so nothing here touches the single-connection sink, and
        * `have` is passed only as "how long the .part was before this run" - the
@@ -1873,6 +1920,15 @@ dl_attempt(dl_task *t) {
   }
   if(res.status == 400 || res.status == 401 || res.status == 403 ||
      res.status == 404 || res.status == 410) {
+    int code = refusal_code(sink.errbody);
+    /* Baidu's CDN hands out transient 403s for a signed link it has just
+     * accepted on the probe; giving up on the first one is why single-file
+     * downloads failed "often". A fresh link on the next attempt is the fix;
+     * only the documented blacklist codes are permanent. */
+    int bd_retry = task_src(t) == DL_SRC_BAIDU && res.status == 403 &&
+                   code != BD_CODE_BLACKLIST_A &&
+                   code != BD_CODE_BLACKLIST_B;
+
     close(fd);
     if(res.status == 403 && strstr(sink.errbody, "SignatureDoesNotMatch")) {
       /* The storage node recomputed the signature over what arrived and got a
@@ -1882,38 +1938,50 @@ dl_attempt(dl_task *t) {
        * the retry button does. */
       snprintf(t->err, sizeof(t->err),
                "HTTP 403：直链签名不匹配，请回网盘页重新加入（会换新直链）");
+    } else if(code) {
+      snprintf(t->err, sizeof(t->err),
+               "HTTP %d：链接无效或已过期（服务端 %d）", res.status, code);
     } else {
-      int code = refusal_code(sink.errbody);
-
-      if(code) {
-        snprintf(t->err, sizeof(t->err),
-                 "HTTP %d：链接无效或已过期（服务端 %d）", res.status, code);
-      } else {
-        snprintf(t->err, sizeof(t->err), "HTTP %d：链接无效或已过期",
-                 res.status);
-      }
+      snprintf(t->err, sizeof(t->err), "HTTP %d：链接无效或已过期",
+               res.status);
     }
     boot_trace("下载失败 %s：HTTP %d 重定向 %d 次，实到 URL %u 字节 %.180s",
                t->name, res.status, res.redirects,
                (unsigned)strlen(res.final_url), sink.errbody);
-    return -3;
+    return bd_retry ? -1 : -3;
   }
   if(res.status != 200 && res.status != 206) {
+    int code = refusal_code(sink.errbody);
+    int bd_retry = task_src(t) == DL_SRC_BAIDU && res.status == 412 &&
+                   code != BD_CODE_BLACKLIST_A &&
+                   code != BD_CODE_BLACKLIST_B;
+
     close(fd);
     /* 412 is the CDN's anti-hotlink answer: the link is fine, the request did
      * not look like the browser download it was minted for. Named apart from a
      * generic status because the fix is not "retry", it is the headers - and
      * made permanent so the queue does not spend four attempts proving the
-     * same point in eight seconds. */
+     * same point in eight seconds. Baidu gets a fresh link instead: its CDN
+     * also uses 412 for links that have gone stale, and the next attempt mints
+     * a new one. */
     if(res.status == 412) {
-      snprintf(t->err, sizeof(t->err),
-               "HTTP 412：CDN 拒绝，请回网盘页重新加入（会换新直链）");
+      if(code) {
+        snprintf(t->err, sizeof(t->err),
+                 "HTTP 412：CDN 拒绝（%d），请回网盘页重新加入（会换新直链）",
+                 code);
+      } else {
+        snprintf(t->err, sizeof(t->err),
+                 "HTTP 412：CDN 拒绝，请回网盘页重新加入（会换新直链）");
+      }
     } else {
       snprintf(t->err, sizeof(t->err), "HTTP %d", res.status);
     }
     boot_trace("下载失败 %s：HTTP %d 重定向 %d 次，实到 URL %u 字节 %.180s",
                t->name, res.status, res.redirects,
                (unsigned)strlen(res.final_url), sink.errbody);
+    if(bd_retry) {
+      return -1;
+    }
     return res.status == 412 ? -3 : -1;
   }
   if(fsync(fd) != 0) {
@@ -1941,13 +2009,37 @@ dl_attempt(dl_task *t) {
   return 0;
 }
 
+/* Deletes the half-downloaded file and its range map. Only safe once no worker
+ * can still write to them: either the task never started, or the worker has
+ * already closed the descriptor and exited dl_attempt. Unlinking while the
+ * worker is still running is what let it recreate the files after a cancel. */
+static void
+drop_partials(const dl_task *t) {
+  char part[1024];
+
+  if(path_join(part, sizeof(part), t->dir, t->name, ".part") == 0) {
+    unlink(part);
+  }
+  {
+    char map[1024];
+
+    map_path(map, sizeof(map), t);
+    if(map[0]) {
+      unlink(map);
+      snprintf(part, sizeof(part), "%s.tmp", map);
+      unlink(part);
+    }
+  }
+}
+
 static void *
 dl_worker(void *arg) {
   dl_task *t = (dl_task *)arg;
   int rc = -1;
   int attempt;
+  int max_attempts = task_src(t) == DL_SRC_BAIDU ? 6 : 4;
 
-  for(attempt = 1; attempt <= 4; attempt++) {
+  for(attempt = 1; attempt <= max_attempts; attempt++) {
     pthread_mutex_lock(&g_lock);
     t->attempts = attempt;
     pthread_mutex_unlock(&g_lock);
@@ -1960,8 +2052,13 @@ dl_worker(void *arg) {
       rc = -2;
       break;
     }
-    if(attempt < 4) {
-      sleep((unsigned)(1u << (unsigned)(attempt - 1)));
+    if(attempt < max_attempts) {
+      unsigned shift = (unsigned)(attempt - 1);
+
+      if(shift > 3) {
+        shift = 3;
+      }
+      sleep(1u << shift);
     }
   }
 
@@ -1983,6 +2080,10 @@ dl_worker(void *arg) {
     if(!t->err[0]) {
       snprintf(t->err, sizeof(t->err), "已取消");
     }
+    /* The worker is the last owner of the files: dl_cancel only flags the task
+     * and leaves deletion here, after the descriptor is closed. */
+    drop_partials(t);
+    boot_trace("任务 #%d 已取消，.part / .part.map 已清理", t->id);
   } else {
     t->state = DL_FAILED;
     if(!t->err[0]) {
@@ -2454,7 +2555,12 @@ dl_pause(int id, int src) {
     } else if(t->state == DL_RUNNING) {
       /* Ask the worker to stop, but keep the bytes: pause, not cancel. The
        * pause flag is what makes the worker land on DL_PAUSED rather than
-       * DL_CANCELED, and cancel is the abort hook the HTTP layer watches. */
+       * DL_CANCELED, and cancel is the abort hook the HTTP layer watches.
+       * If a cancel is already in flight it wins: do not turn it back into a
+       * pause that would leave the .part behind. */
+      if(t->cancel) {
+        continue;
+      }
       t->pause = 1;
       t->cancel = 1;
       n++;
@@ -2512,38 +2618,27 @@ dl_cancel(int id, int src) {
        t->state != DL_PAUSED) {
       continue;
     }
-    t->cancel = 1;
-    if(t->state == DL_QUEUED || t->state == DL_PAUSED) {
-      t->state = DL_CANCELED;
-      snprintf(t->err, sizeof(t->err), "已取消");
+    if(t->state == DL_RUNNING) {
+      /* Only flag the worker. It still owns the .part descriptor and may be
+       * between open() and the first write, so deleting here races it: the
+       * worker creates or re-saves the file after the unlink and the task ends
+       * as "已取消" with both .part and .part.map still on disk. The worker
+       * closes the descriptor, sees cancel, and deletes both itself.
+       * Clearing pause makes cancel win if the user paused a moment earlier. */
+      t->pause = 0;
+      t->cancel = 1;
+    } else {
+      t->cancel = 1;
+      if(t->state == DL_QUEUED || t->state == DL_PAUSED) {
+        t->state = DL_CANCELED;
+        snprintf(t->err, sizeof(t->err), "已取消");
+      }
+      /* No worker is writing for a queued, paused, failed or finished task.
+       * An explicit cancel of a failed task drops its retry point on purpose;
+       * bulk cancel never gets here for finished work (filtered above). */
+      drop_partials(t);
     }
     n++;
-  }
-  /* Remove the half-downloaded file so "取消" really means the bytes are gone.
-   * Only the .part is touched - a finished file (no .part) is left alone, and
-   * a paused task that is canceled loses its resume point on purpose. */
-  for(i = 0; i < g_count; i++) {
-    dl_task *t = &g_task[i];
-    char part[1024];
-
-    if(!in_scope(t, id, src)) {
-      continue;
-    }
-    /* Bulk only: touch the .part of a task this very call marked. A failed
-     * task also has a .part, and deleting it would turn "重试" from resume into
-     * a fresh download - the user asked to cancel what is running, not to throw
-     * away a retry point. */
-    if(id < 0 && !t->cancel) {
-      continue;
-    }
-    if(path_join(part, sizeof(part), t->dir, t->name, ".part") == 0) {
-      unlink(part);
-    }
-    /* The map describes the .part that was just deleted. Keeping it would make
-     * a re-added download skip ranges that are no longer on disk. */
-    if(path_join(part, sizeof(part), t->dir, t->name, ".part.map") == 0) {
-      unlink(part);
-    }
   }
   save_locked();
   pthread_mutex_unlock(&g_lock);
@@ -2616,13 +2711,6 @@ task_ua(const dl_task *t) {
     default:
       return quark_host(t->url) ? QUARK_DL_UA : NULL;
   }
-}
-
-/* Ranges in flight per file. Quark's CDN throttles a single connection, so
- * eight; baidu throttles the account, so twelve and no more. */
-static int
-seg_conns(const dl_task *t) {
-  return task_src(t) == DL_SRC_BAIDU ? SEG_CONNS_BD : SEG_CONNS;
 }
 
 int

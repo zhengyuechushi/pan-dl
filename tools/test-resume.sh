@@ -8,8 +8,8 @@
 #
 # This script is the only place that can see the difference without a console.
 # It reproduces the console's own report - zero finished ranges in the first
-# seconds - by pausing a 64 MB file while every one of the eight ranges is still
-# a fraction written, and then requires:
+# seconds - by pausing a 256 MB file while all eight 32 MiB ranges are still a
+# fraction written, and then requires:
 #
 #   - the bytes to survive: a .part at the preallocated length, a version 2 map
 #     next to it, a non-zero byte offset recorded inside a range, and progress
@@ -26,7 +26,7 @@ set -euo pipefail
 BIN=${BIN:-./quark-dl-linux}
 WEB_PORT=${WEB_PORT:-8520}   # the app's own port; it does not take one from env
 SEG_PORT=${SEG_PORT:-9152}
-SIZE=$((64 * 1024 * 1024))      # 16 ranges of 4 MB, eight in flight
+SIZE=$((256 * 1024 * 1024))     # 8 ranges of 32 MB, all eight in flight
 WARM=$((1 * 1024 * 1024))       # pause once a megabyte is on disk: no range whole yet
 BASE="http://127.0.0.1:${WEB_PORT}"
 
@@ -120,12 +120,12 @@ curl -fsS "$BASE/api/health" >/dev/null || fail "app did not start"
 
 # --------------------------------------------------------------- download ----
 
-say "queue a 64 MB download and pause it before any range is whole"
-# 0.5 MB/s per connection, eight connections: a 4 MB range needs eight seconds,
-# so a pause one second in finds every range partially written and none complete
-# - exactly the state the console reported as "0/14 片已完成".
+say "queue a 256 MB download and pause it before any range is whole"
+# 2 MB/s per connection, eight connections: a 32 MB range needs sixteen seconds,
+# so a pause a fraction of a second in finds every range partially written and
+# none complete - exactly the state the console reported as "0/14 片已完成".
 add=$(curl -fsS -X POST \
-  --data-urlencode "url=http://127.0.0.1:${SEG_PORT}/slowseg?size=${SIZE}&mbps=0.5" \
+  --data-urlencode "url=http://127.0.0.1:${SEG_PORT}/slowseg?size=${SIZE}&mbps=2" \
   --data-urlencode "name=big.bin" \
   --data-urlencode "dir=$DEST" \
   "$BASE/api/dl/add")

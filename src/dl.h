@@ -34,30 +34,18 @@
  * wants, so the default is 2 and the user can pick for each page. */
 #define DL_DEFAULT_LIMIT 2
 
-/* Multi-connection segmented download. A Quark CDN throttles a single
- * connection, so one big file crawled at ~100 KB/s while the working exFAT
- * build, which fetches ranges over 8 parallel connections, saturates the link.
- * A file this size or larger is split into SEG_BYTES ranges fetched SEG_CONNS
- * at a time; anything smaller stays on the single-connection path.
+/* Multi-connection segmented download for Quark and pasted direct links.
  *
- * 4 MiB, not 32: the console stayed at 32 because a range that is not finished
- * is a range whose bytes a pause cannot claim, and eight connections sharing a
- * slow link spend a very long time with all eight halfway through a 32 MiB
- * range. A pause then saves nothing at all - measured on a 448 MB file: 0 of 14
- * ranges in 17 seconds, which is why 继续 restarted from zero no matter how the
- * progress was recorded. At 4 MiB a range lands in a few seconds, so a stop
- * always has something to keep, and a stop that costs at most four in-flight
- * ranges costs 16 MB instead of 256 MB. */
-#define SEG_BYTES (4LL * 1024 * 1024)   /* bytes per range */
+ * 0.13.8 goes back to the 0.12.8 shape: 32 MiB ranges over 8 parallel
+ * connections, split from 64 MiB up. The brief 4 MiB experiment lowered the
+ * per-request size for both drives and multiplied request count; it is reverted
+ * here. The range map added after 0.12.8 is kept, because 0.12.8 used the
+ * .part's length as the resume point and a preallocated .part made "continue"
+ * rename a hollow file as finished. Baidu does not use this engine at all: it
+ * has its own single-connection sequential path in dl.c. */
+#define SEG_BYTES (32LL * 1024 * 1024)  /* bytes per range */
 #define SEG_CONNS 8                     /* parallel connections per file */
 #define SEG_MIN_BYTES (2 * SEG_BYTES)   /* split only above this */
-
-/* Baidu is the opposite case, and the reason this is now per source. A quark
- * CDN throttles one connection, so eight ranges are how a four-gigabyte file
- * saturates the link; baidu throttles the account, so ranges past a dozen buy
- * almost nothing. Sixteen measured ~46 MB/s on a gigabit line, twelve lands a
- * few percent under and looks like far less traffic to the risk control. */
-#define SEG_CONNS_BD 12
 
 /* One baidu file at a time. Two files at sixteen ranges each is 32 concurrent
  * requests to a single account, which is the pattern that gets an account
