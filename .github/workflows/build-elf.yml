@@ -740,7 +740,9 @@ jobs:
           assert 'int dl_resume(int id, int src)' in hdr, 'resume lost its source argument'
           assert 'int dl_cancel(int id, int src)' in hdr, 'cancel lost its source argument'
           assert 'in_scope(t, id, src)' in dl, 'bulk loops do not share one scope test'
-          assert dl.count('in_scope(t, id, src)') >= 4, 'a bulk loop skipped the scope test'
+          # 0.13.8 把取消的两个循环并成一个（运行中只置标志、由 worker 清理），
+          # 剩下 pause / resume / cancel 三个批量循环仍共用同一个范围判定。
+          assert dl.count('in_scope(t, id, src)') >= 3, 'a bulk loop skipped the scope test'
           assert 'DL_ARG_BAD' in api, 'an id-less bulk request is not refused'
           for bid in ('pauseAll', 'cancelAll', 'pauseAll2', 'cancelAll2'):
               assert ('id="%s"' % bid) in htm, '%s is missing' % bid
