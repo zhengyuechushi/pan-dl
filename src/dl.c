@@ -1834,6 +1834,11 @@ dl_attempt(dl_task *t) {
        * on the first 403/412. */
       return prc == -4 ? -1 : prc;
     }
+    /* The probe succeeded, possibly on a fallback link (classic PCS after the
+     * signed dlink was refused). The refusal text was only meant for the log:
+     * leaving it in t->err made the page show "HTTP 403 ... 31362" over a
+     * download that was actually running. */
+    t->err[0] = 0;
     if(total > 0) {
       t->total = total;
     }
