@@ -452,7 +452,7 @@ jobs:
               'the segment worker pool is not fixed at SEG_CONNS'
           assert 'seg_claim(pool, r)' in dl, \
               'workers do not claim ranges from the shared queue'
-          assert dl.count('pthread_create') == 2, \
+          assert dl.count('pthread_create(') == 2, \
               'a thread is still created per range (only task + worker pool allowed)'
           # 单连接那条路仍然不能用 EOF 当续传点。
           assert 'if(t->total > 0 && have >= t->total)' in dl, \
