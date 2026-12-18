@@ -745,6 +745,41 @@ sink_write(void *ctx, const void *data, size_t len) {
 
 typedef struct seg_pool seg_pool;
 
+/* Shared state, one per segmented download. */
+struct seg_pool {
+  pthread_mutex_t lock;
+  int cancelled;        /* set when the whole file is cancelled */
+  int result;           /* first non-zero worker outcome; guards new claims */
+  int bd;               /* baidu task: a 403/412 range means "mint a fresh link" */
+  volatile int abort;   /* set with result; stops sibling ranges' transfers */
+  int next;             /* next range index to claim, guarded by lock */
+  /* Which ranges of this file are really on disk.
+   *
+   * One bit per range, persisted next to the .part. This is the difference
+   * between "resume" and "start over": ranges finish out of order, so neither
+   * the file length (it is preallocated to the full size) nor the contiguous
+   * prefix (range 0 can be the slowest of the eight) says what is there. The
+   * map does, exactly. */
+  unsigned char *bits;
+  int nbits;
+  int complete;         /* ranges marked done in bits */
+  /* Bytes written into a range that is not finished yet, per range. The bit
+   * alone says "this range is whole"; a range that was halfway through when the
+   * user paused has no bit and, without this, no record either - so the next
+   * attempt re-fetched it from its start. That is the other half of why 继续
+   * behaved like a restart: with eight ranges in flight and 32 MiB each, a
+   * short pause completed none of them, and every byte went. */
+  long long *part;
+  long long total;
+  char mapfile[1024];
+  int fd;
+  dl_task *t;
+  const char *ua;
+  char url[QUARK_URL_MAX];
+  char hdrs[QUARK_COOKIE_MAX + 96];
+};
+
+
 typedef struct {
   dl_task *t;          /* owning task, for done/cancel and the shared .part fd */
   int fd;              /* shared, open .part descriptor (pwrite is atomic-ish) */
@@ -912,40 +947,6 @@ typedef struct {
   int started;
   int rc;               /* outcome of the last range: 0/-1/-2/-3 */
 } seg_pool_worker;
-
-/* Shared state, one per segmented download. */
-struct seg_pool {
-  pthread_mutex_t lock;
-  int cancelled;        /* set when the whole file is cancelled */
-  int result;           /* first non-zero worker outcome; guards new claims */
-  int bd;               /* baidu task: a 403/412 range means "mint a fresh link" */
-  volatile int abort;   /* set with result; stops sibling ranges' transfers */
-  int next;             /* next range index to claim, guarded by lock */
-  /* Which ranges of this file are really on disk.
-   *
-   * One bit per range, persisted next to the .part. This is the difference
-   * between "resume" and "start over": ranges finish out of order, so neither
-   * the file length (it is preallocated to the full size) nor the contiguous
-   * prefix (range 0 can be the slowest of the eight) says what is there. The
-   * map does, exactly. */
-  unsigned char *bits;
-  int nbits;
-  int complete;         /* ranges marked done in bits */
-  /* Bytes written into a range that is not finished yet, per range. The bit
-   * alone says "this range is whole"; a range that was halfway through when the
-   * user paused has no bit and, without this, no record either - so the next
-   * attempt re-fetched it from its start. That is the other half of why 继续
-   * behaved like a restart: with eight ranges in flight and 32 MiB each, a
-   * short pause completed none of them, and every byte went. */
-  long long *part;
-  long long total;
-  char mapfile[1024];
-  int fd;
-  dl_task *t;
-  const char *ua;
-  char url[QUARK_URL_MAX];
-  char hdrs[QUARK_COOKIE_MAX + 96];
-};
 
 /* ------------------------------------------------------- the range map ----
  *
