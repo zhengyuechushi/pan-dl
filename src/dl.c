@@ -886,7 +886,7 @@ typedef struct {
   pthread_t th;
   int started;
   int rc;               /* outcome of the last range: 0/-1/-2/-3 */
-} seg_worker;
+} seg_pool_worker;
 
 /* Shared state, one per segmented download. */
 struct seg_pool {
@@ -1131,7 +1131,7 @@ seg_claim(seg_pool *pool, seg_range *r) {
  * cancelled, or any range failed for good. */
 static void *
 seg_worker(void *arg) {
-  seg_worker *w = (seg_worker *)arg;
+  seg_pool_worker *w = (seg_pool_worker *)arg;
   seg_range *r = &w->r;
   seg_pool *pool = w->pool;
   int attempt;
@@ -1223,7 +1223,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
   long long part_bytes = 0;
   int i;
   seg_pool pool;
-  seg_worker *w = NULL;
+  seg_pool_worker *w = NULL;
   char hdrs[QUARK_COOKIE_MAX + 96];
   const char *ua;
 
@@ -1318,7 +1318,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
              t->name, n, SEG_BYTES, pool.complete, done_bytes - part_bytes,
              part_bytes, ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
-  w = (seg_worker *)calloc((size_t)SEG_CONNS, sizeof(*w));
+  w = (seg_pool_worker *)calloc((size_t)SEG_CONNS, sizeof(*w));
   if(!w) {
     free(pool.part);
     free(pool.bits);
