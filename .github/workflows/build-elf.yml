@@ -427,7 +427,7 @@ jobs:
               'nothing records which ranges are really on disk'
           assert 'map_load(pool.mapfile, total, disk, pool.bits, pool.part, n)' in dl, \
               'the resume point is not read from the range map'
-          assert 'begin = (long long)next * SEG_BYTES + pool.part[next]' in dl, \
+          assert 'begin = (long long)next * SEG_BYTES + pool->part[next]' in dl, \
               'a half-written range is fetched again from its start'
           assert 'map_save(pool.mapfile, total, pool.bits, pool.part, n)' in dl, \
               'the byte offset inside an unfinished range is never saved'
