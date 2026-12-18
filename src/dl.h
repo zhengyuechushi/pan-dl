@@ -34,17 +34,25 @@
  * wants, so the default is 2 and the user can pick for each page. */
 #define DL_DEFAULT_LIMIT 2
 
-/* Multi-connection segmented download for Quark and pasted direct links.
+/* Multi-connection segmented download for Quark, Baidu and pasted direct links.
  *
  * 0.13.8 goes back to the 0.12.8 shape: 32 MiB ranges over 8 parallel
  * connections, split from 64 MiB up. The brief 4 MiB experiment lowered the
  * per-request size for both drives and multiplied request count; it is reverted
  * here. The range map added after 0.12.8 is kept, because 0.12.8 used the
  * .part's length as the resume point and a preallocated .part made "continue"
- * rename a hollow file as finished. Baidu does not use this engine at all: it
- * has its own single-connection sequential path in dl.c. */
+ * rename a hollow file as finished.
+ *
+ * 0.13.12 puts Baidu on the same engine with 4 connections: the probe already
+ * proved its CDN honours Range, and one connection only reaches ~8 MB/s on a
+ * 100 Mbit line while two files running at once reach the line's ceiling. Four
+ * ranges share one signed link; when the CDN refuses a range with 403/412 the
+ * attempt mints a fresh link and resumes from the map, and if four connections
+ * are refused outright the contiguous prefix is collapsed and the download
+ * falls back to the single-connection path instead of failing. */
 #define SEG_BYTES (32LL * 1024 * 1024)  /* bytes per range */
 #define SEG_CONNS 8                     /* parallel connections per file */
+#define SEG_CONNS_BD 4                  /* baidu: enough to hit a 100 Mbit cap */
 #define SEG_MIN_BYTES (2 * SEG_BYTES)   /* split only above this */
 
 /* One baidu file at a time. Two files at sixteen ranges each is 32 concurrent

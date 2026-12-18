@@ -337,13 +337,14 @@ rd_line(reader *r, char *out, size_t cap, char *err, size_t ecap) {
 /* want < 0 reads until the peer closes. */
 static int
 copy_body(reader *r, long long want, http_write_cb cb, void *ctx,
-          long long *received, volatile int *abort, char *err, size_t ecap) {
+          long long *received, volatile int *abort, volatile int *abort_group,
+          char *err, size_t ecap) {
   while(want != 0) {
     size_t avail;
     size_t take;
     int rc;
 
-    if(abort && *abort) {
+    if((abort && *abort) || (abort_group && *abort_group)) {
       snprintf(err, ecap, "已取消");
       return -1;
     }
@@ -380,7 +381,8 @@ copy_body(reader *r, long long want, http_write_cb cb, void *ctx,
 
 static int
 copy_chunked(reader *r, http_write_cb cb, void *ctx, long long *received,
-             volatile int *abort, char *err, size_t ecap) {
+             volatile int *abort, volatile int *abort_group, char *err,
+             size_t ecap) {
   for(;;) {
     char line[64];
     long long size;
@@ -397,7 +399,8 @@ copy_chunked(reader *r, http_write_cb cb, void *ctx, long long *received,
     if(size == 0) {
       return 0;
     }
-    if(copy_body(r, size, cb, ctx, received, abort, err, ecap) < 0) {
+    if(copy_body(r, size, cb, ctx, received, abort, abort_group, err, ecap) <
+       0) {
       return -1;
     }
     if(rd_line(r, line, sizeof(line), err, ecap) < 0) {
@@ -672,10 +675,12 @@ http_perform(const http_req *req, http_result *out) {
     if(!no_body) {
       if(chunked) {
         rc = copy_chunked(&r, req->write, req->write_ctx, &out->received,
-                          req->abort, out->err, sizeof(out->err));
+                          req->abort, req->abort_group, out->err,
+                          sizeof(out->err));
       } else {
         rc = copy_body(&r, out->length, req->write, req->write_ctx,
-                       &out->received, req->abort, out->err, sizeof(out->err));
+                       &out->received, req->abort, req->abort_group, out->err,
+                       sizeof(out->err));
       }
     } else {
       rc = 0;

@@ -412,7 +412,7 @@ jobs:
       # 现在只有一张分片位图说得清"哪些片是真的"，位图落在 .part 旁边。
       # 0.13.8 按用户要求把夸克/直链恢复成 0.12.8 的下载几何：32 MiB 片、8 条
       # 连接（4 MiB 那轮只用于找"0 片完成"的成因）；位图保留，否则 0.12.8 的
-      # 续传会重新退化成假完成/重新下载。百度不再走分片引擎（单连接独立方案）。
+      # 续传会重新退化成假完成/重新下载。0.13.12 起百度也用这套引擎，连接数 4。
       - name: Resume does not restart and does not finish a hollow file
         run: |
           set -e
@@ -437,9 +437,26 @@ jobs:
           assert 'SEG_BYTES (32LL * 1024 * 1024)' in dlh, \
               'the 0.12.8 32 MiB range geometry was not restored'
           assert 'SEG_CONNS 8' in dlh, 'the 0.12.8 eight-connection cap is gone'
-          assert 'SEG_CONNS_BD' not in dlh, 'baidu still carries the old 12-range cap'
-          assert 'total >= SEG_MIN_BYTES && prc == 0 && task_src(t) != DL_SRC_BAIDU' in dl, \
-              'baidu is still shoved through the segmented engine'
+          assert 'SEG_CONNS_BD 4' in dlh, \
+              'baidu does not have its four-connection cap'
+          assert 'total >= SEG_MIN_BYTES && prc == 0' in dl, \
+              'the segmented path is no longer entered for big files'
+          assert 'prc == 0 && task_src(t) != DL_SRC_BAIDU' not in dl, \
+              'baidu is still excluded from the segmented engine'
+          assert 'task_src(t) == DL_SRC_BAIDU ? SEG_CONNS_BD : SEG_CONNS' in dl, \
+              'baidu is not given its own four-connection count'
+          # 0.13.12: 百度分片被 403/412 拒绝 -> 换新直链重入（位图保留已完成分片）；
+          # 四次连接仍被拒 -> 收拢连续前缀降回单连接，不让任务就此失败。
+          assert 'bd_mint_link(' in dl, 'baidu links are not re-minted in one place'
+          assert 'BD_SEG_REFRESH' in dl, 'baidu range refusals have no refresh budget'
+          assert 'seg_collapse_prefix(' in dl, \
+              'baidu has no single-connection fallback for a refused range pool'
+          assert 'req.abort_group = &r->pool->abort' in dl, \
+              'a failed range does not stop its siblings'
+          assert 'abort_group' in io.open('src/httpc.h', encoding='utf-8').read(), \
+              'httpc polls only the task abort flag'
+          assert 'r->pool->bd' in dl, \
+              'seg_fetch cannot tell a baidu range refusal apart'
           assert 'r->offset == r->end - r->begin + 1' in dl, \
               'a range is marked complete without proving its span'
           assert 'if(pool.complete == n)' in dl, \
@@ -448,8 +465,10 @@ jobs:
           # 4GB 文件到 ~2GB 时 pthread_create 失败（无法创建分片线程）。
           assert 'seg_thread' not in dl, \
               'the per-range thread struct is back'
-          assert 'for(i = 0; i < SEG_CONNS; i++)' in dl, \
-              'the segment worker pool is not fixed at SEG_CONNS'
+          assert 'for(i = 0; i < conns; i++)' in dl, \
+              'the segment worker pool is not sized by the task source'
+          assert 'for(i = 0; i < SEG_CONNS; i++)' not in dl, \
+              'the segment worker pool still ignores the baidu connection count'
           assert 'seg_claim(pool, r)' in dl, \
               'workers do not claim ranges from the shared queue'
           assert dl.count('pthread_create(') == 2, \

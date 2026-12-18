@@ -115,6 +115,11 @@ static char g_hdr_bd[QUARK_COOKIE_MAX + 96];
  * again if the classic channel is refused, so the fallback is not one-way. */
 static int g_bd_classic;
 
+/* How many fresh baidu links one dl_attempt mints when a segmented range is
+ * refused with 403/412 before giving up on four connections for this attempt.
+ * The worker still has its own 6-attempt budget on top. */
+#define BD_SEG_REFRESH 3
+
 static void pump_locked(void);
 static void save_locked(void);
 static int task_src(const dl_task *t);
@@ -818,6 +823,7 @@ seg_fetch(seg_range *r) {
   req.write = seg_write;
   req.write_ctx = r;
   req.abort = &r->t->cancel;
+  req.abort_group = &r->pool->abort;
   req.timeout_ms = 15000;
   if(r->ua) {
     req.user_agent = r->ua;
@@ -831,9 +837,14 @@ seg_fetch(seg_range *r) {
     if(res->status == 200) {
       return -3;
     }
+    /* The pool flags abort when any sibling range failed or the user
+     * cancelled; neither is worth writing over the error that caused it. */
+    if(r->pool->abort || r->t->cancel) {
+      return -2;
+    }
     snprintf(r->t->err, sizeof(r->t->err), "%s",
              res->err[0] ? res->err : "传输失败");
-    return r->t->cancel ? -2 : -1;
+    return -1;
   }
   if(res->status == 416) {
     /* This range is already complete on the server's view; nothing to fetch. */
@@ -841,22 +852,37 @@ seg_fetch(seg_range *r) {
   }
   if(res->status == 400 || res->status == 401 || res->status == 403 ||
      res->status == 404 || res->status == 410 || res->status == 412) {
+    int code = refusal_code(r->errbody);
+
+    /* Baidu signs each dlink separately, and its CDN answers 403/412 when the
+     * signature or edge did not agree with the request. Every range of this
+     * file uses the same signed link, so the answer is a fresh link (the pool
+     * stops, dl_attempt mints one and resumes from the map). Only the
+     * documented blacklist codes are permanent. */
+    if(r->pool->bd && (res->status == 403 || res->status == 412) &&
+       code != BD_CODE_BLACKLIST_A && code != BD_CODE_BLACKLIST_B) {
+      if(code) {
+        snprintf(r->t->err, sizeof(r->t->err),
+                 "HTTP %d：百度直链拒绝（服务端 %d），换新直链续传", res->status,
+                 code);
+      } else {
+        snprintf(r->t->err, sizeof(r->t->err),
+                 "HTTP %d：百度直链拒绝，换新直链续传", res->status);
+      }
+      return -4;
+    }
     if(res->status == 412) {
       snprintf(r->t->err, sizeof(r->t->err),
                "HTTP 412：CDN 拒绝，请回网盘页重新加入（会换新直链）");
     } else if(res->status == 403 && strstr(r->errbody, "SignatureDoesNotMatch")) {
       snprintf(r->t->err, sizeof(r->t->err),
                "HTTP 403：直链签名不匹配，请回网盘页重新加入（会换新直链）");
+    } else if(code) {
+      snprintf(r->t->err, sizeof(r->t->err),
+               "HTTP %d：链接无效或已过期（服务端 %d）", res->status, code);
     } else {
-      int code = refusal_code(r->errbody);
-
-      if(code) {
-        snprintf(r->t->err, sizeof(r->t->err),
-                 "HTTP %d：链接无效或已过期（服务端 %d）", res->status, code);
-      } else {
-        snprintf(r->t->err, sizeof(r->t->err), "HTTP %d：链接无效或已过期",
-                 res->status);
-      }
+      snprintf(r->t->err, sizeof(r->t->err), "HTTP %d：链接无效或已过期",
+               res->status);
     }
     return -3;
   }
@@ -873,13 +899,12 @@ seg_fetch(seg_range *r) {
   return 0;
 }
 
-/* A fixed pool of SEG_CONNS workers. Each worker claims the next unfinished
- * range from the shared queue, fetches it, records it in the map and claims
- * again. The thread count is constant for a file of any size. The previous
- * shape spawned one thread per range and joined them only at the end, so a
- * 4 GiB file at 4 MiB ranges accumulated ~500 live threads and pthread_create
- * began failing at ~2 GiB ("无法创建分片线程"). Eight connections was also
- * always the ceiling, so the extra threads never bought any speed. */
+/* A fixed pool of `conns` workers (8 for quark/links, 4 for baidu). Each worker
+ * claims the next unfinished range from the shared queue, fetches it, records
+ * it in the map and claims again. The thread count is constant for a file of
+ * any size. The previous shape spawned one thread per range and joined them
+ * only at the end, so a 4 GiB file at 4 MiB ranges accumulated ~500 live
+ * threads and pthread_create began failing at ~2 GiB ("无法创建分片线程"). */
 typedef struct {
   seg_pool *pool;
   seg_range r;          /* this worker's current range and its response */
@@ -893,6 +918,8 @@ struct seg_pool {
   pthread_mutex_t lock;
   int cancelled;        /* set when the whole file is cancelled */
   int result;           /* first non-zero worker outcome; guards new claims */
+  int bd;               /* baidu task: a 403/412 range means "mint a fresh link" */
+  volatile int abort;   /* set with result; stops sibling ranges' transfers */
   int next;             /* next range index to claim, guarded by lock */
   /* Which ranges of this file are really on disk.
    *
@@ -1149,6 +1176,8 @@ seg_worker(void *arg) {
       pthread_mutex_lock(&pool->lock);
       if(r->t->cancel && pool->result == 0) {
         pool->result = -2;
+        pool->cancelled = 1;
+        pool->abort = 1;
       }
       pthread_mutex_unlock(&pool->lock);
       break;
@@ -1156,10 +1185,12 @@ seg_worker(void *arg) {
     w->rc = -1;
     for(attempt = 1; attempt <= 4; attempt++) {
       w->rc = seg_fetch(r);
-      if(w->rc == 0 || w->rc == -2 || w->rc == -3) {
+      /* 0 done, -2 cancelled, -3 permanent, -4 baidu wants a fresh link: all
+       * end this range. Only -1 (a transport drop) is worth retrying here. */
+      if(w->rc != -1) {
         break;
       }
-      if(r->t->cancel) {
+      if(r->t->cancel || pool->abort) {
         w->rc = -2;
         break;
       }
@@ -1196,6 +1227,10 @@ seg_worker(void *arg) {
       if(w->rc == -2) {
         pool->cancelled = 1;
       }
+      /* A failure ends the whole run, so siblings stop their in-flight ranges
+       * now instead of each finishing a 32 MiB range first; their byte offsets
+       * are still recorded below and saved in the map. */
+      pool->abort = 1;
     }
     pthread_mutex_unlock(&pool->lock);
     if(w->rc != 0) {
@@ -1216,7 +1251,7 @@ seg_worker(void *arg) {
  * `disk` is the .part's length before preallocation. It is only used to reject
  * a map that claims bytes the file no longer holds. */
 static int
-dl_segmented(dl_task *t, int fd, long long disk, long long total) {
+dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
   int n = (int)((total + SEG_BYTES - 1) / SEG_BYTES);
   int result = 0;
   long long done_bytes = 0;
@@ -1226,6 +1261,10 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
   seg_pool_worker *w = NULL;
   char hdrs[QUARK_COOKIE_MAX + 96];
   const char *ua;
+
+  if(conns < 1 || conns > SEG_CONNS) {
+    conns = SEG_CONNS;
+  }
 
   if(n <= 0) {
     return 0;
@@ -1248,6 +1287,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
   memset(&pool, 0, sizeof(pool));
   pthread_mutex_init(&pool.lock, NULL);
   pool.total = total;
+  pool.bd = task_src(t) == DL_SRC_BAIDU;
   pool.nbits = n;
   pool.fd = fd;
   pool.t = t;
@@ -1318,7 +1358,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
              t->name, n, SEG_BYTES, pool.complete, done_bytes - part_bytes,
              part_bytes, ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
-  w = (seg_pool_worker *)calloc((size_t)SEG_CONNS, sizeof(*w));
+  w = (seg_pool_worker *)calloc((size_t)conns, sizeof(*w));
   if(!w) {
     free(pool.part);
     free(pool.bits);
@@ -1327,9 +1367,9 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
     return -3;
   }
 
-  /* SEG_CONNS workers, created once. Ranges are claimed under the lock, so a
+  /* `conns` workers, created once. Ranges are claimed under the lock, so a
    * fast worker simply takes the next one instead of waiting on a signal. */
-  for(i = 0; i < SEG_CONNS; i++) {
+  for(i = 0; i < conns; i++) {
     seg_range *r = &w[i].r;
 
     w[i].pool = &pool;
@@ -1350,7 +1390,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
     }
     w[i].started = 1;
   }
-  for(i = 0; i < SEG_CONNS; i++) {
+  for(i = 0; i < conns; i++) {
     if(w[i].started) {
       pthread_join(w[i].th, NULL);
     }
@@ -1614,6 +1654,99 @@ finish_file(dl_task *t, const char *part, const char *final) {
 }
 
 
+/* Collapses a segmented .part to the bytes contiguous from offset 0: whole
+ * ranges from the start, plus how far the first unfinished one got. Used when
+ * Baidu refuses four connections outright and the download falls back to the
+ * single-connection path, which resumes from a byte offset rather than a map.
+ * Returns the new length (also the offset that path resumes from), or -1. */
+static long long
+seg_collapse_prefix(const char *mapfile, int fd, long long total) {
+  int n = (int)((total + SEG_BYTES - 1) / SEG_BYTES);
+  unsigned char *bits;
+  long long *part;
+  long long prefix = 0;
+  int i;
+
+  if(n <= 0) {
+    return 0;
+  }
+  bits = (unsigned char *)calloc((size_t)((n + 7) / 8), 1);
+  part = (long long *)calloc((size_t)n, sizeof(long long));
+  if(bits && part && map_load(mapfile, total, total, bits, part, n) >= 0) {
+    for(i = 0; i < n; i++) {
+      long long b = (long long)i * SEG_BYTES;
+      long long e = b + SEG_BYTES;
+      long long got;
+
+      if(e > total) {
+        e = total;
+      }
+      if(bits[i >> 3] & (1u << (i & 7))) {
+        prefix = e;
+        continue;
+      }
+      got = part[i];
+      if(got > e - b) {
+        got = e - b;
+      }
+      if(got > 0) {
+        prefix = b + got;
+      }
+      break;
+    }
+  }
+  free(bits);
+  free(part);
+  if(prefix < 0 || prefix > total) {
+    prefix = 0;
+  }
+  if(ftruncate(fd, (off_t)prefix) != 0) {
+    return -1;
+  }
+  if(mapfile[0]) {
+    unlink(mapfile);
+  }
+  return prefix;
+}
+
+/* Mints a fresh baidu download link into t->url. Once the signed filemetas
+ * dlink has been refused on this network the classic PCS endpoint (Cookie auth,
+ * 302 to a baidupcs.com edge) is preferred; otherwise the plain signed link is
+ * asked for first and dlna is the fallback inside bd_direct_fresh. Returns 0 on
+ * success, -1 with qerr filled when no link could be obtained. */
+static int
+bd_mint_link(dl_task *t, int *used_dlna, int *used_classic, char *qerr,
+             size_t qcap) {
+  char fresh[BD_URL_MAX];
+
+  qerr[0] = 0;
+  *used_dlna = 0;
+  *used_classic = 0;
+  if(g_bd_classic &&
+     bd_classic_url(t->srcpath, fresh, sizeof(fresh), qerr, qcap) == 0) {
+    snprintf(t->url, sizeof(t->url), "%s", fresh);
+    *used_classic = 1;
+    boot_trace("百度直链 %s：走经典通道（Cookie 鉴权），链接 %u 字节", t->name,
+               (unsigned)strlen(t->url));
+    return 0;
+  }
+  if(bd_direct_fresh(t->srcpath, fresh, sizeof(fresh), used_dlna, qerr, qcap)) {
+    return -1;
+  }
+  snprintf(t->url, sizeof(t->url), "%s", fresh);
+  /* The path we asked for and the link we got, in one line. A 403 from the
+   * CDN is answered by the link, not by the cookie, so the two facts that
+   * matter are "did the path resolve to this file" and "what host did the
+   * link point at". Neither is recoverable after the fact. */
+  boot_trace("百度直链 %s：路径 %.180s → %u 字节，%s，%s，主站 %s", t->name,
+             t->srcpath, (unsigned)strlen(t->url),
+             *used_dlna ? "dlna" : "普通",
+             strstr(t->url, "sign=") ? "带签名" : "无签名",
+             strstr(t->url, "d.pcs.baidu.com") ? "d.pcs"
+             : (strstr(t->url, "pan.baidu.com") ? "pan" : "其它"));
+  return 0;
+}
+
 /* 0 done, -1 retry, -2 cancelled, -3 permanent, -4 probe refused but a fresh
  * baidu link may work (never leaves this file; -1 is returned to the worker). */
 static int
@@ -1651,16 +1784,6 @@ dl_attempt(dl_task *t) {
    * already cleaned up. */
   if(t->cancel) {
     return -2;
-  }
-  /* Baidu runs the single-connection path below and never reads a range map.
-   * A map left by an older segmented build would only be a stray file. */
-  if(task_src(t) == DL_SRC_BAIDU) {
-    char oldmap[1024];
-
-    map_path(oldmap, sizeof(oldmap), t);
-    if(oldmap[0]) {
-      unlink(oldmap);
-    }
   }
   /* A name can now carry a relative path ("剧集/第01话/第03集.mkv"). The base
    * directory was made at add time, but the folders under it are made here,
@@ -1725,39 +1848,18 @@ dl_attempt(dl_task *t) {
    * attempt or a restart; it is refreshed either way so the signature and the
    * cookie are both current. */
   if(task_src(t) == DL_SRC_BAIDU && t->srcpath[0]) {
-    char fresh[BD_URL_MAX];
     char qerr[300];
 
     /* Baidu mints from the path, not an id, and returns a link signed for the
      * netdisk UA. Nothing is published back here: unlike quark, the download
      * endpoint does not rotate the session, so the header block set at login
      * is still current. */
-    if(g_bd_classic &&
-       bd_classic_url(t->srcpath, fresh, sizeof(fresh), qerr, sizeof(qerr)) ==
-           0) {
-      snprintf(t->url, sizeof(t->url), "%s", fresh);
-      used_classic = 1;
-      boot_trace("百度直链 %s：走经典通道（Cookie 鉴权），链接 %u 字节", t->name,
-                 (unsigned)strlen(t->url));
-    } else if(bd_direct_fresh(t->srcpath, fresh, sizeof(fresh), &used_dlna,
-                              qerr, sizeof(qerr))) {
+    if(bd_mint_link(t, &used_dlna, &used_classic, qerr, sizeof(qerr))) {
       snprintf(t->err, sizeof(t->err), "换直链失败：%.80s", qerr);
       boot_trace("百度换直链失败 %s：路径 %.200s → %.120s", t->name, t->srcpath,
                  qerr);
       close(fd);
       return -1;
-    } else {
-      snprintf(t->url, sizeof(t->url), "%s", fresh);
-      /* The path we asked for and the link we got, in one line. A 403 from the
-       * CDN is answered by the link, not by the cookie, so the two facts that
-       * matter are "did the path resolve to this file" and "what host did the
-       * link point at". Neither is recoverable after the fact. */
-      boot_trace("百度直链 %s：路径 %.180s → %u 字节，%s，%s，主站 %s",
-                 t->name, t->srcpath, (unsigned)strlen(t->url),
-                 used_dlna ? "dlna" : "普通",
-                 strstr(t->url, "sign=") ? "带签名" : "无签名",
-                 strstr(t->url, "d.pcs.baidu.com") ? "d.pcs"
-                 : (strstr(t->url, "pan.baidu.com") ? "pan" : "其它"));
     }
   } else if(t->fid[0]) {
     char fresh[QUARK_URL_MAX];
@@ -1862,21 +1964,49 @@ dl_attempt(dl_task *t) {
     if(total > 0) {
       t->total = total;
     }
-    /* Baidu has its own scheme: one connection, Range-resumed from the .part's
-     * length, no ranges and no map. It is slower than eight connections on a
-     * gigabit line, but it is one request at a time against a service that
-     * refuses concurrent signed requests often enough to fail the whole file.
-     * Quark (and pasted direct links) keep the 0.12.8 shape: 32 MiB ranges over
-     * 8 connections with the bitmap that makes pause/resume honest. */
-    if(total >= SEG_MIN_BYTES && prc == 0 && task_src(t) != DL_SRC_BAIDU) {
-      /* Big file and the server ranges: segmented download. It writes straight
-       * into this fd, so nothing here touches the single-connection sink, and
-       * `have` is passed only as "how long the .part was before this run" - the
-       * range map decides what actually has to be fetched. */
+    /* All three sources use the segmented engine: 8 connections for quark and
+     * pasted links, 4 for baidu. Baidu's CDN plays by Range as the probe just
+     * proved and four ranges share one signed link; when the CDN refuses a
+     * range with 403/412 the attempt mints a fresh link and resumes from the
+     * saved map, and when four connections are refused outright the contiguous
+     * prefix is kept and the single-connection path below finishes the file.
+     * A file under SEG_MIN_BYTES still goes straight to single connection. */
+    if(total >= SEG_MIN_BYTES && prc == 0) {
+      int conns = task_src(t) == DL_SRC_BAIDU ? SEG_CONNS_BD : SEG_CONNS;
+      int bd_refreshes = 0;
       int seg;
 
-      seg = dl_segmented(t, fd, have, total);
+      for(;;) {
+        seg = dl_segmented(t, fd, have, total, conns);
+        if(seg != -4 || task_src(t) != DL_SRC_BAIDU || t->cancel ||
+           bd_refreshes >= BD_SEG_REFRESH) {
+          break;
+        }
+        {
+          char again_err[300];
+          int dlna = 0;
+          int classic = 0;
 
+          bd_refreshes++;
+          if(bd_mint_link(t, &dlna, &classic, again_err, sizeof(again_err)) ==
+             0) {
+            used_dlna = dlna;
+            used_classic = classic;
+            t->err[0] = 0;
+            /* The .part stays preallocated to `total`; the saved map, not its
+             * length, is the resume point on the re-entry. */
+            have = total;
+            boot_trace("百度 %s：分片被 403/412 拒绝，换新直链续传（第 %d 次），"
+                       "已完成 %lld/%lld 字节",
+                       t->name, bd_refreshes, t->done, total);
+            continue;
+          }
+          snprintf(t->err, sizeof(t->err), "换直链失败：%.80s", again_err);
+          boot_trace("百度 %s：分片被拒后换直链失败：%.80s", t->name, again_err);
+          seg = -4;
+          break;
+        }
+      }
       if(seg == 0) {
         if(fsync(fd) != 0) {
           int saved = errno;
@@ -1899,10 +2029,35 @@ dl_attempt(dl_task *t) {
         t->err[0] = 0;
         return 0;
       }
-      /* A segmented failure: -2/-3 fall through to the worker's state machine;
-       * -1 means "retry the whole file", which also falls through. */
-      close(fd);
-      return seg;
+      if(task_src(t) == DL_SRC_BAIDU && seg == -4 && !t->cancel) {
+        /* Four connections are refused even with a fresh link. Keep what is
+         * contiguous from byte 0 and let the single-connection path resume
+         * from there - the file still finishes, just slower. */
+        char mpath[1024];
+        long long prefix;
+
+        map_path(mpath, sizeof(mpath), t);
+        prefix = seg_collapse_prefix(mpath, fd, total);
+        if(prefix < 0) {
+          snprintf(t->err, sizeof(t->err), "整理 .part 失败: %s",
+                   strerror(errno));
+          close(fd);
+          return -1;
+        }
+        have = prefix;
+        t->done = prefix;
+        t->err[0] = 0;
+        boot_trace("百度 %s：4 连接仍被拒，降回单连接，从 %lld 字节续传", t->name,
+                   prefix);
+      } else {
+        /* A segmented failure: -2/-3 fall through to the worker's state
+         * machine; -1 means "retry the whole file". */
+        close(fd);
+        if(seg == -4) {
+          return t->cancel ? -2 : -1;
+        }
+        return seg;
+      }
     }
   }
 

@@ -66,6 +66,9 @@ typedef struct {
   http_write_cb write;     /* NULL discards the body */
   void *write_ctx;
   volatile int *abort;     /* polled between reads */
+  volatile int *abort_group; /* polled together with abort; a segmented pool
+                              * sets it when one range fails so the sibling
+                              * ranges' transfers stop instead of draining */
   int timeout_ms;          /* connect timeout, 0 = 15 s */
   int read_ms;             /* per-read wait, 0 = 30 s. For sampling long polls:
                             * they connect instantly then stay silent, so the
