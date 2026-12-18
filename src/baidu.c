@@ -1680,6 +1680,41 @@ bd_direct_fresh(const char *file_path, char *url, size_t cap, int *used_dlna,
   return mint_link(&s, file_path, 0, url, cap, used_dlna, err, errcap);
 }
 
+/* The classic PCS download endpoint: Cookie auth, no sign parameter of its
+ * own. It answers 302 with a Location on a *.baidupcs.com edge, and that
+ * redirect carries its own short-lived signature. Used as the fallback for
+ * networks where every /api/filemetas dlink comes back 403 31362 "sign
+ * error" - the same account, cookie and UA fetch the same file through here
+ * without complaint, so the refusal is about that signed host, not the file.
+ * `path` is the same "/dir/name" identity the queue already stores. */
+int
+bd_classic_url(const char *file_path, char *url, size_t cap, char *err,
+               size_t errcap) {
+  char enc[BD_PATH_MAX * 3];
+  int n;
+
+  if(url && cap) {
+    url[0] = 0;
+  }
+  if(!file_path || file_path[0] != '/') {
+    snprintf(err, errcap, "百度文件路径必须以 / 开头");
+    return -1;
+  }
+  if(url_enc(file_path, enc, sizeof(enc), 1) < 0) {
+    snprintf(err, errcap, "文件路径太长");
+    return -1;
+  }
+  n = snprintf(url, cap,
+               "https://d.pcs.baidu.com/rest/2.0/pcs/file"
+               "?method=download&app_id=" BD_APP_ID "&path=%s",
+               enc);
+  if(n < 0 || (size_t)n >= cap) {
+    snprintf(err, errcap, "经典通道地址过长");
+    return -1;
+  }
+  return 0;
+}
+
 /* The other flavour, for a caller whose link was refused by the CDN. */
 int
 bd_direct_fresh_dlna(const char *file_path, char *url, size_t cap, char *err,

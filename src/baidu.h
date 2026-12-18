@@ -216,6 +216,13 @@ int bd_direct_fresh(const char *path, char *url, size_t cap, int *used_dlna,
 int bd_direct_fresh_dlna(const char *path, char *url, size_t cap, char *err,
                          size_t errcap);
 
+/* The classic PCS download endpoint for `path` (Cookie auth, 302 to a
+ * baidupcs.com edge). The fallback when the filemetas signed link is answered
+ * 403 31362 "sign error" on a given network; the caller hands this URL to the
+ * HTTP layer, which follows the redirect and keeps the Range header. */
+int bd_classic_url(const char *path, char *url, size_t cap, char *err,
+                   size_t errcap);
+
 /* Calls an arbitrary API path and copies the raw body out, truncated. This is
  * the debugging surface, and it earns its place more than quark_probe does:
  * every field name in this file was inferred from someone else's

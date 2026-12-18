@@ -108,6 +108,13 @@ static char g_hdr[QUARK_COOKIE_MAX + 96];
  * quark session can never be sent to a baidu host or the other way round. */
 static char g_hdr_bd[QUARK_COOKIE_MAX + 96];
 
+/* Set once the classic PCS endpoint has worked for a baidu file. Some networks
+ * get 403 31362 "sign error" on every /api/filemetas dlink, and probing the
+ * signed link first on each retry only wastes a request (and a fresh link);
+ * with this set the worker goes straight to the channel that answered. Cleared
+ * again if the classic channel is refused, so the fallback is not one-way. */
+static int g_bd_classic;
+
 static void pump_locked(void);
 static void save_locked(void);
 static int task_src(const dl_task *t);
@@ -1605,6 +1612,8 @@ dl_attempt(dl_task *t) {
    * /api/filemetas form, 1 the older dlna one. Only remembered so a CDN
    * refusal can be answered by asking the other way round. */
   int used_dlna = 0;
+  /* 1 when t->url is the classic PCS endpoint rather than a minted dlink. */
+  int used_classic = 0;
   int fd;
   /* Off the heap and off the queue's lock: a task reads its header block once,
    * then spends minutes streaming. Threads here are pthread_create'd, so a few
@@ -1703,25 +1712,33 @@ dl_attempt(dl_task *t) {
      * netdisk UA. Nothing is published back here: unlike quark, the download
      * endpoint does not rotate the session, so the header block set at login
      * is still current. */
-    if(bd_direct_fresh(t->srcpath, fresh, sizeof(fresh), &used_dlna, qerr,
-                       sizeof(qerr))) {
+    if(g_bd_classic &&
+       bd_classic_url(t->srcpath, fresh, sizeof(fresh), qerr, sizeof(qerr)) ==
+           0) {
+      snprintf(t->url, sizeof(t->url), "%s", fresh);
+      used_classic = 1;
+      boot_trace("百度直链 %s：走经典通道（Cookie 鉴权），链接 %u 字节", t->name,
+                 (unsigned)strlen(t->url));
+    } else if(bd_direct_fresh(t->srcpath, fresh, sizeof(fresh), &used_dlna,
+                              qerr, sizeof(qerr))) {
       snprintf(t->err, sizeof(t->err), "换直链失败：%.80s", qerr);
       boot_trace("百度换直链失败 %s：路径 %.200s → %.120s", t->name, t->srcpath,
                  qerr);
       close(fd);
       return -1;
+    } else {
+      snprintf(t->url, sizeof(t->url), "%s", fresh);
+      /* The path we asked for and the link we got, in one line. A 403 from the
+       * CDN is answered by the link, not by the cookie, so the two facts that
+       * matter are "did the path resolve to this file" and "what host did the
+       * link point at". Neither is recoverable after the fact. */
+      boot_trace("百度直链 %s：路径 %.180s → %u 字节，%s，%s，主站 %s",
+                 t->name, t->srcpath, (unsigned)strlen(t->url),
+                 used_dlna ? "dlna" : "普通",
+                 strstr(t->url, "sign=") ? "带签名" : "无签名",
+                 strstr(t->url, "d.pcs.baidu.com") ? "d.pcs"
+                 : (strstr(t->url, "pan.baidu.com") ? "pan" : "其它"));
     }
-    snprintf(t->url, sizeof(t->url), "%s", fresh);
-    /* The path we asked for and the link we got, in one line. A 403 from the
-     * CDN is answered by the link, not by the cookie, so the two facts that
-     * matter are "did the path resolve to this file" and "what host did the
-     * link point at". Neither is recoverable after the fact. */
-    boot_trace("百度直链 %s：路径 %.180s → %u 字节，%s，%s，主站 %s",
-               t->name, t->srcpath, (unsigned)strlen(t->url),
-               used_dlna ? "dlna" : "普通",
-               strstr(t->url, "sign=") ? "带签名" : "无签名",
-               strstr(t->url, "d.pcs.baidu.com") ? "d.pcs"
-               : (strstr(t->url, "pan.baidu.com") ? "pan" : "其它"));
   } else if(t->fid[0]) {
     char fresh[QUARK_URL_MAX];
     char qerr[300];
@@ -1756,29 +1773,58 @@ dl_attempt(dl_task *t) {
     long long total = -1;
     int prc = dl_probe_total(t, hdrs, ua, &total);
 
-    /* A baidu link minted the plain way that the CDN refuses gets one more
-     * chance the other way round. The two flavours are not interchangeable on
-     * Baidu's side - one is watched for scraping, the other is what a download
-     * client asks for - and which one a given file answers to is not something
-     * the caller can know in advance. One extra mint on a failure costs an API
-     * call; the alternative was a folder of six files all reporting "链接无效"
-     * with the same bytes fetchable a second earlier. */
     if((prc == -3 || prc == -4) && task_src(t) == DL_SRC_BAIDU &&
-       t->srcpath[0] && !used_dlna) {
+       t->srcpath[0]) {
       char again[BD_URL_MAX];
       char qerr[300];
 
-      if(bd_direct_fresh_dlna(t->srcpath, again, sizeof(again), qerr,
-                              sizeof(qerr)) == 0) {
+      /* Some networks get 403 31362 "sign error" on every signed dlink the
+       * filemetas endpoint mints, across every CDN edge, while the classic
+       * PCS endpoint (Cookie auth, 302 to a baidupcs.com edge) serves the
+       * same file. Try that once before handing the refusal back; remember it
+       * when it works so the rest of the queue skips the dead signed host. */
+      if(prc == -4 && !used_classic &&
+         bd_classic_url(t->srcpath, again, sizeof(again), qerr,
+                        sizeof(qerr)) == 0) {
         snprintf(t->url, sizeof(t->url), "%s", again);
-        used_dlna = 1;
+        used_classic = 1;
         total = -1;
-        boot_trace("百度直链 %s：普通方式被拒（%.60s），改用 dlna 重取后重试",
+        boot_trace("百度直链 %s：签名直链被拒（%.60s），改用经典通道重试",
                    t->name, t->err);
         prc = dl_probe_total(t, hdrs, ua, &total);
-      } else {
-        boot_trace("百度直链 %s：普通方式被拒，dlna 也换不到：%.100s", t->name,
-                   qerr);
+        if(prc >= 0) {
+          g_bd_classic = 1;
+          boot_trace("百度经典通道可用（HTTP %s），后续百度任务直接走经典通道",
+                     prc == 0 ? "206" : "200");
+        } else {
+          boot_trace("百度经典通道也被拒：%.80s", t->err);
+        }
+      }
+      /* A baidu link minted the plain way that the CDN refuses gets one more
+       * chance the other way round. The two flavours are not interchangeable on
+       * Baidu's side - one is watched for scraping, the other is what a download
+       * client asks for - and which one a given file answers to is not something
+       * the caller can know in advance. One extra mint on a failure costs an API
+       * call; the alternative was a folder of six files all reporting "链接无效"
+       * with the same bytes fetchable a second earlier. */
+      if((prc == -3 || prc == -4) && !used_dlna) {
+        if(bd_direct_fresh_dlna(t->srcpath, again, sizeof(again), qerr,
+                                sizeof(qerr)) == 0) {
+          snprintf(t->url, sizeof(t->url), "%s", again);
+          used_dlna = 1;
+          total = -1;
+          boot_trace("百度直链 %s：普通方式被拒（%.60s），改用 dlna 重取后重试",
+                     t->name, t->err);
+          prc = dl_probe_total(t, hdrs, ua, &total);
+        } else {
+          boot_trace("百度直链 %s：普通方式被拒，dlna 也换不到：%.100s", t->name,
+                     qerr);
+        }
+      }
+      /* The classic channel was the sticky choice this time and it failed;
+       * drop the preference so the next attempt goes back to filemetas. */
+      if(prc < 0 && used_classic) {
+        g_bd_classic = 0;
       }
     }
     if(prc < 0) {

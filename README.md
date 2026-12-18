@@ -4,16 +4,16 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.13.8**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.13.8.elf`，约 1 MB（其中 ~200 KB 是根证书库）
+- 当前版本：**0.13.9**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.13.9.elf`，约 1 MB（其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.13.8.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.13.8 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.13.9.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.13.9 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -49,6 +49,9 @@
 - **百度网盘**：独立方案——单连接顺序下载、按 `.part` 长度断点续传，不写 `.part.map`、不做并发分片；
   开始前按路径换新直链，CDN 的 403/412 只有黑名单码（31119/31329）才判永久失败，其余自动换链重试
   （最多 6 次）；失败的响应体与 `error_code` 记进日志；
+  若 `filemetas` 直链在某个网络上反复被 CDN 以 `31362 sign error` 拒绝（PC 上实测过），
+  自动回退到 Cookie 鉴权的经典 PCS 入口（`method=download` → 跟随 302 到 `*.baidupcs.com` 边缘），
+  探测通过后本次运行内后续百度任务直接走经典通道；经典通道也被拒时退回 `filemetas`；
 - 直链懒加载：队列只存 fid / 路径，下载开始才换链，排多后都不会 412；重试/重新下载都会换新链；
 - 同名文件已存在则跳过；剩余空间 < 64 MB 在开始前就报错。
 
@@ -175,7 +178,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.13.8 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.13.9 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

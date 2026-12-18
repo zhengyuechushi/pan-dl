@@ -420,6 +420,7 @@ jobs:
           import io
           dl  = io.open('src/dl.c', encoding='utf-8').read()
           dlh = io.open('src/dl.h', encoding='utf-8').read()
+          bd  = io.open('src/baidu.c', encoding='utf-8').read()
           # 续传点来自位图，不来自长度，也不来自前缀。
           assert 'seg_prefix' not in dl, 'the contiguous-prefix rule is back'
           assert 'PanDLMAP 2' in dl and 'map_save(' in dl and 'map_load(' in dl, \
@@ -459,6 +460,14 @@ jobs:
               'baidu 403/412 is still treated as permanent on the first refusal'
           assert 'task_src(t) == DL_SRC_BAIDU ? 6 : 4' in dl, \
               'baidu has no extra retry budget'
+          # 0.13.9: filemetas 直链在部分网络上全被 CDN 拒（31362 sign error），
+          # 回退到 Cookie 鉴权的经典 PCS 入口，并记住可用通道。
+          assert 'method=download&app_id=' in bd, \
+              'the classic PCS download endpoint is gone'
+          assert 'bd_classic_url(t->srcpath' in dl, \
+              'the classic channel is never tried as a fallback'
+          assert 'g_bd_classic' in dl, \
+              'the classic channel choice is not remembered across retries'
           print('ok')
           PY
 
