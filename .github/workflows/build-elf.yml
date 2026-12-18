@@ -444,6 +444,16 @@ jobs:
               'a range is marked complete without proving its span'
           assert 'if(pool.complete == n)' in dl, \
               'the file can be declared finished with ranges still missing'
+          # 0.13.11: 固定 8 worker 线程池。每个分片一个线程的旧形态会随文件大小累积线程，
+          # 4GB 文件到 ~2GB 时 pthread_create 失败（无法创建分片线程）。
+          assert 'seg_thread' not in dl, \
+              'the per-range thread struct is back'
+          assert 'for(i = 0; i < SEG_CONNS; i++)' in dl, \
+              'the segment worker pool is not fixed at SEG_CONNS'
+          assert 'seg_claim(pool, r)' in dl, \
+              'workers do not claim ranges from the shared queue'
+          assert dl.count('pthread_create') == 2, \
+              'a thread is still created per range (only task + worker pool allowed)'
           # 单连接那条路仍然不能用 EOF 当续传点。
           assert 'if(t->total > 0 && have >= t->total)' in dl, \
               'a .part as large as the file is resumed at EOF again'

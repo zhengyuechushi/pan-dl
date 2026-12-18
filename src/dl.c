@@ -873,22 +873,27 @@ seg_fetch(seg_range *r) {
   return 0;
 }
 
-/* A range thread. Runs seg_fetch, retries up to 4 times, then marks itself done
- * and signals the coordinator. */
+/* A fixed pool of SEG_CONNS workers. Each worker claims the next unfinished
+ * range from the shared queue, fetches it, records it in the map and claims
+ * again. The thread count is constant for a file of any size. The previous
+ * shape spawned one thread per range and joined them only at the end, so a
+ * 4 GiB file at 4 MiB ranges accumulated ~500 live threads and pthread_create
+ * began failing at ~2 GiB ("无法创建分片线程"). Eight connections was also
+ * always the ceiling, so the extra threads never bought any speed. */
 typedef struct {
-  seg_range r;
-  int rc;
-  int started;          /* a thread was created for this range */
+  seg_pool *pool;
+  seg_range r;          /* this worker's current range and its response */
   pthread_t th;
-  volatile int done;    /* 1 once the thread has recorded its result */
-} seg_thread;
+  int started;
+  int rc;               /* outcome of the last range: 0/-1/-2/-3 */
+} seg_worker;
 
-/* Shared coordinator state, one per segmented download. */
-typedef struct seg_pool {
+/* Shared state, one per segmented download. */
+struct seg_pool {
   pthread_mutex_t lock;
-  pthread_cond_t cond;
-  int in_flight;        /* threads running, guarded by lock */
   int cancelled;        /* set when the whole file is cancelled */
+  int result;           /* first non-zero worker outcome; guards new claims */
+  int next;             /* next range index to claim, guarded by lock */
   /* Which ranges of this file are really on disk.
    *
    * One bit per range, persisted next to the .part. This is the difference
@@ -908,7 +913,12 @@ typedef struct seg_pool {
   long long *part;
   long long total;
   char mapfile[1024];
-} seg_pool;
+  int fd;
+  dl_task *t;
+  const char *ua;
+  char url[QUARK_URL_MAX];
+  char hdrs[QUARK_COOKIE_MAX + 96];
+};
 
 /* ------------------------------------------------------- the range map ----
  *
@@ -1075,54 +1085,123 @@ map_load(const char *path, long long total, long long disk,
   return complete;
 }
 
+/* Claims the next unfinished range for one worker. Called with pool->lock
+ * held. Returns 1 when r was filled, 0 when nothing is left to fetch. */
+static int
+seg_claim(seg_pool *pool, seg_range *r) {
+  while(pool->next < pool->nbits) {
+    int next = pool->next;
+    long long begin;
+    long long end;
+
+    if(pool->bits[next >> 3] & (1u << (next & 7))) {
+      pool->next++;
+      continue;
+    }
+    /* A range that a previous stop left half-written resumes at the byte it
+     * reached, not at its start. This is the difference between a pause costing
+     * the bytes still in flight and a pause costing the whole file. */
+    begin = (long long)next * SEG_BYTES + pool->part[next];
+    end = (long long)next * SEG_BYTES + SEG_BYTES - 1;
+    if(end >= pool->total) {
+      end = pool->total - 1;
+    }
+    pool->next++;
+    if(begin > end) {
+      /* Already whole but the bit was lost; adopt it instead of asking for an
+       * empty range, which some CDNs answer 416. */
+      pool->bits[next >> 3] |= (unsigned char)(1u << (next & 7));
+      pool->part[next] = 0;
+      pool->complete++;
+      continue;
+    }
+    r->idx = next;
+    r->begin = begin;
+    r->end = end;
+    r->offset = 0;
+    r->errbody_len = 0;
+    r->errbody[0] = 0;
+    return 1;
+  }
+  return 0;
+}
+
+/* A pool worker: claim, fetch one range (up to 4 tries), record the result in
+ * the map, and claim the next. Exits when nothing is left, the file is
+ * cancelled, or any range failed for good. */
 static void *
 seg_worker(void *arg) {
-  seg_thread *st = (seg_thread *)arg;
-  seg_range *r = &st->r;
-  seg_pool *pool = (seg_pool *)r->pool;
+  seg_worker *w = (seg_worker *)arg;
+  seg_range *r = &w->r;
+  seg_pool *pool = w->pool;
   int attempt;
 
-  st->rc = -1;
-  for(attempt = 1; attempt <= 4; attempt++) {
-    st->rc = seg_fetch(r);
-    if(st->rc == 0 || st->rc == -2 || st->rc == -3) {
+  w->rc = 0;
+  for(;;) {
+    int got = 0;
+
+    pthread_mutex_lock(&pool->lock);
+    if(pool->result == 0 && !pool->cancelled && !r->t->cancel) {
+      got = seg_claim(pool, r);
+    }
+    pthread_mutex_unlock(&pool->lock);
+    if(!got) {
+      pthread_mutex_lock(&pool->lock);
+      if(r->t->cancel && pool->result == 0) {
+        pool->result = -2;
+      }
+      pthread_mutex_unlock(&pool->lock);
       break;
     }
-    if(r->t->cancel) {
-      st->rc = -2;
+    w->rc = -1;
+    for(attempt = 1; attempt <= 4; attempt++) {
+      w->rc = seg_fetch(r);
+      if(w->rc == 0 || w->rc == -2 || w->rc == -3) {
+        break;
+      }
+      if(r->t->cancel) {
+        w->rc = -2;
+        break;
+      }
+      if(attempt < 4) {
+        sleep((unsigned)(1u << (unsigned)(attempt - 1)));
+      }
+    }
+    /* Marked in memory only. The map is written once, at the stop, after the
+     * data has been fsynced - a range bit that reaches the disk before its
+     * bytes do is a hole every later run believes is complete, and the reverse
+     * (bytes on disk, no bit yet) costs nothing but a re-fetch of that range.
+     * Doing the fsync per range instead would put eight connections through a
+     * console filesystem's flush every few seconds for no safety it does not
+     * already have here. */
+    pthread_mutex_lock(&pool->lock);
+    if(w->rc == 0 && r->idx >= 0 && r->idx < pool->nbits &&
+       r->offset == r->end - r->begin + 1 &&
+       !(pool->bits[r->idx >> 3] & (1u << (r->idx & 7)))) {
+      pool->bits[r->idx >> 3] |= (unsigned char)(1u << (r->idx & 7));
+      pool->part[r->idx] = 0;
+      pool->complete++;
+    }
+    /* A range that stopped halfway keeps its offset here; it is folded into the
+     * saved map at the stop, once the data behind it has been synced. The offset
+     * is cumulative within the range: this attempt may have started mid-range.
+     * Recorded whether the range failed, was cancelled, or came back 416 - in
+     * every case the bytes below that offset are real. */
+    if(r->idx >= 0 && r->idx < pool->nbits &&
+       !(pool->bits[r->idx >> 3] & (1u << (r->idx & 7)))) {
+      pool->part[r->idx] = (r->begin - (long long)r->idx * SEG_BYTES) + r->offset;
+    }
+    if(w->rc != 0 && pool->result == 0) {
+      pool->result = w->rc;
+      if(w->rc == -2) {
+        pool->cancelled = 1;
+      }
+    }
+    pthread_mutex_unlock(&pool->lock);
+    if(w->rc != 0) {
       break;
     }
-    if(attempt < 4) {
-      sleep((unsigned)(1u << (unsigned)(attempt - 1)));
-    }
   }
-  /* Marked in memory only. The map is written once, at the stop, after the data
-   * has been fsynced - a range bit that reaches the disk before its bytes do is
-   * a hole every later run believes is complete, and the reverse (bytes on disk,
-   * no bit yet) costs nothing but a re-fetch of that range. Doing the fsync per
-   * range instead would put eight connections through a console filesystem's
-   * flush every few seconds for no safety it does not already have here. */
-  pthread_mutex_lock(&pool->lock);
-  if(st->rc == 0 && r->idx >= 0 && r->idx < pool->nbits &&
-     r->offset == r->end - r->begin + 1 &&
-     !(pool->bits[r->idx >> 3] & (1u << (r->idx & 7)))) {
-    pool->bits[r->idx >> 3] |= (unsigned char)(1u << (r->idx & 7));
-    pool->part[r->idx] = 0;
-    pool->complete++;
-  }
-  /* A range that stopped halfway keeps its offset here; it is folded into the
-   * saved map at the stop, once the data behind it has been synced. The offset
-   * is cumulative within the range: this attempt may have started mid-range.
-   * Recorded whether the range failed, was cancelled, or came back 416 - in
-   * every case the bytes below that offset are real. */
-  if(r->idx >= 0 && r->idx < pool->nbits &&
-     !(pool->bits[r->idx >> 3] & (1u << (r->idx & 7)))) {
-    pool->part[r->idx] = (r->begin - (long long)r->idx * SEG_BYTES) + r->offset;
-  }
-  pool->in_flight--;
-  st->done = 1;
-  pthread_cond_signal(&pool->cond);
-  pthread_mutex_unlock(&pool->lock);
   return NULL;
 }
 
@@ -1139,13 +1218,12 @@ seg_worker(void *arg) {
 static int
 dl_segmented(dl_task *t, int fd, long long disk, long long total) {
   int n = (int)((total + SEG_BYTES - 1) / SEG_BYTES);
-  int next = 0;
   int result = 0;
   long long done_bytes = 0;
   long long part_bytes = 0;
   int i;
   seg_pool pool;
-  seg_thread *st;
+  seg_worker *w = NULL;
   char hdrs[QUARK_COOKIE_MAX + 96];
   const char *ua;
 
@@ -1167,22 +1245,21 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
   ua = task_ua(t);
   hdr_snapshot_for(t, hdrs, sizeof(hdrs));
 
-  st = (seg_thread *)calloc((size_t)n, sizeof(*st));
-  if(!st) {
-    snprintf(t->err, sizeof(t->err), "内存不足");
-    return -3;
-  }
   memset(&pool, 0, sizeof(pool));
   pthread_mutex_init(&pool.lock, NULL);
-  pthread_cond_init(&pool.cond, NULL);
   pool.total = total;
   pool.nbits = n;
+  pool.fd = fd;
+  pool.t = t;
+  pool.ua = ua;
+  snprintf(pool.url, sizeof(pool.url), "%s", t->url);
+  snprintf(pool.hdrs, sizeof(pool.hdrs), "%s", hdrs);
   pool.bits = (unsigned char *)calloc((size_t)((n + 7) / 8), 1);
   pool.part = (long long *)calloc((size_t)n, sizeof(long long));
   if(!pool.bits || !pool.part) {
     free(pool.bits);
     free(pool.part);
-    free(st);
+    pthread_mutex_destroy(&pool.lock);
     snprintf(t->err, sizeof(t->err), "内存不足");
     return -3;
   }
@@ -1241,107 +1318,51 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
              t->name, n, SEG_BYTES, pool.complete, done_bytes - part_bytes,
              part_bytes, ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
-  /* Launch only the missing ranges, at most SEG_CONNS in flight. The slot
-   * wait is per candidate, so a file whose map is already full costs nothing. */
-  while(next < n) {
-    long long begin;
-    long long end;
-    seg_range *r;
-    seg_thread *s;
-
-    if(pool.bits[next >> 3] & (1u << (next & 7))) {
-      next++;
-      continue;
-    }
-    pthread_mutex_lock(&pool.lock);
-    while(pool.in_flight >= SEG_CONNS && !t->cancel) {
-      pthread_cond_wait(&pool.cond, &pool.lock);
-    }
-    if(t->cancel) {
-      pool.cancelled = 1;
-      pthread_mutex_unlock(&pool.lock);
-      result = -2;
-      break;
-    }
-    pthread_mutex_unlock(&pool.lock);
-
-    /* A range that a previous stop left half-written resumes at the byte it
-     * reached, not at its start. This is the difference between a pause costing
-     * the bytes still in flight and a pause costing the whole file. */
-    begin = (long long)next * SEG_BYTES + pool.part[next];
-    end = (long long)next * SEG_BYTES + SEG_BYTES - 1;
-    if(end >= total) {
-      end = total - 1;
-    }
-    if(begin > end) {
-      /* Already whole but the bit was lost; adopt it instead of asking for an
-       * empty range, which some CDNs answer 416. Locked because the bits of
-       * this byte are shared with the worker of an adjacent range. */
-      pthread_mutex_lock(&pool.lock);
-      pool.bits[next >> 3] |= (unsigned char)(1u << (next & 7));
-      pool.part[next] = 0;
-      pool.complete++;
-      pthread_mutex_unlock(&pool.lock);
-      next++;
-      continue;
-    }
-    s = &st[next];
-    memset(s, 0, sizeof(*s));
-    r = &s->r;
-    r->t = t;
-    r->fd = fd;
-    r->idx = next;
-    r->begin = begin;
-    r->end = end;
-    r->offset = 0;
-    r->pool = &pool;
-    snprintf(r->url, sizeof(r->url), "%s", t->url);
-    snprintf(r->hdrs, sizeof(r->hdrs), "%s", hdrs);
-    r->ua = ua;
-
-    pthread_mutex_lock(&pool.lock);
-    if(pool.cancelled) {
-      pthread_mutex_unlock(&pool.lock);
-      break;
-    }
-    pool.in_flight++;
-    pthread_mutex_unlock(&pool.lock);
-
-    if(pthread_create(&s->th, NULL, seg_worker, s) != 0) {
-      pthread_mutex_lock(&pool.lock);
-      pool.in_flight--;
-      pthread_mutex_unlock(&pool.lock);
-      snprintf(t->err, sizeof(t->err), "无法创建分片线程");
-      result = -3;
-      break;
-    }
-    s->started = 1;
-    next++;
+  w = (seg_worker *)calloc((size_t)SEG_CONNS, sizeof(*w));
+  if(!w) {
+    free(pool.part);
+    free(pool.bits);
+    pthread_mutex_destroy(&pool.lock);
+    snprintf(t->err, sizeof(t->err), "内存不足");
+    return -3;
   }
 
-  /* Join every thread that was started and fold its result. */
-  for(i = 0; i < n; i++) {
-    seg_thread *s = &st[i];
+  /* SEG_CONNS workers, created once. Ranges are claimed under the lock, so a
+   * fast worker simply takes the next one instead of waiting on a signal. */
+  for(i = 0; i < SEG_CONNS; i++) {
+    seg_range *r = &w[i].r;
 
-    if(!s->started) {
-      continue;
+    w[i].pool = &pool;
+    w[i].rc = 0;
+    r->t = t;
+    r->fd = fd;
+    r->idx = -1;
+    r->pool = &pool;
+    r->ua = ua;
+    snprintf(r->url, sizeof(r->url), "%s", pool.url);
+    snprintf(r->hdrs, sizeof(r->hdrs), "%s", pool.hdrs);
+    if(pthread_create(&w[i].th, NULL, seg_worker, &w[i]) != 0) {
+      snprintf(t->err, sizeof(t->err), "无法创建分片线程");
+      pthread_mutex_lock(&pool.lock);
+      pool.result = -3;
+      pthread_mutex_unlock(&pool.lock);
+      break;
     }
-    pthread_join(s->th, NULL);
-    if(s->rc == -2) {
-      result = -2;
-    } else if(s->rc == -3 && result == 0) {
-      result = -3;
-    } else if(s->rc == -1 && result == 0) {
-      /* A range that exhausted its retries but was not cancelled or refused is
-       * a transport failure; retry the whole file at the dl_attempt level. */
-      result = -1;
+    w[i].started = 1;
+  }
+  for(i = 0; i < SEG_CONNS; i++) {
+    if(w[i].started) {
+      pthread_join(w[i].th, NULL);
     }
+  }
+  if(pool.result != 0) {
+    result = pool.result;
   }
 
   /* Recomputed from the map after the joins: a range that finished while the
-   * fold was running still counts, and this is the only number a resume can
-   * trust - not the length (preallocated) and not the prefix (ranges land out
-   * of order, and range zero is often the last one to write). */
+   * workers were draining still counts, and this is the only number a resume
+   * can trust - not the length (preallocated) and not the prefix (ranges land
+   * out of order, and range zero is often the last one to write). */
   done_bytes = 0;
   part_bytes = 0;
   pool.complete = 0;
@@ -1375,7 +1396,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
      * fails, the next attempt must still know what is on disk. */
     result = 0;
   } else if(result == 0) {
-    /* The launch loop ended with ranges unfetched and nothing to report. Not a
+    /* The pool ended with ranges unfetched and nothing to report. Not a
      * success: a hollow file renamed as 完成 is the bug this whole mechanism
      * exists to make impossible. */
     result = -1;
@@ -1402,10 +1423,9 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total) {
                t->name, result, pool.complete, n, done_bytes, total, part_bytes);
   }
 
+  free(w);
   free(pool.part);
   free(pool.bits);
-  free(st);
-  pthread_cond_destroy(&pool.cond);
   pthread_mutex_destroy(&pool.lock);
   return result;
 }

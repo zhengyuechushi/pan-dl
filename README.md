@@ -4,16 +4,16 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.13.10**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.13.10.elf`，约 1 MB（其中 ~200 KB 是根证书库）
+- 当前版本：**0.13.11**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.13.11.elf`，约 1 MB（其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.13.10.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.13.10 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.13.11.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.13.11 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -43,7 +43,10 @@
 **下载引擎**：
 
 - **夸克网盘 / 直链**：恢复到 0.12.8 的下载几何——`ftruncate` 预分配 `<名字>.part`，
-  8 条连接按 **32 MiB 分片**并行写（≥64 MiB 才分段），突破 CDN 单连接限速；完成且文件长度核对后改名。
+  **固定 8 个 worker 线程**（启动时创建一次，循环从共享队列领取 32 MiB 分片，≥64 MiB 才分段），
+  文件再大线程数也恒为 8；完成且文件长度核对后改名。
+  旧实现是「每片创建一个线程、全部跑完才 join」，4 MiB 分片下 4 GiB 文件累积约 500 条线程后
+  `pthread_create` 失败（报「无法创建分片线程」），32 MiB 分片只是把这个上限推迟到约 16 GB；固定线程池彻底去掉这个限制。
   续传仍靠 `<名字>.part.map` 位图（每片一位 + 未完成片的片内偏移）：暂停后继续只补没写完的部分，
   正常下完或取消时连同 `.part` 一起删除。保留位图是因为 0.12.8 原文的续传本身会退化成假完成/重新下载。
 - **百度网盘**：独立方案——单连接顺序下载、按 `.part` 长度断点续传，不写 `.part.map`、不做并发分片；
@@ -178,7 +181,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.13.10 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.13.11 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |
