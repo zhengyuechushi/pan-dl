@@ -173,16 +173,10 @@
         <div class="row"><span class="k">端口</span><span class="v" id="port">—</span></div>
         <div class="row"><span class="k">地址</span><span class="v" id="host">—</span></div>
         <div class="row"><span class="k">已运行</span><span class="v" id="uptime">—</span></div>
-        <div class="row"><span class="k">构建</span><span class="v" id="build">—</span></div>
-        <div class="row"><span class="k">TLS</span><span class="v" id="tls">—</span></div>
       </div>
 
       <div class="card">
         <h2>网络自检</h2>
-        <p class="note" style="margin:0 0 10px">
-          两个网盘的入口各测一次：夸克走 <code>pan.quark.cn</code>，百度走
-          <code>pan.baidu.com</code>。想测别的地址就填在下面，留空只测这两个。
-        </p>
         <label class="field">另外测一个地址（可留空）</label>
         <input id="probeUrl" value="" placeholder="https://…" spellcheck="false">
         <div class="toolbar">
@@ -252,6 +246,12 @@
           <button id="qAdd">加入下载队列</button>
           <span class="muted" id="qSel">已选 0 项</span>
         </div>
+        <label class="field">保存到（绝对路径）</label>
+        <input id="dir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
+        <div class="toolbar">
+          <button id="saveDir" class="small">记住这个目录</button>
+          <span class="muted" id="dirState"></span>
+        </div>
         <!-- Where this button reports. It used to reuse the account card's #qMsg,
              which sits above the QR image and the whole cookie block - so every
              result ("pick something first", "queued 3", "failed: ...") was printed
@@ -263,11 +263,8 @@
       </div>
 
       <div class="card">
-        <h2>下载位置与队列</h2>
-        <label class="field">保存到（绝对路径）</label>
-        <input id="dir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
+        <h2>夸克下载队列</h2>
         <div class="toolbar">
-          <button id="saveDir" class="small">记住这个目录</button>
           <button id="clear" class="small">清掉已完成</button>
           <!-- 批量操作只作用于本页这一半（?src=drive）：在直链页按「全部暂停」
                不该把后面排着的网盘批量也冻住。 -->
@@ -283,12 +280,11 @@
             <option value="4">4</option>
             <option value="5">5</option>
           </select>
-          <span class="muted" id="addState"></span>
+          <span class="muted" id="limitState"></span>
         </div>
         <p class="note">
           默认保存到 <code id="dirDefault">/data/homebrew/Pandownload</code>。
           文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
-          这里的并发只算网盘任务，直链页那份单独设。
         </p>
         <div id="tasks"></div>
       </div>
@@ -398,7 +394,7 @@
         </div>
         <label class="field">保存到（绝对路径）</label>
         <input id="dir2" spellcheck="false" placeholder="/data/homebrew/Pandownload">
-        <!-- 这一页自己也能存目录、清列表，不用切回「下载位置与队列」。 -->
+        <!-- 这一页自己也能存目录、清列表，不用切回「夸克下载队列」。 -->
         <div class="toolbar">
           <button id="saveDir2" class="small">记住这个目录</button>
           <button id="clear2" class="small">清掉已完成</button>
@@ -462,7 +458,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.13.12';
+  var PAGE_V = '0.13.13';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -538,7 +534,6 @@
     var good = n.ok === true;
 
     text('version', d.version || '—');
-    text('build', (d.build || '—').slice(0, 12));
 
     /* A stale page is indistinguishable from a broken feature: the user sees
      * the previous layout and reports that something is not there. Say so
@@ -556,7 +551,6 @@
     text('port', d.port || '—');
     text('host', d.host || '—');
     text('uptime', fmtUptime(d.uptime_ms));
-    text('tls', (d.net && d.net.tls) || '—');
 
     el('name').innerHTML = '';
     var span = document.createElement('span');
@@ -1019,9 +1013,9 @@
     });
   };
 
-  /* 「记住这个目录」「清掉已完成」两个字面在页面上各出现两次（「下载位置与队列」
-   * 和「直链下载」各一套），所以动作写成函数、只把按钮和回显位置作为参数传进来。
-   * 两处的 dir/dir2 本来就互相同步，读哪个都对。 */
+  /* 「记住这个目录」「清掉已完成」在每个来源页各有一套，所以动作写成函数、
+   * 只把按钮和回显位置作为参数传进来。各处的 dir/dir2/bDir 本来就互相同步，
+   * 读哪个都对。 */
   function rememberDir(btnId, inputId, msgId) {
     var btn = el(btnId);
     btn.disabled = true;
@@ -1041,7 +1035,7 @@
     });
   }
 
-  el('saveDir').onclick = function () { rememberDir('saveDir', 'dir', 'addState'); };
+  el('saveDir').onclick = function () { rememberDir('saveDir', 'dir', 'dirState'); };
   el('saveDir2').onclick = function () { rememberDir('saveDir2', 'dir2', 'dirState2'); };
   el('bSaveDir').onclick = function () { rememberDir('bSaveDir', 'bDir', 'bDirState'); };
 
@@ -1056,7 +1050,7 @@
     });
   }
 
-  el('limitSel').onchange = function () { setLimit('limitSel', 'drive', 'addState'); };
+  el('limitSel').onchange = function () { setLimit('limitSel', 'drive', 'limitState'); };
   el('limitSel2').onchange = function () { setLimit('limitSel2', 'link', 'limitState2'); };
 
   /* 两个页面各清各的那一半：按钮就长在各自的列表旁边，顺手把另一页的任务也删掉

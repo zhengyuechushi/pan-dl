@@ -351,6 +351,23 @@ jobs:
           i_clear = pane.index('id="clear2"')
           assert i_urls < i_add < i_dir, '加入下载队列 必须在粘贴框和 保存到 之间'
           assert i_dir < i_save and i_dir < i_clear, '记住这个目录/清掉已完成 必须在目录框之后'
+          # 0.13.13：夸克页的保存目录与下载队列按百度页排版——目录块跟在列表卡里、
+          # 按钮挨着目录框，队列单独一张卡；状态页的构建/TLS 两行和几段说明文字已删。
+          qpane = s[s.index('id="pane-drive"'):s.index('id="pane-baidu"')]
+          i_qlist = qpane.index('id="qList"')
+          i_qdir = qpane.index('id="dir"')
+          i_qsave = qpane.index('id="saveDir"')
+          i_qqueue = qpane.index('<h2>夸克下载队列</h2>')
+          i_qclear = qpane.index('id="clear"')
+          i_qpause = qpane.index('id="pauseAll"')
+          i_qlast = qpane.index('id="limitSel"')
+          i_qtasks = qpane.index('id="tasks"')
+          assert i_qlist < i_qdir < i_qsave < i_qqueue, '夸克页目录块应在网盘卡里、按钮在目录框之后'
+          assert i_qqueue < min(i_qclear, i_qpause, i_qlast) < i_qtasks, \
+              '夸克下载队列应单独一张卡，批量按钮和并发在其下'
+          for gone in ('id="build"', 'id="tls"', '两个网盘的入口各测一次',
+                       '想测别的地址就填在下面', '这里的并发只算网盘任务'):
+              assert gone not in s, '已删的文案/行还在: ' + gone
           print('ok')
           PY
 
