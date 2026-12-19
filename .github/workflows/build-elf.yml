@@ -335,8 +335,9 @@ jobs:
 
       # The stub DOM in test-page.mjs is built from ids, so it cannot see where an
       # element sits. Reading order matters here: the queue button has to sit
-      # between the paste box and 保存到 (paste, then press), and the two directory
-      # buttons have to come after the directory input they act on.
+      # between the paste box and 保存到 (paste, then press), and since 0.13.14
+      # 记住这个目录 sits above the directory input (right of its label) while
+      # 清掉已完成 lives with the queue in the second card.
       - name: Direct-link pane layout
         run: |
           set -e
@@ -348,11 +349,16 @@ jobs:
           i_add = pane.index('id="add"')
           i_dir = pane.index('id="dir2"')
           i_save = pane.index('id="saveDir2"')
+          i_qhead = pane.index('<h2>直链下载队列</h2>')
           i_clear = pane.index('id="clear2"')
-          assert i_urls < i_add < i_dir, '加入下载队列 必须在粘贴框和 保存到 之间'
-          assert i_dir < i_save and i_dir < i_clear, '记住这个目录/清掉已完成 必须在目录框之后'
+          # 0.13.14：记住这个目录移到路径输入框上方（标题行右侧）；队列按钮与列表
+          # 拆进第二张卡「直链下载队列」，清掉已完成跟着队列走。
+          assert i_urls < i_add < i_save < i_dir, \
+              '加入下载队列在粘贴框与保存到之间，记住这个目录在输入框上方'
+          assert i_dir < i_qhead < i_clear, \
+              '清掉已完成跟着队列在第二张卡里，不在目录输入框之后的第一张卡里'
           # 0.13.13：夸克页的保存目录与下载队列按百度页排版——目录块跟在列表卡里、
-          # 按钮挨着目录框，队列单独一张卡；状态页的构建/TLS 两行和几段说明文字已删。
+          # 队列单独一张卡；状态页的构建/TLS 两行和几段说明文字已删。
           qpane = s[s.index('id="pane-drive"'):s.index('id="pane-baidu"')]
           i_qlist = qpane.index('id="qList"')
           i_qdir = qpane.index('id="dir"')
@@ -362,7 +368,8 @@ jobs:
           i_qpause = qpane.index('id="pauseAll"')
           i_qlast = qpane.index('id="limitSel"')
           i_qtasks = qpane.index('id="tasks"')
-          assert i_qlist < i_qdir < i_qsave < i_qqueue, '夸克页目录块应在网盘卡里、按钮在目录框之后'
+          assert i_qlist < i_qsave < i_qdir < i_qqueue, \
+              '夸克页目录块应在网盘卡里、记住这个目录在输入框上方'
           assert i_qqueue < min(i_qclear, i_qpause, i_qlast) < i_qtasks, \
               '夸克下载队列应单独一张卡，批量按钮和并发在其下'
           for gone in ('id="build"', 'id="tls"', '两个网盘的入口各测一次',

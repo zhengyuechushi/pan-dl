@@ -567,8 +567,10 @@ check('直链并发在原处回显本页那份', /并发数已设为 4/.test(nod
 
 console.log('\n直链下载页');
 /* 0.12.4: this pane is now usable on its own - the queue button sits under the
- * paste box, and the directory line carries 记住这个目录 / 清掉已完成 just like
- * the queue pane, instead of making the user switch tabs for them. */
+ * paste box instead of making the user switch tabs for them. 0.13.14: the pane
+ * is laid out like the drive one - 记住这个目录 sits above the directory input
+ * (right of its label), and the queue controls (清掉已完成 …) moved into a
+ * second card, so their status echoes go to #bulkState2 rather than #dirState2. */
 nodeFor('dir2').value = '/data/homebrew/Pandownload';
 requests.length = 0;
 nodeFor('saveDir2').onclick();
@@ -588,8 +590,8 @@ nodeFor('clear2').onclick();
 const clear2Req = requests.find((r) => r.url.split('?')[0] === '/api/dl/clear');
 drain();
 check('直链页的「清掉已完成」发到 /api/dl/clear', !!clear2Req);
-check('清空后在原处回显', /已清掉本页已完成的任务/.test(nodeFor('dirState2').textContent),
-      nodeFor('dirState2').textContent);
+check('清空后在队列工具栏回显', /已清掉本页已完成的任务/.test(nodeFor('bulkState2').textContent),
+      nodeFor('bulkState2').textContent);
 
 console.log('\n两个页面各看各的队列');
 /* One queue on the server, two lists on screen: a drive task carries src

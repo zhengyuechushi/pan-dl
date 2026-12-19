@@ -74,6 +74,12 @@
   }
   textarea { min-height: 92px; resize: vertical; line-height: 1.5; }
   label.field { display: block; margin: 12px 0 6px; color: #8b97a5; font-size: 12.5px; }
+  /* 「保存到（绝对路径）」与「记住这个目录」同一行：按钮贴在标题右边、输入框上方。
+     目录提示放在输入框下方单独一行，没有内容时不占位。 */
+  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 6px; }
+  .field-row .field { margin: 0; }
+  .dir-state { display: block; margin-top: 8px; font-size: 12.5px; }
+  .dir-state:empty { display: none; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
   .note { color: #6b7683; font-size: 12.5px; line-height: 1.7; margin-top: 10px; }
   details.help { margin-top: 14px; border-top: 1px solid #232a33; padding-top: 10px; }
@@ -246,12 +252,12 @@
           <button id="qAdd">加入下载队列</button>
           <span class="muted" id="qSel">已选 0 项</span>
         </div>
-        <label class="field">保存到（绝对路径）</label>
-        <input id="dir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
-        <div class="toolbar">
+        <div class="field-row">
+          <label class="field" for="dir">保存到（绝对路径）</label>
           <button id="saveDir" class="small">记住这个目录</button>
-          <span class="muted" id="dirState"></span>
         </div>
+        <input id="dir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
+        <span class="muted dir-state" id="dirState"></span>
         <!-- Where this button reports. It used to reuse the account card's #qMsg,
              which sits above the QR image and the whole cookie block - so every
              result ("pick something first", "queued 3", "failed: ...") was printed
@@ -283,7 +289,6 @@
           <span class="muted" id="limitState"></span>
         </div>
         <p class="note">
-          默认保存到 <code id="dirDefault">/data/homebrew/Pandownload</code>。
           文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
         </p>
         <div id="tasks"></div>
@@ -343,12 +348,12 @@
         </div>
         <!-- 这三页存的是同一个设置，但入口得各给一个：在这一页勾完文件却要切到
              别的页去改目录，是"百度下到哪儿去了"最常见的来源。 -->
-        <label class="field">保存到（绝对路径）</label>
-        <input id="bDir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
-        <div class="toolbar">
+        <div class="field-row">
+          <label class="field" for="bDir">保存到（绝对路径）</label>
           <button id="bSaveDir" class="small">记住这个目录</button>
-          <span class="muted" id="bDirState"></span>
         </div>
+        <input id="bDir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
+        <span class="muted dir-state" id="bDirState"></span>
         <p class="note" id="bAddMsg" style="display:none"></p>
         <p class="note">
           勾目录会递归整个文件夹（最多 2000 个文件）。这个页面只读网盘，不会移动、改名或删除任何东西。
@@ -381,7 +386,8 @@
       </div>
     </section>
 
-    <!-- 直链下载：原「下载」卡片 -->
+    <!-- 直链下载：排版与夸克/百度页一致——第一张卡放「贴链接 + 保存目录」，
+         第二张卡放「直链下载队列」的批量按钮与列表。 -->
     <section class="pane" id="pane-dl">
       <div class="card">
         <h2>直链下载</h2>
@@ -392,17 +398,26 @@
           <button id="add">加入下载队列</button>
           <span class="muted" id="addState2"></span>
         </div>
-        <label class="field">保存到（绝对路径）</label>
-        <input id="dir2" spellcheck="false" placeholder="/data/homebrew/Pandownload">
-        <!-- 这一页自己也能存目录、清列表，不用切回「夸克下载队列」。 -->
-        <div class="toolbar">
+        <div class="field-row">
+          <label class="field" for="dir2">保存到（绝对路径）</label>
           <button id="saveDir2" class="small">记住这个目录</button>
+        </div>
+        <input id="dir2" spellcheck="false" placeholder="/data/homebrew/Pandownload">
+        <span class="muted dir-state" id="dirState2"></span>
+        <p class="note">
+          文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>直链下载队列</h2>
+        <div class="toolbar">
+          <!-- 并发上限按页各设各的：这一页的槽位只归直链任务，网盘那边排队再多也不会
+               把这里的下载拖成「等待中」。 -->
           <button id="clear2" class="small">清掉已完成</button>
           <button id="pauseAll2" class="small">全部暂停</button>
           <button id="cancelAll2" class="small danger">全部取消</button>
           <span class="muted" id="bulkState2"></span>
-          <!-- 并发上限按页各设各的：这一页的槽位只归直链任务，网盘那边排队再多也不会
-               把这里的下载拖成「等待中」。 -->
           <span class="muted">并发</span>
           <select id="limitSel2" class="small">
             <option value="1">1</option>
@@ -411,13 +426,8 @@
             <option value="4">4</option>
             <option value="5">5</option>
           </select>
-          <span class="muted" id="dirState2"></span>
           <span class="muted" id="limitState2"></span>
         </div>
-        <p class="note">
-          默认保存到 <code id="dirDefault2">/data/homebrew/Pandownload</code>。
-          文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
-        </p>
         <!-- 直链任务只在这一页列出来；网盘页那份列表只放网盘任务。 -->
         <p class="note" id="q2Info"></p>
         <div id="tasks2"></div>
@@ -458,7 +468,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.13.13';
+  var PAGE_V = '0.13.14';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -565,8 +575,6 @@
     }
 
     var dflt = (d.dl && d.dl.dir) || '/data/homebrew/Pandownload';
-    text('dirDefault', dflt);
-    text('dirDefault2', dflt);
     if (!dirTouched && !el('dir').value) {
       el('dir').value = dflt;
     }
@@ -1054,9 +1062,10 @@
   el('limitSel2').onchange = function () { setLimit('limitSel2', 'link', 'limitState2'); };
 
   /* 两个页面各清各的那一半：按钮就长在各自的列表旁边，顺手把另一页的任务也删掉
-   * 会让人以为点错了。 */
+   * 会让人以为点错了。回显跟着按钮走——直链页的按钮在「直链下载队列」卡里，
+   * 所以用队列工具栏的 #bulkState2，不再写回第一张卡的目录状态行。 */
   el('clear').onclick = function () { clearDone('', 'drive'); };
-  el('clear2').onclick = function () { clearDone('dirState2', 'link'); };
+  el('clear2').onclick = function () { clearDone('bulkState2', 'link'); };
   bindBulk('drive', 'pauseAll', 'cancelAll', 'bulkState');
   bindBulk('link', 'pauseAll2', 'cancelAll2', 'bulkState2');
 
