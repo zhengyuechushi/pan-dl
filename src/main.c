@@ -31,6 +31,7 @@
 #include "boot.h"
 #include "build.h"
 #include "dl.h"
+#include "inst.h"
 #include "launcher.h"
 #include "notify.h"
 #include "websrv.h"
@@ -345,5 +346,6 @@ main(int argc, char **argv) {
   /* Let running downloads see the flag and flush their progress: a restart then
    * continues from the .part instead of starting the file again. */
   dl_shutdown();
+  inst_shutdown();
   return 0;
 }

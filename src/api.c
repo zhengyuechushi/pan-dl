@@ -37,6 +37,7 @@
 #include "build.h"
 #include "dl.h"
 #include "httpc.h"
+#include "inst.h"
 #include "kern.h"
 #include "net.h"
 #include "notify.h"
@@ -899,12 +900,70 @@ api_dl_clear(struct MHD_Connection *conn, const char *method) {
   return send_json(conn, MHD_HTTP_OK, body);
 }
 
+/* ------------------------------------------- 0.14.0 安装调用测试（.pkg） */
+
+static enum MHD_Result
+api_install(struct MHD_Connection *conn, const char *method) {
+  const char *arg;
+  char path[1024];
+  char name[600];
+  char err[220];
+  char safe[460];
+  char reply[700];
+  int id;
+
+  if(strcmp(method, MHD_HTTP_METHOD_POST)) {
+    return send_json(conn, MHD_HTTP_METHOD_NOT_ALLOWED,
+                     "{\"ok\":false,\"error\":\"use POST\"}");
+  }
+  arg = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "id");
+  if(!arg || !arg[0]) {
+    return send_json(conn, MHD_HTTP_BAD_REQUEST,
+                     "{\"ok\":false,\"error\":\"缺少 id\"}");
+  }
+  id = atoi(arg);
+  if(id <= 0) {
+    return send_json(conn, MHD_HTTP_BAD_REQUEST,
+                     "{\"ok\":false,\"error\":\"id 无效\"}");
+  }
+  if(dl_task_file(id, path, sizeof(path), name, sizeof(name)) != 0) {
+    return send_json(conn, MHD_HTTP_NOT_FOUND,
+                     "{\"ok\":false,\"error\":\"任务不存在、未完成或文件已不在\"}");
+  }
+  if(!inst_pkg_name(name)) {
+    return send_json(conn, MHD_HTTP_BAD_REQUEST,
+                     "{\"ok\":false,\"error\":\"只能安装 .pkg / .fpkg\"}");
+  }
+  if(inst_start_file(path, name, id, err, sizeof(err)) != 0) {
+    json_escape(safe, sizeof(safe), err);
+    snprintf(reply, sizeof(reply),
+             "{\"ok\":false,\"error\":\"%s\"}", safe);
+    return send_json(conn, MHD_HTTP_CONFLICT, reply);
+  }
+  snprintf(reply, sizeof(reply), "{\"ok\":true,\"id\":%d}", id);
+  return send_json(conn, MHD_HTTP_OK, reply);
+}
+
+static enum MHD_Result
+api_install_status(struct MHD_Connection *conn) {
+  char body[2048];
+
+  if(inst_json(body, sizeof(body)) != 0) {
+    return send_json(conn, MHD_HTTP_INTERNAL_SERVER_ERROR,
+                     "{\"ok\":false,\"error\":\"状态过大\"}");
+  }
+  return send_json(conn, MHD_HTTP_OK, body);
+}
+
 static enum MHD_Result
 api_settings(struct MHD_Connection *conn, const char *body, size_t size,
              const char *method) {
   char dir[340];
   char limit[16];
   char src[16];
+  char streamv[8];
+  char trimv[8];
+  char instafterv[8];
   char reply[700];
   char safe[400];
   char err[220];
@@ -937,17 +996,34 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
       dl_set_limit(which, atoi(limit));
       touched = 1;
     }
+    if(form_field(body, size, "stream", streamv, sizeof(streamv)) &&
+       streamv[0]) {
+      dl_set_stream(atoi(streamv) ? 1 : 0);
+      touched = 1;
+    }
+    if(form_field(body, size, "trim", trimv, sizeof(trimv)) && trimv[0]) {
+      dl_set_stream_trim(atoi(trimv) ? 1 : 0);
+      touched = 1;
+    }
+    if(form_field(body, size, "inst_after", instafterv, sizeof(instafterv)) &&
+       instafterv[0]) {
+      dl_set_inst_after(atoi(instafterv) ? 1 : 0);
+      touched = 1;
+    }
     if(!touched) {
       return send_json(conn, MHD_HTTP_BAD_REQUEST,
-                       "{\"ok\":false,\"error\":\"缺少 dir 或 limit 字段\"}");
+                       "{\"ok\":false,\"error\":\"缺少 dir、limit、stream、trim 或 inst_after 字段\"}");
     }
   }
   json_escape(safe, sizeof(safe), dl_default_dir());
   snprintf(reply, sizeof(reply),
            "{\"ok\":true,\"dir\":\"%s\",\"limit_drive\":%d,\"limit_link\":%d,"
-           "\"limit_baidu\":%d,\"tasks\":%d,\"running\":%d}",
+           "\"limit_baidu\":%d,\"stream\":%d,\"trim\":%d,\"inst_after\":%d,\"tasks\":%d,"
+           "\"running\":%d}",
            safe, dl_limit(DL_SRC_DRIVE), dl_limit(DL_SRC_LINK),
-           dl_limit(DL_SRC_BAIDU), dl_count(), dl_running(DL_SRC_ALL));
+           dl_limit(DL_SRC_BAIDU), dl_stream_enabled(),
+           dl_stream_trim_enabled(), dl_inst_after_enabled(),
+           dl_count(), dl_running(DL_SRC_ALL));
   return send_json(conn, MHD_HTTP_OK, reply);
 }
 
@@ -2377,6 +2453,12 @@ api_request(struct MHD_Connection *conn, const char *url, const char *method,
   }
   if(!strcmp(path, "/api/dl/clear")) {
     return api_dl_clear(conn, method);
+  }
+  if(!strcmp(path, "/api/install")) {
+    return api_install(conn, method);
+  }
+  if(!strcmp(path, "/api/install/status")) {
+    return is_get ? api_install_status(conn) : api_not_found(conn, path);
   }
   if(!strcmp(path, "/api/settings")) {
     return (is_get || is_post) ? api_settings(conn, body, size, method)

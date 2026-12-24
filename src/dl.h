@@ -27,6 +27,10 @@
  * own state: a paused task is not "canceled" (the bytes stay) and not "queued"
  * (it must not start on its own until the user says so). */
 #define DL_PAUSED 6
+/* 0.15.0 省空间边下边装完成：安装由流式安装接手，安装包没有保留在磁盘上。
+ * 它既不是"已完成"（没有文件可播放/可再装），也不是"文件已被删除"（不是
+ * 用户删的，也不是出错了）。重新下载会重新走一遍。 */
+#define DL_INSTALLED 7
 
 #define DL_MAX 64
 /* Default number of simultaneous downloads, per source. Tunable at runtime via
@@ -180,9 +184,37 @@ int dl_cancel(int id, int src);
 int dl_limit(int src);
 int dl_set_limit(int src, int n);
 
+/* 0.14.1 边下边装开关（默认开，写入 settings.txt 的 stream=0/1）。只影响
+ * ≥ SEG_MIN_BYTES 且支持 Range 的 .pkg/.fpkg：下载开始时起本机回环源并调
+ * Sony 安装器，让它边拉边装；关掉或启动失败时仍在下载完成后再装。 */
+int dl_stream_enabled(void);
+int dl_set_stream(int on);
+
+/* 省空间（0.15.0 起，0.16.0 起默认关，settings.txt 的 trim=0/1）：
+ * 边下边装时数据写成分块文件而不是一整份 .part，PS5 读过的块立刻删除，原包不
+ * 保留（任务状态 DL_INSTALLED）；0.15.1 起暂停可续（只停网盘下载）；0.16.0 起
+ * 在"下载后再装"路径下，PS5 把包拉取完成后也删除原安装包。 */
+int dl_stream_trim_enabled(void);
+int dl_set_stream_trim(int on);
+/* 下载完成后自动安装（0.16.0，默认关）：开启时边下边装不生效。 */
+int dl_inst_after_enabled(void);
+int dl_set_inst_after(int on);
+/* 回环源回读已释放的块时调用：按 Range 从网盘现取 [off, off+len) 放进 buf。
+ * 成功返回 0、*got 为字节数；失败返回 -1，err 填原因。由 inst.c 在回环
+ * 读线程里调用；取数参数（当前直链与请求头）由分片下载开始时快照保存。 */
+int dl_trim_refetch(int task_id, long long off, long long len, void *buf,
+                    long long *got, char *err, size_t cap);
+/* 省空间会话结束/被顶替时清掉下载层保存的取数参数（目录由 inst.c 清理）。 */
+void dl_trim_release(int task_id);
+
 /* Removes finished tasks from the list, restricted to `src` (DL_SRC_ALL drops
  * every source). Returns how many were dropped. */
 int dl_clear_finished(int src);
+
+/* 0.14.0：查询一个已完成任务落盘后的最终路径（只认 DL_DONE 且文件仍在、
+ * 非空）。成功返回 0，path/name 填好；否则 -1。安装测试用它把任务转成
+ * 本机回环 HTTP 源。 */
+int dl_task_file(int id, char *path, size_t cap, char *name, size_t ncap);
 
 /* How many are downloading right now. DL_SRC_ALL counts both sources. */
 int dl_running(int src);

@@ -12,6 +12,7 @@ server.log
 .smoke-dl/
 
 # 产物与归档：不进仓库，CI artifacts 才是权威来源
+Pan-DL_v*.elf
 dist/
 deliverables-stage*/
 

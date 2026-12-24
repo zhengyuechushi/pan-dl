@@ -451,7 +451,7 @@ jobs:
               'nothing records which ranges are really on disk'
           assert 'map_load(pool.mapfile, total, disk, pool.bits, pool.part, n)' in dl, \
               'the resume point is not read from the range map'
-          assert 'begin = (long long)next * SEG_BYTES + pool->part[next]' in dl, \
+          assert 'begin = (long long)pick * SEG_BYTES + pool->part[pick]' in dl, \
               'a half-written range is fetched again from its start'
           assert 'map_save(pool.mapfile, total, pool.bits, pool.part, n)' in dl, \
               'the byte offset inside an unfinished range is never saved'
@@ -495,8 +495,9 @@ jobs:
               'the segment worker pool still ignores the baidu connection count'
           assert 'seg_claim(pool, r)' in dl, \
               'workers do not claim ranges from the shared queue'
-          assert dl.count('pthread_create(') == 2, \
-              'a thread is still created per range (only task + worker pool allowed)'
+          # 0.16.0 起多一条「下载后再装、省空间删包」的监视线程（等待安装器拉完供数）。
+          assert dl.count('pthread_create(') == 3, \
+              'unexpected thread creation site (task + worker pool + install watch allowed)'
           # 单连接那条路仍然不能用 EOF 当续传点。
           assert 'if(t->total > 0 && have >= t->total)' in dl, \
               'a .part as large as the file is resumed at EOF again'

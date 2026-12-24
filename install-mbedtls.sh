@@ -16,6 +16,7 @@ AR_BIN="${MBEDTLS_AR:-llvm-ar}"
 RANLIB_BIN="${MBEDTLS_RANLIB:-llvm-ranlib}"
 WORK="${MBEDTLS_WORK:-/tmp/mbedtls-build}"
 URL="https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v${VERSION}.tar.gz"
+TARBALL="${MBEDTLS_TARBALL:-}"
 
 if [[ -f "${PREFIX}/lib/libmbedtls.a" ]]; then
   echo "mbedTLS already present in ${PREFIX}"
@@ -25,8 +26,13 @@ fi
 rm -rf "$WORK"
 mkdir -p "$WORK"
 
-echo "fetching mbedTLS ${VERSION}"
-curl -fsSL --proto '=https' --retry 3 "$URL" -o "$WORK/mbedtls.tar.gz"
+if [[ -n "$TARBALL" ]]; then
+  echo "using local mbedTLS ${VERSION} tarball: $TARBALL"
+  cp "$TARBALL" "$WORK/mbedtls.tar.gz"
+else
+  echo "fetching mbedTLS ${VERSION}"
+  curl -fsSL --proto '=https' --retry 3 "$URL" -o "$WORK/mbedtls.tar.gz"
+fi
 tar -xzf "$WORK/mbedtls.tar.gz" -C "$WORK"
 
 SRC="$WORK/mbedtls-${VERSION}"

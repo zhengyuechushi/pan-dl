@@ -109,6 +109,13 @@ function nodeFor(id) {
   return byId.get(id);
 }
 
+const instStateNodes = ['drive', 'baidu', 'link'].map((key) => {
+  const n = makeNode('p');
+  n.style.display = 'none';
+  n.setAttribute('data-src', key);
+  return n;
+});
+
 const document = {
   title: '',
   getElementById: (id) => nodeFor(id),
@@ -122,6 +129,7 @@ const document = {
    * no HTML parser, so these return the elements the script binds to rather
    * than a real selector match. */
   querySelectorAll: (sel) => {
+    if (sel === '.inst-state') return instStateNodes.slice();
     if (sel === '.nav-item') {
       const out = [];
       for (const name of ['status', 'drive', 'dl', 'log']) {
@@ -996,6 +1004,218 @@ drain();
 check('已扫码时说的是去手机上确认',
       /在手机上点「确认登录」/.test(nodeFor('bQrMsg').textContent),
       nodeFor('bQrMsg').textContent);
+
+console.log('\n安装方式与省空间开关（0.16.0 / 0.16.2）');
+const prevSettingsRoute = route;
+const settingsState = { stream: 0, trim: 0, inst_after: 0 };
+route = (method, url, body) => {
+  const path = url.split('?')[0];
+  if (path === '/api/settings' && method === 'POST') {
+    const b = body || '';
+    if (/(^|&)inst_after=1(&|$)/.test(b)) settingsState.inst_after = 1;
+    if (/(^|&)inst_after=0(&|$)/.test(b)) settingsState.inst_after = 0;
+    if (/(^|&)stream=1(&|$)/.test(b)) settingsState.stream = 1;
+    if (/(^|&)stream=0(&|$)/.test(b)) settingsState.stream = 0;
+    if (/(^|&)trim=1(&|$)/.test(b)) settingsState.trim = 1;
+    if (/(^|&)trim=0(&|$)/.test(b)) settingsState.trim = 0;
+    return { status: 200, text: JSON.stringify({ ok: true, ...settingsState }) };
+  }
+  if (path === '/api/dl/list') {
+    return { status: 200, text: JSON.stringify({ ok: true, tasks: [], ...settingsState }) };
+  }
+  return prevSettingsRoute(method, url, body);
+};
+
+const instAfterBox = nodeFor('instAfterOn');
+const streamBox = nodeFor('streamOn');
+const trimBox = nodeFor('trimOn');
+const pollInstallSettings = () => {
+  timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
+  drain();
+};
+
+pollInstallSettings();
+streamBox.checked = false;
+streamBox.onchange();
+drain();
+instAfterBox.checked = false;
+instAfterBox.onchange();
+drain();
+check('默认不勾选下载完成后自动安装，边下边装可选',
+      instAfterBox.checked === false && streamBox.disabled === false);
+check('省空间未勾选时不发确认直接回填为关', trimBox.checked === false);
+
+instAfterBox.checked = true;
+instAfterBox.onchange();
+drain();
+check('勾选下载完成后自动安装发到 inst_after=1 且禁用边下边装',
+      settingsState.inst_after === 1 && streamBox.disabled === true);
+
+instAfterBox.checked = false;
+instAfterBox.onchange();
+drain();
+check('取消下载完成后自动安装恢复边下边装可选',
+      settingsState.inst_after === 0 && streamBox.disabled === false);
+
+streamBox.checked = true;
+streamBox.onchange();
+check('勾选边下边装立即禁用下载完成后自动安装（不等接口返回）',
+      streamBox.checked && instAfterBox.disabled === true);
+drain();
+pollInstallSettings();
+check('边下边装保存后轮询仍保持互斥且自身已开启',
+      settingsState.stream === 1 && streamBox.checked === true &&
+      instAfterBox.disabled === true && instAfterBox.checked === false &&
+      /不可选/.test(nodeFor('instAfterState').textContent));
+
+streamBox.checked = false;
+streamBox.onchange();
+check('取消边下边装立即恢复下载完成后自动安装可选',
+      instAfterBox.disabled === false);
+drain();
+pollInstallSettings();
+check('取消边下边装后轮询状态一致',
+      settingsState.stream === 0 && streamBox.checked === false &&
+      instAfterBox.disabled === false);
+
+settingsState.stream = 1;
+settingsState.inst_after = 1;
+pollInstallSettings();
+check('旧配置同时为 1 时按实际生效的下载后安装显示并禁用边下边装',
+      instAfterBox.checked === true && instAfterBox.disabled === false &&
+      streamBox.checked === false && streamBox.disabled === true);
+instAfterBox.checked = false;
+instAfterBox.onchange();
+drain();
+pollInstallSettings();
+settingsState.stream = 0;
+pollInstallSettings();
+
+requests.length = 0;
+trimBox.checked = true;
+trimBox.onchange();
+check('省空间第一次勾选不发请求并退回未勾选',
+      trimBox.checked === false && !requests.some((r) => /trim=/.test(r.body || '')));
+check('第一次勾选给出二次确认提示',
+      /再勾选一次/.test(nodeFor('trimState').textContent),
+      nodeFor('trimState').textContent);
+
+trimBox.checked = true;
+trimBox.onchange();
+const trimReq = requests.find((r) => r.url.split('?')[0] === '/api/settings' && /(^|&)trim=1(&|$)/.test(r.body || ''));
+check('6 秒内第二次勾选才发送 trim=1', !!trimReq);
+drain();
+check('确认后省空间勾选生效', settingsState.trim === 1 && trimBox.checked === true);
+
+requests.length = 0;
+trimBox.checked = false;
+trimBox.onchange();
+const trimOffReq = requests.find((r) => /(^|&)trim=0(&|$)/.test(r.body || ''));
+check('取消勾选省空间无需二次确认直接发 trim=0', !!trimOffReq);
+drain();
+
+const tBefore = timers.length;
+trimBox.checked = true;
+trimBox.onchange();
+const armTimer = timers.slice(tBefore).find((t) => typeof t.fn === 'function' && !t.ms);
+requests.length = 0;
+if (armTimer) armTimer.fn();
+trimBox.checked = true;
+trimBox.onchange();
+check('超时未确认后再勾选仍需重新确认',
+      !requests.some((r) => /trim=/.test(r.body || '')) && trimBox.checked === false);
+
+route = prevSettingsRoute;
+
+console.log('\n安装进度只显示在对应来源页（0.16.1）');
+const prevInstRoute = route;
+let instStatusAnswer = {
+  ok: true, state: 'called', state_text: '安装中', id: 202, name: 'B.pkg',
+  path: '/dl-b/B.pkg', total: 1000, served: 500, requests: 2,
+};
+const listTasks = [
+  { id: 101, name: 'A.pkg', dir: '/dl-a', src: 'drive', state: 'done' },
+  { id: 202, name: 'B.pkg', dir: '/dl-b', src: 'baidu', state: 'done' },
+  { id: 303, name: 'C.pkg', dir: '/dl-c', src: 'link', state: 'running' },
+];
+route = (method, url, body) => {
+  const path = url.split('?')[0];
+  if (path === '/api/install/status') {
+    return { status: 200, text: JSON.stringify(instStatusAnswer) };
+  }
+  if (path === '/api/dl/list') {
+    return { status: 200, text: JSON.stringify({ ok: true, tasks: listTasks, trim: 0, inst_after: 0, stream: 1 }) };
+  }
+  return prevInstRoute(method, url, body);
+};
+const instNodeBySrc = (key) => instStateNodes.find((n) => n.getAttribute('data-src') === key);
+
+timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
+drain();
+check('百度任务安装进度只显示在百度页',
+      instNodeBySrc('baidu').style.display === 'block' &&
+      /B\.pkg/.test(instNodeBySrc('baidu').textContent) &&
+      instNodeBySrc('drive').style.display === 'none' &&
+      instNodeBySrc('link').style.display === 'none',
+      instStateNodes.map((n) => n.style.display).join(','));
+
+instStatusAnswer = Object.assign({}, instStatusAnswer, { id: 303, name: 'C.pkg', path: '/dl-c/C.pkg' });
+timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
+drain();
+check('切到直链任务后进度只显示在直链页',
+      instNodeBySrc('link').style.display === 'block' &&
+      instNodeBySrc('baidu').style.display === 'none' &&
+      instNodeBySrc('drive').style.display === 'none');
+
+instStatusAnswer = { ok: true, state: 'idle' };
+timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
+drain();
+check('安装状态回到 idle 后三页都不显示',
+      instStateNodes.every((n) => n.style.display === 'none'));
+
+console.log('\n安装提示精简与清掉已完成同步清除（0.16.3）');
+const runPollTick = () => {
+  timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
+  drain();
+};
+instStatusAnswer = {
+  ok: true, state: 'called', state_text: 'InstallByPackage 已接受，等待 PS5 拉取与安装',
+  id: 202, gen: 22, name: 'B.pkg', path: '/dl-b/B.pkg', stream: true, trim: true,
+  total: 1000, served: 1000, requests: 5, released: 400,
+  has_rc: true, rc_hex: '0x00000000', has_init_rc: true, init_rc_hex: '0x00000000',
+  msg: '下载已全部完成，继续等待 PS5 拉取安装',
+};
+runPollTick();
+check('提示精简且保留进度百分比，不拼 rc=0 与重复说明',
+      /进度 1000 B \/ 1000 B（100%）/.test(instNodeBySrc('baidu').textContent) &&
+      !/rc=0x|init=0x|已请求|继续等待/.test(instNodeBySrc('baidu').textContent),
+      instNodeBySrc('baidu').textContent);
+
+nodeFor('clear').onclick();
+drain();
+check('清掉其它来源的已完成不会误关本页安装提示',
+      instNodeBySrc('baidu').style.display === 'block');
+
+listTasks.splice(listTasks.findIndex((t) => t.id === 202), 1);
+nodeFor('clear3').onclick();
+drain();
+check('本页点清掉已完成立即隐藏安装提示',
+      instStateNodes.every((n) => n.style.display === 'none'));
+runPollTick();
+check('清掉已完成后的后续轮询不会把同一次安装提示再画出来',
+      instStateNodes.every((n) => n.style.display === 'none'));
+
+instStatusAnswer = Object.assign({}, instStatusAnswer, { id: 101, gen: 23, name: 'A.pkg' });
+runPollTick();
+check('新一次安装（gen 变化）自动恢复显示进度',
+      instNodeBySrc('drive').style.display === 'block' &&
+      /A\.pkg/.test(instNodeBySrc('drive').textContent) &&
+      instNodeBySrc('baidu').style.display === 'none');
+
+instStatusAnswer = { ok: true, state: 'idle' };
+runPollTick();
+
+route = prevInstRoute;
 
 console.log('');
 if (failures) {

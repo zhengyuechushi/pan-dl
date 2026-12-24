@@ -34,6 +34,7 @@
 #include "boot.h"
 #include "baidu.h"
 #include "httpc.h"
+#include "inst.h"
 #include "quark.h"
 
 typedef struct {
@@ -72,6 +73,9 @@ typedef struct {
    * recreates the folder tree it came from, not a bare file name. */
   char name[512];
   char err[140];
+  /* 0.15.0 省空间边下边装：本次成功没有保留安装包（分块已删/正由 PS5 读完），
+   * 不写进 downloads.txt，只用于 dl_worker 落状态（DL_INSTALLED）。 */
+  int notkept;
 } dl_task;
 
 static dl_task g_task[DL_MAX];
@@ -86,6 +90,13 @@ static int g_count;
 static int g_running[DL_SRC_SLOTS];
 static int g_limit[DL_SRC_SLOTS] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT,
                                     DL_DEFAULT_LIMIT_BD};
+/* 0.14.1 边下边装：默认开启，只对分片下载的 .pkg / .fpkg 生效。关掉后
+ * 回到“下载完成后触发安装”的 0.14.0 行为；普通文件无论开关都不受影响。 */
+static int g_stream_install = 1;
+/* 0.15.0 省空间边下边装：默认开启，只对边下边装的 .pkg / .fpkg 生效。把
+ * 下载数据写成分块、PS5 读完即删，磁盘占用从约 2 倍包体降到约 1 倍。 */
+static int g_trim_install = 0;
+static int g_inst_after = 0;
 static int g_next_id = 1;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Guards settings.txt only. save_settings is called from dl_set_default_dir and
@@ -125,6 +136,8 @@ static void save_locked(void);
 static int task_src(const dl_task *t);
 static const char *task_ua(const dl_task *t);
 static void hdr_snapshot_for(const dl_task *t, char *out, size_t cap);
+static int dl_segmented(dl_task *t, int fd, long long disk, long long total,
+                        int conns, int trim, const char *tdir);
 /* Reads the business code out of a refusal body; defined with the probe it
  * belongs to, used by every path that has to explain a 4xx. */
 static int refusal_code(const char *body);
@@ -524,6 +537,12 @@ load_settings(void) {
        * baidu default of one in place - the right answer for an account that
        * has never been used from here. */
       set_limit_value(2, atoi(line + 12));
+    } else if(!strncmp(line, "stream=", 7)) {
+      g_stream_install = atoi(line + 7) ? 1 : 0;
+    } else if(!strncmp(line, "trim=", 5)) {
+      g_trim_install = atoi(line + 5) ? 1 : 0;
+    } else if(!strncmp(line, "inst_after=", 11)) {
+      g_inst_after = atoi(line + 11) ? 1 : 0;
     }
   }
   fclose(f);
@@ -548,8 +567,11 @@ save_settings(void) {
     pthread_mutex_unlock(&g_cfg_lock);
     return;
   }
-  fprintf(f, "dir=%s\nlimit_drive=%d\nlimit_link=%d\nlimit_baidu=%d\n", g_dir,
-          g_limit[0], g_limit[1], g_limit[2]);
+  fprintf(f,
+          "dir=%s\nlimit_drive=%d\nlimit_link=%d\nlimit_baidu=%d\n"
+          "stream=%d\ntrim=%d\ninst_after=%d\n",
+          g_dir, g_limit[0], g_limit[1], g_limit[2], g_stream_install,
+          g_trim_install, g_inst_after);
   if(fclose(f) == 0) {
     rename(tmp, path);
   }
@@ -666,6 +688,163 @@ load_queue(void) {
   fclose(f);
 }
 
+/* ------------------------------------------- 0.15.0 省空间：回读现取参数
+ *
+ * 回环源按块删掉 PS5 读过的分块后，PS5 万一回头读旧位置，就要按 Range 从
+ * 网盘现取那一小段（不落盘，直接进 MHD 缓冲区）。取数需要当前直链、UA 和
+ * 请求头，它们只在下载线程手里，所以分片下载开始时在这里存一份快照。
+ * 用独立的锁，不和队列锁 g_lock 嵌套：inst.c 会在持有自己锁的时候调
+ * dl_trim_release，而回环线程调 dl_trim_refetch，两边不能互等。 */
+static pthread_mutex_t g_tref_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_tref_on;
+static int g_tref_task;
+static char g_tref_url[QUARK_URL_MAX];
+static char g_tref_hdrs[QUARK_COOKIE_MAX + 96];
+static char g_tref_ua[32];
+
+static void
+dl_trim_arm(int task_id, const char *url, const char *hdrs, const char *ua) {
+  pthread_mutex_lock(&g_tref_lock);
+  g_tref_on = task_id > 0 && url && url[0];
+  g_tref_task = task_id;
+  snprintf(g_tref_url, sizeof(g_tref_url), "%s", url ? url : "");
+  snprintf(g_tref_hdrs, sizeof(g_tref_hdrs), "%s", hdrs ? hdrs : "");
+  snprintf(g_tref_ua, sizeof(g_tref_ua), "%s", ua ? ua : "");
+  pthread_mutex_unlock(&g_tref_lock);
+}
+
+typedef struct {
+  char *buf;
+  long long cap;
+  long long got;
+} tref_sink;
+
+static int
+tref_write(void *ctx, const void *data, size_t len) {
+  tref_sink *s = (tref_sink *)ctx;
+
+  if(!s || !data || s->got >= s->cap) {
+    return 1;
+  }
+  if((long long)len > s->cap - s->got) {
+    len = (size_t)(s->cap - s->got);
+  }
+  memcpy(s->buf + s->got, data, len);
+  s->got += (long long)len;
+  return s->got >= s->cap ? 1 : 0;
+}
+
+static int dl_trim_rearm(int task_id);
+
+static int
+dl_trim_refetch_once(int task_id, long long off, long long len, void *buf,
+                     long long *got, char *err, size_t cap) {
+  char *url = NULL;
+  char *hdrs = NULL;
+  char ua[32];
+  volatile int stop = 0;
+  http_result *res = NULL;
+  http_req req;
+  tref_sink sink;
+  int on = 0;
+  int rc = -1;
+
+  if(got) {
+    *got = 0;
+  }
+  if(err && cap) {
+    err[0] = 0;
+  }
+  if(task_id <= 0 || !buf || len <= 0) {
+    snprintf(err, cap, "回读参数无效");
+    return -1;
+  }
+  url = (char *)malloc(QUARK_URL_MAX);
+  hdrs = (char *)malloc(QUARK_COOKIE_MAX + 96);
+  res = (http_result *)calloc(1, sizeof(*res));
+  if(!url || !hdrs || !res) {
+    free(url);
+    free(hdrs);
+    free(res);
+    snprintf(err, cap, "内存不足");
+    return -1;
+  }
+  ua[0] = 0;
+  pthread_mutex_lock(&g_tref_lock);
+  if(g_tref_on && g_tref_task == task_id) {
+    on = 1;
+    snprintf(url, QUARK_URL_MAX, "%s", g_tref_url);
+    snprintf(hdrs, QUARK_COOKIE_MAX + 96, "%s", g_tref_hdrs);
+    snprintf(ua, sizeof(ua), "%s", g_tref_ua);
+  }
+  pthread_mutex_unlock(&g_tref_lock);
+  if(!on) {
+    snprintf(err, cap, "没有可用的直链快照");
+    goto done;
+  }
+  memset(&req, 0, sizeof(req));
+  memset(&sink, 0, sizeof(sink));
+  sink.buf = (char *)buf;
+  sink.cap = len;
+  req.url = url;
+  req.range_from = off;
+  req.range_end = off + len - 1;
+  req.write = tref_write;
+  req.write_ctx = &sink;
+  req.abort = &stop;
+  req.timeout_ms = 15000;
+  if(ua[0]) {
+    req.user_agent = ua;
+    if(hdrs[0]) {
+      req.extra_headers = hdrs;
+    }
+  }
+  (void)http_perform(&req, res);
+  if((res->status == 206 || (res->status == 200 && off == 0)) &&
+     sink.got > 0) {
+    if(got) {
+      *got = sink.got;
+    }
+    rc = 0;
+  } else {
+    snprintf(err, cap, "HTTP %d%s%s", res->status, res->err[0] ? " " : "",
+             res->err);
+    rc = -1;
+  }
+done:
+  free(url);
+  free(hdrs);
+  free(res);
+  return rc;
+}
+
+int
+dl_trim_refetch(int task_id, long long off, long long len, void *buf,
+                long long *got, char *err, size_t cap) {
+  int rc = dl_trim_refetch_once(task_id, off, len, buf, got, err, cap);
+
+  if(rc != 0 && task_id > 0 && dl_trim_rearm(task_id) == 0) {
+    /* 直链过期或 403/412 被拒：重新取链刷新快照后再试一次。 */
+    int rc2 = dl_trim_refetch_once(task_id, off, len, buf, got, err, cap);
+
+    if(rc2 == 0) {
+      return 0;
+    }
+  }
+  return rc;
+}
+
+void
+dl_trim_release(int task_id) {
+  pthread_mutex_lock(&g_tref_lock);
+  if(task_id <= 0 || g_tref_task == task_id) {
+    g_tref_on = 0;
+    g_tref_url[0] = 0;
+    g_tref_hdrs[0] = 0;
+  }
+  pthread_mutex_unlock(&g_tref_lock);
+}
+
 /* ------------------------------------------------------------- the worker */
 
 typedef struct {
@@ -752,7 +931,15 @@ struct seg_pool {
   int result;           /* first non-zero worker outcome; guards new claims */
   int bd;               /* baidu task: a 403/412 range means "mint a fresh link" */
   volatile int abort;   /* set with result; stops sibling ranges' transfers */
-  int next;             /* next range index to claim, guarded by lock */
+  int next;             /* next entry in order[] to claim, guarded by lock */
+  int *order;           /* range claim order; streaming install puts the tail first */
+  int order_n;
+  unsigned char *claimed; /* 1: a worker owns this range (in flight or done) */
+  int stream;           /* 1: the installer is reading this .part via loopback */
+  /* 0.15.0 省空间：数据写到 tdir/c%05d 的 64 MiB 分块文件里，按范围 pwrite，
+   * 不再用单个预分配的 .part；PS5 读完的块由 inst.c 删除。 */
+  int trim;
+  char tdir[1024];
   /* Which ranges of this file are really on disk.
    *
    * One bit per range, persisted next to the .part. This is the difference
@@ -787,6 +974,8 @@ typedef struct {
   long long begin;     /* inclusive first byte of this range */
   long long end;       /* inclusive last byte of this range */
   long long offset;    /* next write offset within the range (== bytes written) */
+  int cfd;             /* 省空间：当前分块文件的 fd（-1 未打开） */
+  int ck;              /* cfd 对应的分块号 */
   http_result res;     /* this range's response */
   int errbody_len;
   char errbody[220];
@@ -823,8 +1012,55 @@ seg_write(void *ctx, const void *data, size_t len) {
     return -1;
   }
   while(len) {
-    ssize_t n = pwrite(r->fd, p, len, (off_t)(r->begin + r->offset));
+    ssize_t n;
 
+    if(r->pool && r->pool->trim) {
+      /* 省空间：一片 32 MiB 正好落在某个 64 MiB 分块里（两片一块），按绝对
+       * 偏移找块号与块内偏移写进去。请求跨块时拆开写，保证通用。 */
+      long long ch = 2 * SEG_BYTES;
+      long long abs = r->begin + r->offset;
+      int k = (int)(abs / ch);
+      long long off = abs % ch;
+      size_t take = len;
+      char cpath[1100];
+
+      if((long long)take > ch - off) {
+        take = (size_t)(ch - off);
+      }
+      if(r->cfd < 0 || r->ck != k) {
+        if(r->cfd >= 0) {
+          close(r->cfd);
+          r->cfd = -1;
+        }
+        snprintf(cpath, sizeof(cpath), "%s/c%05d", r->pool->tdir, k);
+        r->cfd = open(cpath, O_RDWR | O_CREAT, 0777);
+        if(r->cfd < 0) {
+          return -1;
+        }
+        (void)fchmod(r->cfd, 0777);
+        r->ck = k;
+      }
+      n = pwrite(r->cfd, p, take, (off_t)off);
+      if(n < 0) {
+        if(errno == EINTR) {
+          continue;
+        }
+        return -1;
+      }
+      if(n == 0) {
+        return -1;
+      }
+      p += n;
+      len -= (size_t)n;
+      r->offset += (long long)n;
+      if(r->pool->stream && !r->t->cancel) {
+        inst_stream_mark(r->t->id, r->begin + r->offset - (long long)n,
+                         r->begin + r->offset);
+      }
+      __atomic_fetch_add(&r->t->done, (long long)n, __ATOMIC_RELAXED);
+      continue;
+    }
+    n = pwrite(r->fd, p, len, (off_t)(r->begin + r->offset));
     if(n < 0) {
       if(errno == EINTR) {
         continue;
@@ -834,6 +1070,12 @@ seg_write(void *ctx, const void *data, size_t len) {
     p += n;
     len -= (size_t)n;
     r->offset += (long long)n;
+    if(r->pool && r->pool->stream && !r->t->cancel) {
+      /* 边下边装：告诉回环源这段字节已经连续写完，等数据的读请求可以拿了。
+       * 每次 pwrite 后调用；mark 内部按 64 KiB 块置位，只有整块写完才置位。 */
+      inst_stream_mark(r->t->id, r->begin + r->offset - (long long)n,
+                       r->begin + r->offset);
+    }
     /* Several ranges write at once, so the shared byte counter is updated
      * atomically; a plain += would race the other range threads and the API
      * thread that samples it for the speed readout. */
@@ -1113,45 +1355,215 @@ map_load(const char *path, long long total, long long disk,
   return complete;
 }
 
+/* 省空间暂停恢复（0.15.1）：位图/片内偏移沿用 map_save / map_load 的文本格式
+ * 放在 tdir/trim.map，逐出块边界 evict_k（块 1..evict_k-1 已从盘上删除）与
+ * 计数放在 tdir/trim.state。只在同一进程内暂停/继续之间使用：取消、退回普通
+ * 下载、重启都会删整个分块目录。 */
+static void
+trim_map_save(const char *tdir, long long total, const unsigned char *bits,
+              const long long *part, int n, int task_id) {
+  char mpath[1100];
+  char spath[1100];
+  char tmp[1100];
+  int evict_k = 1;
+  long long rel = 0;
+  long long served = 0;
+  FILE *f;
+
+  if(!tdir || !tdir[0]) {
+    return;
+  }
+  (void)inst_trim_get_state(task_id, &evict_k, &rel, &served);
+  snprintf(mpath, sizeof(mpath), "%s/trim.map", tdir);
+  map_save(mpath, total, bits, part, n);
+
+  snprintf(spath, sizeof(spath), "%s/trim.state", tdir);
+  snprintf(tmp, sizeof(tmp), "%s.tmp", spath);
+  f = fopen(tmp, "w");
+  if(!f) {
+    return;
+  }
+  fprintf(f, "PanDLTRIM1 %d %lld %lld\n", evict_k, rel, served);
+  (void)fflush(f);
+  (void)fsync(fileno(f));
+  fclose(f);
+  if(rename(tmp, spath) != 0) {
+    unlink(tmp);
+  }
+}
+
+static void
+trim_map_clear(const char *tdir) {
+  char p[1100];
+
+  if(!tdir || !tdir[0]) {
+    return;
+  }
+  snprintf(p, sizeof(p), "%s/trim.map", tdir);
+  unlink(p);
+  snprintf(p, sizeof(p), "%s/trim.map.tmp", tdir);
+  unlink(p);
+  snprintf(p, sizeof(p), "%s/trim.state", tdir);
+  unlink(p);
+  snprintf(p, sizeof(p), "%s/trim.state.tmp", tdir);
+  unlink(p);
+}
+
+/* 读回落盘的位图：1 表示可用（bits/part 已填好，已删块也已置位），0 表示没
+ * 有可用的进度。非已删块若块文件已经不在盘上，清掉对应位，绝不拿空位骗
+ * 安装器。 */
+static int
+trim_map_load(const char *tdir, long long total, long long chunk_bytes,
+              unsigned char *bits, long long *part, int n, int *evict_k_out,
+              long long *rel_out, long long *served_out) {
+  char mpath[1100];
+  char spath[1100];
+  char line[160];
+  int evict_k = 1;
+  long long rel = 0;
+  long long served = 0;
+  int i;
+
+  if(!tdir || !tdir[0] || chunk_bytes <= 0) {
+    return 0;
+  }
+  snprintf(spath, sizeof(spath), "%s/trim.state", tdir);
+  {
+    FILE *f = fopen(spath, "r");
+
+    if(f) {
+      if(fgets(line, sizeof(line), f) &&
+         !strncmp(line, "PanDLTRIM1 ", 11)) {
+        int ek = 1;
+        long long r = 0;
+        long long sv = 0;
+
+        if(sscanf(line + 11, "%d %lld %lld", &ek, &r, &sv) == 3) {
+          evict_k = ek > 1 ? ek : 1;
+          rel = r > 0 ? r : 0;
+          served = sv > 0 ? sv : 0;
+        }
+      }
+      fclose(f);
+    }
+  }
+  snprintf(mpath, sizeof(mpath), "%s/trim.map", tdir);
+  memset(bits, 0, (size_t)((n + 7) / 8));
+  if(map_load(mpath, total, total, bits, part, n) < 0) {
+    return 0;
+  }
+  for(i = 0; i < n; i++) {
+    int k = (int)(((long long)i * SEG_BYTES) / chunk_bytes);
+    long long b = (long long)i * SEG_BYTES;
+    long long e = b + SEG_BYTES;
+
+    if(e > total) {
+      e = total;
+    }
+    if(k >= 1 && k < evict_k) {
+      /* 整块已释放：不用 worker 重下，位图置位让回环源走网盘现取。 */
+      bits[i >> 3] |= (unsigned char)(1u << (i & 7));
+      part[i] = 0;
+      continue;
+    }
+    if((bits[i >> 3] & (1u << (i & 7))) || part[i] > 0) {
+      char cp[1100];
+      struct stat st;
+
+      snprintf(cp, sizeof(cp), "%s/c%05d", tdir, k);
+      if(stat(cp, &st) != 0 || st.st_size <= 0) {
+        bits[i >> 3] &= (unsigned char)~(1u << (i & 7));
+        part[i] = 0;
+        continue;
+      }
+      if(part[i] > 0) {
+        long long coff = b + part[i] - (long long)k * chunk_bytes;
+
+        if(coff < 0 || (long long)st.st_size < coff) {
+          bits[i >> 3] &= (unsigned char)~(1u << (i & 7));
+          part[i] = 0;
+        }
+      }
+    }
+  }
+  *evict_k_out = evict_k;
+  *rel_out = rel;
+  *served_out = served;
+  return 1;
+}
+
 /* Claims the next unfinished range for one worker. Called with pool->lock
- * held. Returns 1 when r was filled, 0 when nothing is left to fetch. */
+ * held. Returns 1 when r was filled, 0 when nothing is left to fetch.
+ *
+ * 边下边装（0.14.2）：PS5 的读请求会卡在它正在等的那一片上（实测包尾元数据
+ * 在倒数第 3 片，第一次真机测试就因为按顺序要等它几分钟，BGFT 等 120 秒后
+ * 用 0x80431068 放弃）。所以先问回环源有没有等待中的读请求，把那片提前领取；
+ * 没有才按 order[] 顺序走。 */
 static int
 seg_claim(seg_pool *pool, seg_range *r) {
-  while(pool->next < pool->nbits) {
-    int next = pool->next;
+  for(;;) {
+    int pick = -1;
     long long begin;
     long long end;
 
-    if(pool->bits[next >> 3] & (1u << (next & 7))) {
+    if(pool->stream && pool->claimed) {
+      long long want = inst_stream_want(pool->t->id);
+
+      if(want >= 0) {
+        int wi = (int)(want / SEG_BYTES);
+
+        if(wi >= 0 && wi < pool->nbits && !pool->claimed[wi] &&
+           !(pool->bits[wi >> 3] & (1u << (wi & 7)))) {
+          pick = wi;
+          boot_trace("边下边装 %s：PS5 卡在第 %d 片（偏移 %lld），提前领取",
+                     pool->t->name, wi, want);
+        }
+      }
+    }
+    while(pick < 0 && pool->next < pool->order_n) {
+      int next = pool->order[pool->next];
+
       pool->next++;
-      continue;
+      if(pool->claimed && pool->claimed[next]) {
+        continue;
+      }
+      if(pool->bits[next >> 3] & (1u << (next & 7))) {
+        continue;
+      }
+      pick = next;
+    }
+    if(pick < 0) {
+      return 0;
     }
     /* A range that a previous stop left half-written resumes at the byte it
      * reached, not at its start. This is the difference between a pause costing
      * the bytes still in flight and a pause costing the whole file. */
-    begin = (long long)next * SEG_BYTES + pool->part[next];
-    end = (long long)next * SEG_BYTES + SEG_BYTES - 1;
+    begin = (long long)pick * SEG_BYTES + pool->part[pick];
+    end = (long long)pick * SEG_BYTES + SEG_BYTES - 1;
     if(end >= pool->total) {
       end = pool->total - 1;
     }
-    pool->next++;
     if(begin > end) {
       /* Already whole but the bit was lost; adopt it instead of asking for an
        * empty range, which some CDNs answer 416. */
-      pool->bits[next >> 3] |= (unsigned char)(1u << (next & 7));
-      pool->part[next] = 0;
+      pool->bits[pick >> 3] |= (unsigned char)(1u << (pick & 7));
+      pool->part[pick] = 0;
       pool->complete++;
       continue;
     }
-    r->idx = next;
+    if(pool->claimed) {
+      pool->claimed[pick] = 1;
+    }
+    r->idx = pick;
     r->begin = begin;
     r->end = end;
     r->offset = 0;
+    r->cfd = -1;
+    r->ck = -1;
     r->errbody_len = 0;
     r->errbody[0] = 0;
     return 1;
   }
-  return 0;
 }
 
 /* A pool worker: claim, fetch one range (up to 4 tries), record the result in
@@ -1168,6 +1580,20 @@ seg_worker(void *arg) {
   for(;;) {
     int got = 0;
 
+    if(pool->trim && inst_stream_dead(r->t->id)) {
+      /* 省空间：安装器已被拒/被顶替，或者会话没了，再下也是白占磁盘。 */
+      if(r->cfd >= 0) {
+        close(r->cfd);
+        r->cfd = -1;
+      }
+      pthread_mutex_lock(&pool->lock);
+      if(pool->result == 0) {
+        pool->result = -5;
+      }
+      pool->abort = 1;
+      pthread_mutex_unlock(&pool->lock);
+      break;
+    }
     pthread_mutex_lock(&pool->lock);
     if(pool->result == 0 && !pool->cancelled && !r->t->cancel) {
       got = seg_claim(pool, r);
@@ -1198,6 +1624,16 @@ seg_worker(void *arg) {
       if(attempt < 4) {
         sleep((unsigned)(1u << (unsigned)(attempt - 1)));
       }
+    }
+    if(r->cfd >= 0) {
+      /* 范围下完/失败就关掉分块 fd：已 unlink 的块要等最后一个 fd 关掉才
+       * 真正把空间还给磁盘。 */
+      close(r->cfd);
+      r->cfd = -1;
+      r->ck = -1;
+    }
+    if(pool->trim && w->rc != -2 && inst_stream_dead(r->t->id)) {
+      w->rc = -5;
     }
     /* Marked in memory only. The map is written once, at the stop, after the
      * data has been fsynced - a range bit that reaches the disk before its
@@ -1252,7 +1688,8 @@ seg_worker(void *arg) {
  * `disk` is the .part's length before preallocation. It is only used to reject
  * a map that claims bytes the file no longer holds. */
 static int
-dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
+dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns,
+             int trim, const char *tdir) {
   int n = (int)((total + SEG_BYTES - 1) / SEG_BYTES);
   int result = 0;
   long long done_bytes = 0;
@@ -1262,6 +1699,10 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
   seg_pool_worker *w = NULL;
   char hdrs[QUARK_COOKIE_MAX + 96];
   const char *ua;
+  int trim_keep = 0;
+  int trim_ev_k = 1;
+  long long trim_rel = 0;
+  long long trim_served = 0;
 
   if(conns < 1 || conns > SEG_CONNS) {
     conns = SEG_CONNS;
@@ -1270,14 +1711,17 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
   if(n <= 0) {
     return 0;
   }
-  if(n > 4096) {
+  /* 4096 片 = 128 GiB；省空间要装的下 100 GB 以上的包，放宽到 32768 片
+   * （1 TiB）。分片自己的数组都很小（每片几十字节），内存不是问题。 */
+  if(n > 32768) {
     snprintf(t->err, sizeof(t->err), "文件分片过多");
     return -3;
   }
 
   /* Pre-size the file so pwrite to a high offset cannot run off the end and the
-   * final size is right even while the tail ranges are still unwritten. */
-  if(ftruncate(fd, (off_t)total) != 0) {
+   * final size is right even while the tail ranges are still unwritten.
+   * 省空间模式没有 .part，数据写进分块文件，不预分配。 */
+  if(!trim && ftruncate(fd, (off_t)total) != 0) {
     snprintf(t->err, sizeof(t->err), "预分配失败: %s", strerror(errno));
     return -3;
   }
@@ -1293,6 +1737,10 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
   pool.fd = fd;
   pool.t = t;
   pool.ua = ua;
+  pool.trim = trim;
+  if(trim && tdir) {
+    snprintf(pool.tdir, sizeof(pool.tdir), "%s", tdir);
+  }
   snprintf(pool.url, sizeof(pool.url), "%s", t->url);
   snprintf(pool.hdrs, sizeof(pool.hdrs), "%s", hdrs);
   pool.bits = (unsigned char *)calloc((size_t)((n + 7) / 8), 1);
@@ -1304,6 +1752,35 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
     snprintf(t->err, sizeof(t->err), "内存不足");
     return -3;
   }
+  if(trim) {
+    /* 省空间：优先读暂停时落盘的 trim.map（含片内偏移与已删块信息）；没有
+     * 落盘位图但安装会话还活着（百度换链重入）则从回环源就绪位图恢复。 */
+    if(trim_map_load(tdir, total, 2 * SEG_BYTES, pool.bits, pool.part, n,
+                     &trim_ev_k, &trim_rel, &trim_served)) {
+      trim_keep = 1;
+      boot_trace("边下边装（省空间） %s：读到暂停保存的位图，恢复分片进度"
+                 "（已释放至第 %d 块）",
+                 t->name, trim_ev_k);
+    } else if(inst_trim_live(t->id)) {
+      for(i = 0; i < n; i++) {
+        long long b = (long long)i * SEG_BYTES;
+        long long e = b + SEG_BYTES;
+
+        if(e > total) {
+          e = total;
+        }
+        if(inst_stream_seg_ready(t->id, b, e - b)) {
+          pool.bits[i >> 3] |= (unsigned char)(1u << (i & 7));
+        }
+      }
+    }
+    pool.complete = 0;
+    for(i = 0; i < n; i++) {
+      if(pool.bits[i >> 3] & (1u << (i & 7))) {
+        pool.complete++;
+      }
+    }
+  } else {
   map_path(pool.mapfile, sizeof(pool.mapfile), t);
   pool.complete = map_load(pool.mapfile, total, disk, pool.bits, pool.part, n);
   if(pool.complete < 0) {
@@ -1333,6 +1810,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
       }
     }
   }
+  }
   for(i = 0; i < n; i++) {
     long long b = (long long)i * SEG_BYTES;
     long long e = b + SEG_BYTES;
@@ -1359,8 +1837,117 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
              t->name, n, SEG_BYTES, pool.complete, done_bytes - part_bytes,
              part_bytes, ua ? (hdrs[0] ? "是" : "否（没有会话 cookie）") : "不需要");
 
+  pool.order = (int *)calloc((size_t)n, sizeof(int));
+  if(!pool.order) {
+    free(pool.part);
+    free(pool.bits);
+    pthread_mutex_destroy(&pool.lock);
+    snprintf(t->err, sizeof(t->err), "内存不足");
+    return -3;
+  }
+
+  /* 0.14.1 边下边装：只对 .pkg / .fpkg 的分片下载开启（小文件和不支持 Range
+   * 的源仍走单连接，下载完成后才装）。这里 .part 已按 total 预分配，map 已
+   * 载入，回环源可以开始服务；安装器按需读，没下载到的块由 reader 等待。
+   * 百度换链会重入本函数：已发起且活着的安装不重复调 Sony，只重新预置位图；
+   * 已被安装器拒绝过的任务不再重新发起（换链重入时重发起会把下载尾巴再挂
+   * 一次安装器，失败还是得等下载完整包装），等下载完成由完成路径装。 */
+  if(trim) {
+    if(trim_keep ? inst_trim_resumable(t->id) : inst_trim_live(t->id)) {
+      /* 暂停未超时（或换链重入）：会话还活着，继续用。 */
+      pool.stream = 1;
+      if(trim_keep) {
+        inst_trim_restore_state(t->id, trim_ev_k, trim_rel, trim_served);
+      }
+      inst_stream_seed(t->id, pool.bits, pool.part, n);
+      boot_trace("边下边装（省空间） %s：沿用已发起的安装，跳过已下好的分片",
+                 t->name);
+    } else {
+      char serr[220];
+      int rc;
+
+      serr[0] = 0;
+      rc = inst_stream_begin_trim(t->id, tdir, t->name, total, 2 * SEG_BYTES,
+                                  trim_keep, serr, sizeof(serr));
+      if(rc != 0) {
+        free(pool.order);
+        free(pool.part);
+        free(pool.bits);
+        pthread_mutex_destroy(&pool.lock);
+        boot_trace("边下边装（省空间） %s 未启动：%s（退回普通下载）", t->name,
+                   serr[0] ? serr : "未知原因");
+        return -6;
+      }
+      pool.stream = 1;
+      if(trim_keep) {
+        inst_trim_restore_state(t->id, trim_ev_k, trim_rel, trim_served);
+      }
+      inst_stream_seed(t->id, pool.bits, pool.part, n);
+      boot_trace("边下边装（省空间） %s：%s，先下尾部 3 片再顺序下载"
+                 "（分块 %lld MiB，共 %d 块）",
+                 t->name,
+                 trim_keep ? "原安装已失效，保留未删分块重新发起安装" : "已发起安装器",
+                 (2 * SEG_BYTES) >> 20,
+                 (int)((total + 2 * SEG_BYTES - 1) / (2 * SEG_BYTES)));
+    }
+    dl_trim_arm(t->id, pool.url, pool.hdrs, ua);
+  } else if(g_stream_install && !g_inst_after && inst_pkg_name(t->name)) {
+    int live = inst_stream_live(t->id);
+
+    if(live) {
+      inst_stream_seed(t->id, pool.bits, pool.part, n);
+      pool.stream = 1;
+      boot_trace("边下边装 %s：沿用已发起的安装，继续从 .part 供数", t->name);
+    } else if(inst_stream_blocked(t->id)) {
+      boot_trace("边下边装 %s：已发起过且被安装器拒绝，等下载完再整包装", t->name);
+    } else {
+      char serr[220];
+      char spath[1024];
+      int ok = 0;
+
+      serr[0] = 0;
+      if(path_join(spath, sizeof(spath), t->dir, t->name, ".part") == 0) {
+        ok = inst_stream_begin(t->id, spath, t->name, total, pool.bits,
+                               pool.part, n, serr, sizeof(serr)) == 0;
+      } else {
+        snprintf(serr, sizeof(serr), "路径过长");
+      }
+      if(ok) {
+        pool.stream = 1;
+        boot_trace("边下边装 %s：已发起安装器，先下尾部 3 片再顺序下载",
+                   t->name);
+      } else {
+        boot_trace("边下边装 %s 未启动：%s（按普通下载继续）", t->name, serr);
+      }
+    }
+  }
+
+  /* 领取顺序：普通下载从 0 顺序往后；边下边装先下最后 3 片。BGFT 一开始先读
+   * 文件头 64 KiB 和尾部 ~55 MiB 的包元数据（实测），尾部那 3 片（≥96 MiB，
+   * 覆盖文件最后 64 MiB 以内的任何偏移）到位之后它才开始顺序拉取，而下载
+   * 正好也在顺序推进。0.14.1 只排了尾部 2 片：真机上尾部读落在倒数第 3 片，
+   * 等它按顺序轮到要几分钟，BGFT 120 秒就用 0x80431068 放弃了。 */
+  if(pool.stream) {
+    int tail = n < 3 ? n : 3;
+
+    for(i = n - 1; i >= n - tail; i--) {
+      pool.order[pool.order_n++] = i;
+    }
+    for(i = 0; i < n - tail; i++) {
+      pool.order[pool.order_n++] = i;
+    }
+  } else {
+    for(i = 0; i < n; i++) {
+      pool.order[pool.order_n++] = i;
+    }
+  }
+
+  pool.claimed = (unsigned char *)calloc((size_t)n, 1);
   w = (seg_pool_worker *)calloc((size_t)conns, sizeof(*w));
-  if(!w) {
+  if(!pool.claimed || !w) {
+    free(w);
+    free(pool.claimed);
+    free(pool.order);
     free(pool.part);
     free(pool.bits);
     pthread_mutex_destroy(&pool.lock);
@@ -1442,6 +2029,65 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
      * exists to make impossible. */
     result = -1;
   }
+  if(trim) {
+    /* 省空间：没有 .part 可改名，也不保存位图（暂停/失败即从头下）。 */
+    if(result == 0) {
+      trim_map_clear(tdir);
+      inst_stream_done(t->id);
+      t->notkept = 1;
+      boot_trace("边下边装（省空间） %s：下载完成 %lld 字节，安装器继续拉取剩余部分",
+                 t->name, total);
+    } else if(result == -4) {
+      /* 百度换链：会话还活着，分块与安装都保留，下一次重入接着下。 */
+      boot_trace("百度 %s：换新直链后继续省空间边下边装（已完成 %lld/%lld）",
+                 t->name, t->done, total);
+    } else if(t->pause) {
+      /* 0.15.1 可恢复暂停：不中止安装会话、不删分块目录，把位图/片内偏移与
+       * 逐出状态落盘。PS5 继续用本地未删分块安装；已删块它若回头读，回环
+       * 源按 Range 从网盘现取。恢复下载时只补没下到的分片。 */
+      trim_map_save(tdir, total, pool.bits, pool.part, n, t->id);
+      snprintf(t->err, sizeof(t->err), "已暂停下载（保留进度）");
+      if(inst_trim_live(t->id)) {
+        boot_trace("边下边装（省空间） %s：已暂停下载并保存进度，PS5 继续读取"
+                   "本地数据（%lld/%lld 字节）",
+                   t->name, t->done, total);
+      } else {
+        boot_trace("边下边装（省空间） %s：已暂停下载并保存进度（安装会话已结束，"
+                   "继续时重新发起安装，%lld/%lld 字节）",
+                   t->name, t->done, total);
+      }
+    } else if(result == -5) {
+      inst_stream_abort(t->id, "安装器已中止");
+      inst_trim_drop(tdir);
+      dl_trim_release(t->id);
+      boot_trace("边下边装（省空间） %s：安装器已中止或会被别的安装顶替，"
+                 "退回普通下载", t->name);
+    } else if(result == -1 && !t->cancel && !t->pause) {
+      /* 可重试的网络错误：安装会话还活着，已下好的分块也都在。不中止、
+       * 不删目录，由 dl_run_trim 带着进度重入（能从就绪位图恢复已完成
+       * 的分片；只有出错的那一片要重下）。 */
+      boot_trace("边下边装（省空间） %s：分片出错，保留进度重试（已完成 %lld/%lld）",
+                 t->name, t->done, total);
+    } else {
+      inst_stream_abort(t->id, result == -2 ? "下载已暂停或取消" : "下载中断");
+      /* 会话若已被别的安装顶替，abort 不会替我们清目录，这里补一刀。 */
+      inst_trim_drop(tdir);
+      boot_trace("边下边装（省空间） %s：未完成（rc=%d），已清理临时分块，"
+                 "不保留进度", t->name, result);
+    }
+    free(w);
+    free(pool.claimed);
+    free(pool.order);
+    free(pool.part);
+    free(pool.bits);
+    pthread_mutex_destroy(&pool.lock);
+    return result;
+  }
+  if(pool.stream && result != 0 && result != -4) {
+    /* -4 是百度换新直链后重入，流式安装还活着；其余失败（暂停、取消、永久
+     * 错误、没领完）都让等数据的回环读请求立刻收场。 */
+    inst_stream_abort(t->id, result == -2 ? "下载已暂停或取消" : "下载中断");
+  }
   if(result != 0) {
     /* Nothing is truncated and nothing is thrown away. An earlier version cut
      * the .part back to the end of the last finished range, which sounds
@@ -1465,6 +2111,8 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns) {
   }
 
   free(w);
+  free(pool.claimed);
+  free(pool.order);
   free(pool.part);
   free(pool.bits);
   pthread_mutex_destroy(&pool.lock);
@@ -1748,6 +2396,122 @@ bd_mint_link(dl_task *t, int *used_dlna, int *used_classic, char *qerr,
   return 0;
 }
 
+/* 回读失败时刷新 tref 直链快照。用任务自身的 fid / 百度路径重新 mint，写到
+ * 临时副本上，不碰正在跑的下载任务的 t->url。5 秒内只真正 mint 一次，并发
+ * 的回环线程直接复用刚刷新的快照。 */
+static int
+dl_trim_rearm(int task_id) {
+  dl_task *tmp = NULL;
+  char hdrs[QUARK_COOKIE_MAX + 96];
+  char fresh[QUARK_URL_MAX];
+  char qerr[300];
+  const char *ua;
+  static time_t last_rearm = 0;
+  time_t now = time(NULL);
+  int i;
+
+  pthread_mutex_lock(&g_tref_lock);
+  if(last_rearm != 0 && now - last_rearm < 5) {
+    pthread_mutex_unlock(&g_tref_lock);
+    return 0;
+  }
+  last_rearm = now;
+  pthread_mutex_unlock(&g_tref_lock);
+
+  tmp = (dl_task *)malloc(sizeof(*tmp));
+  if(!tmp) {
+    return -1;
+  }
+  pthread_mutex_lock(&g_lock);
+  for(i = 0; i < g_count; i++) {
+    if(g_task[i].id == task_id) {
+      *tmp = g_task[i];
+      break;
+    }
+  }
+  pthread_mutex_unlock(&g_lock);
+  if(i >= g_count || !tmp->id) {
+    free(tmp);
+    return -1;
+  }
+
+  qerr[0] = 0;
+  fresh[0] = 0;
+  if(task_src(tmp) == DL_SRC_BAIDU && tmp->srcpath[0]) {
+    int dlna = 0;
+    int classic = 0;
+
+    if(bd_mint_link(tmp, &dlna, &classic, qerr, sizeof(qerr)) != 0) {
+      free(tmp);
+      return -1;
+    }
+    snprintf(fresh, sizeof(fresh), "%s", tmp->url);
+  } else if(tmp->fid[0]) {
+    if(quark_direct_fresh(tmp->fid, fresh, sizeof(fresh), qerr,
+                          sizeof(qerr))) {
+      free(tmp);
+      return -1;
+    }
+    dl_set_cookie(quark_download_cookie());
+  } else if(tmp->url[0]) {
+    snprintf(fresh, sizeof(fresh), "%s", tmp->url);
+  } else {
+    free(tmp);
+    return -1;
+  }
+
+  ua = task_ua(tmp);
+  hdr_snapshot_for(tmp, hdrs, sizeof(hdrs));
+  dl_trim_arm(task_id, fresh, hdrs, ua);
+  free(tmp);
+  boot_trace("边下边装（省空间）：回读直链已换新（任务 #%d）", task_id);
+  return 0;
+}
+
+/* 0.15.0 省空间分片下载的驱动：和普通分片一样在百度 403/412 时换新直链
+ * 重入（此时安装会话还活着，dl_segmented 会从就绪位图恢复分片进度）。 */
+static int
+dl_run_trim(dl_task *t, long long total, int conns, const char *tdir) {
+  int bd_refreshes = 0;
+  int retries = 0;
+  int seg;
+
+  for(;;) {
+    seg = dl_segmented(t, -1, 0, total, conns, 1, tdir);
+    if(seg == -4 && task_src(t) == DL_SRC_BAIDU && !t->cancel &&
+       bd_refreshes < BD_SEG_REFRESH) {
+      char again_err[300];
+      int dlna = 0;
+      int classic = 0;
+
+      bd_refreshes++;
+      if(bd_mint_link(t, &dlna, &classic, again_err, sizeof(again_err)) == 0) {
+        t->err[0] = 0;
+        boot_trace("百度 %s：省空间分片被 403/412 拒绝，换新直链续传（第 %d 次），"
+                   "已完成 %lld/%lld 字节",
+                   t->name, bd_refreshes, t->done, total);
+        continue;
+      }
+      snprintf(t->err, sizeof(t->err), "换直链失败：%.80s", again_err);
+      boot_trace("百度 %s：省空间分片被拒后换直链失败：%.80s", t->name,
+                 again_err);
+      break;
+    }
+    if(seg == -1 && !t->cancel && !t->pause && retries < 4) {
+      unsigned shift = (unsigned)retries;
+
+      retries++;
+      if(shift > 2) {
+        shift = 2;
+      }
+      sleep(1u << shift);
+      continue;
+    }
+    break;
+  }
+  return seg;
+}
+
 /* 0 done, -1 retry, -2 cancelled, -3 permanent, -4 probe refused but a fresh
  * baidu link may work (never leaves this file; -1 is returned to the worker). */
 static int
@@ -1761,6 +2525,7 @@ dl_attempt(dl_task *t) {
   http_result res;
   http_req req;
   long long have = 0;
+  int had_part = 0;
   long long free_bytes;
   /* Which request flavour produced this task's baidu link: 0 the plain
    * /api/filemetas form, 1 the older dlna one. Only remembered so a CDN
@@ -1820,6 +2585,10 @@ dl_attempt(dl_task *t) {
   if(stat(part, &st) == 0 && st.st_size > 0) {
     have = (long long)st.st_size;
   }
+  /* 有 .part 进度就不再走省空间：那说明上次是普通下载（或旧版本），保留
+   * 能续传的 .part 比省空间更重要。 */
+  had_part = have > 0;
+  t->notkept = 0;
   free_bytes = disk_free(t->dir);
   if(free_bytes >= 0 && free_bytes < (64LL << 20)) {
     snprintf(t->err, sizeof(t->err), "剩余空间不足 64 MB（%lld MB）",
@@ -1976,9 +2745,80 @@ dl_attempt(dl_task *t) {
       int conns = task_src(t) == DL_SRC_BAIDU ? SEG_CONNS_BD : SEG_CONNS;
       int bd_refreshes = 0;
       int seg;
+      int use_trim = 0;
+      char trim_dir[1024];
+
+      trim_dir[0] = 0;
+      /* 0.15.0 省空间：只在"没有 .part 进度、开关都开着、是安装包"时启用。
+       * 预检已证明服务器支持 Range 且文件够大，这里先建空的分块目录。 */
+      if(!had_part && dl_stream_trim_enabled() && dl_stream_enabled() &&
+         !g_inst_after && inst_pkg_name(t->name)) {
+        snprintf(trim_dir, sizeof(trim_dir), "%s/.pandl-trim-%d", t->dir,
+                 t->id);
+        use_trim = 1;
+      }
+      if(use_trim) {
+        int mrc;
+
+        /* 省空间没有 .part：把刚建出来的空 .part/位图清掉，免得完成路径看到
+         * 一个 0 字节文件。 */
+        close(fd);
+        fd = -1;
+        unlink(part);
+        {
+          char mpath[1024];
+
+          map_path(mpath, sizeof(mpath), t);
+          if(mpath[0]) {
+            unlink(mpath);
+          }
+        }
+        t->done = 0;
+        boot_trace("边下边装（省空间） %s：开始，%lld 字节，分块 %lld MiB，"
+                   "不保留安装包",
+                   t->name, total, (2 * SEG_BYTES) >> 20);
+        mrc = dl_run_trim(t, total, conns, trim_dir);
+        if(mrc == 0) {
+          if(t->total <= 0) {
+            t->total = t->done;
+          }
+          t->err[0] = 0;
+          return 0;
+        }
+        if(t->pause && (mrc == -2 || mrc == -5 || mrc == -1 || mrc == -4)) {
+          /* 可恢复暂停：不 abort 会话、不删分块目录，直接落 PAUSED。 */
+          t->notkept = 0;
+          return -2;
+        }
+        if(mrc == -6 || mrc == -5 ||
+           (mrc != -2 && inst_stream_blocked(t->id))) {
+          /* 安装器没起来、被拒或中途中止：退回普通下载，从头开始。 */
+          inst_trim_drop(trim_dir);
+          dl_trim_release(t->id);
+          if(t->cancel) {
+            return -2;
+          }
+          boot_trace("边下边装（省空间） %s：退回普通下载（重新开始）", t->name);
+          fd = open(part, O_RDWR | O_CREAT, 0777);
+          if(fd < 0) {
+            snprintf(t->err, sizeof(t->err), "无法写入 %s: %s", part,
+                     strerror(errno));
+            return -3;
+          }
+          (void)fchmod(fd, 0777);
+          have = 0;
+          t->done = 0;
+          t->notkept = 0;
+          use_trim = 0;
+        } else {
+          inst_stream_abort(t->id, mrc == -2 ? "下载已暂停或取消" : "下载中断");
+          inst_trim_drop(trim_dir);
+          return mrc;
+        }
+      }
 
       for(;;) {
-        seg = dl_segmented(t, fd, have, total, conns);
+        seg = dl_segmented(t, fd, have, total, conns, 0, NULL);
         if(seg != -4 || task_src(t) != DL_SRC_BAIDU || t->cancel ||
            bd_refreshes >= BD_SEG_REFRESH) {
           break;
@@ -2012,10 +2852,14 @@ dl_attempt(dl_task *t) {
         if(fsync(fd) != 0) {
           int saved = errno;
 
+          inst_stream_abort(t->id, "落盘失败");
           close(fd);
           snprintf(t->err, sizeof(t->err), "落盘失败: %s", strerror(saved));
           return -1;
         }
+        /* 数据齐了：唤醒还在等的回环读请求。随后 .part 改名不影响回环源，
+         * 它持有自己的 fd，仍指向同一个 inode。 */
+        inst_stream_done(t->id);
         close(fd);
         if(t->total <= 0) {
           t->total = t->done;
@@ -2033,10 +2877,12 @@ dl_attempt(dl_task *t) {
       if(task_src(t) == DL_SRC_BAIDU && seg == -4 && !t->cancel) {
         /* Four connections are refused even with a fresh link. Keep what is
          * contiguous from byte 0 and let the single-connection path resume
-         * from there - the file still finishes, just slower. */
+         * from there - the file still finishes, just slower. 流式安装读到的是
+         * 旧的预分配 .part，继续等只会卡住，先中止；下完后由完成路径整包装。 */
         char mpath[1024];
         long long prefix;
 
+        inst_stream_abort(t->id, "下载降回单连接，边下边装中断");
         map_path(mpath, sizeof(mpath), t);
         prefix = seg_collapse_prefix(mpath, fd, total);
         if(prefix < 0) {
@@ -2053,6 +2899,7 @@ dl_attempt(dl_task *t) {
       } else {
         /* A segmented failure: -2/-3 fall through to the worker's state
          * machine; -1 means "retry the whole file". */
+        inst_stream_abort(t->id, "下载中断");
         close(fd);
         if(seg == -4) {
           return t->cancel ? -2 : -1;
@@ -2257,6 +3104,136 @@ drop_partials(const dl_task *t) {
       unlink(part);
     }
   }
+  /* 省空间会话的临时分块目录。已经完成（DL_INSTALLED）的任务不在这里删：
+   * PS5 可能还在读最后几块，由回环源读完/退出时自己清理，删了反而会让它
+   * 只能走网盘现取。 */
+  if(t->state != DL_INSTALLED) {
+    char td[1024];
+
+    if(snprintf(td, sizeof(td), "%s/.pandl-trim-%d", t->dir, t->id) > 0) {
+      inst_trim_drop(td);
+      dl_trim_release(t->id);
+    }
+  }
+}
+
+/* "下载后再装"（非边下边装）完成后的省空间清理监视：
+ * inst_start_file 返回 0 只表示 PS5 接受了安装任务，pkg 还在通过回环源被拉取。
+ * 另起一个轻量线程等 PS5 把数据拉完（连接全关且静默），再在省空间开启时删掉
+ * 原 .pkg 并把任务标成"已安装"。被拒、中止、超时或已被别的安装顶替一律保留。 */
+struct post_watch_arg {
+  int task_id;
+  char full[1024];
+  char name[512];
+  long long size;
+};
+
+static int
+trim_remove_downloaded_pkg(int task_id, const char *name, const char *full,
+                           long long size) {
+  struct stat st;
+  int i;
+  int ok = 0;
+
+  pthread_mutex_lock(&g_lock);
+  for(i = 0; i < g_count; i++) {
+    if(g_task[i].id == task_id) {
+      break;
+    }
+  }
+  if(i < g_count && g_task[i].state == DL_DONE &&
+     !strcmp(g_task[i].name, name) && stat(full, &st) == 0 &&
+     S_ISREG(st.st_mode) && st.st_size == size) {
+    if(unlink(full) == 0 || errno == ENOENT) {
+      struct stat chk;
+
+      if(stat(full, &chk) != 0 && errno == ENOENT) {
+        g_task[i].state = DL_INSTALLED;
+        g_task[i].notkept = 1;
+        g_task[i].err[0] = 0;
+        save_locked();
+        ok = 1;
+      }
+    }
+  }
+  pthread_mutex_unlock(&g_lock);
+  return ok;
+}
+
+static void *
+post_inst_watch_thread(void *arg) {
+  struct post_watch_arg *w = (struct post_watch_arg *)arg;
+  int i;
+  char diag[360];
+
+  inst_local_pull_diag(w->task_id, diag, sizeof(diag));
+  boot_trace("省空间：开始监视下载后再装 %s，目标文件 %s：%s", w->name,
+             w->full, diag);
+
+  for(i = 0; i < 2400; i++) { /* 最多等 2 小时，每 3 秒查一次 */
+    int st = inst_local_pull_done(w->task_id);
+
+    if(st < 0) {
+      inst_local_pull_diag(w->task_id, diag, sizeof(diag));
+      boot_trace("下载完成后再装: %s 安装被拒/中止或已被顶替，保留安装包（%s）",
+                 w->name, diag);
+      free(w);
+      return NULL;
+    }
+    if(st > 0) {
+      if(dl_stream_trim_enabled()) {
+        if(trim_remove_downloaded_pkg(w->task_id, w->name, w->full, w->size)) {
+          boot_trace("省空间：已删除下载后再装的原安装包 %s（%lld 字节，"
+                     "已复查磁盘不存在）",
+                     w->full, w->size);
+        } else {
+          boot_trace("省空间：%s 已确认供数完成，但删除 %s 未生效（文件被移动/"
+                     "重下或仍在被写入）",
+                     w->name, w->full);
+        }
+      } else {
+        boot_trace("下载完成后再装: %s 已完成安装数据拉取，安装包保留", w->name);
+      }
+      free(w);
+      return NULL;
+    }
+    if(i > 0 && i % 7 == 0) { /* 约每 21 秒打一次未删原因 */
+      inst_local_pull_diag(w->task_id, diag, sizeof(diag));
+      boot_trace("省空间：仍在等安装拉取完成，暂不删包 %s：%s", w->name, diag);
+    }
+    sleep(3);
+  }
+  boot_trace("下载完成后再装: %s 等待安装拉取超时（2 小时），保留安装包", w->name);
+  free(w);
+  return NULL;
+}
+
+static void
+post_inst_watch_start(int task_id, const char *full, const char *name) {
+  struct post_watch_arg *w;
+  struct stat st;
+  pthread_t th;
+  pthread_attr_t attr;
+
+  w = (struct post_watch_arg *)calloc(1, sizeof(*w));
+  if(!w) {
+    return;
+  }
+  w->task_id = task_id;
+  snprintf(w->full, sizeof(w->full), "%s", full ? full : "");
+  snprintf(w->name, sizeof(w->name), "%s", name ? name : "");
+  if(stat(w->full, &st) == 0) {
+    w->size = (long long)st.st_size;
+  }
+  if(pthread_attr_init(&attr) == 0) {
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if(pthread_create(&th, &attr, post_inst_watch_thread, w) == 0) {
+      pthread_attr_destroy(&attr);
+      return;
+    }
+    pthread_attr_destroy(&attr);
+  }
+  free(w);
 }
 
 static void *
@@ -2265,6 +3242,11 @@ dl_worker(void *arg) {
   int rc = -1;
   int attempt;
   int max_attempts = task_src(t) == DL_SRC_BAIDU ? 6 : 4;
+  /* 0.14.0 安装测试：完成后在锁外触发，失败不影响下载结果。 */
+  int done_id = 0;
+  int done_notkept = 0;
+  char done_dir[300];
+  char done_name[512];
 
   for(attempt = 1; attempt <= max_attempts; attempt++) {
     pthread_mutex_lock(&g_lock);
@@ -2289,11 +3271,18 @@ dl_worker(void *arg) {
     }
   }
 
+  done_dir[0] = 0;
+  done_name[0] = 0;
   pthread_mutex_lock(&g_lock);
   if(rc == 0) {
     /* Finished before the pause landed (the worker holds the lock here, so a
-     * pause that raced it lost). Report done, not paused: the file is complete. */
-    t->state = DL_DONE;
+     * pause that raced it lost). Report done, not paused: the file is complete.
+     * 省空间边下边装完成没有安装包文件，记成独立的 DL_INSTALLED。 */
+    t->state = t->notkept ? DL_INSTALLED : DL_DONE;
+    done_id = t->id;
+    done_notkept = t->notkept;
+    snprintf(done_dir, sizeof(done_dir), "%s", t->dir);
+    snprintf(done_name, sizeof(done_name), "%s", t->name);
   } else if(t->pause) {
     /* Paused: the .part stays so the user can continue later. */
     t->state = DL_PAUSED;
@@ -2343,6 +3332,43 @@ dl_worker(void *arg) {
   pump_locked();
   save_locked();
   pthread_mutex_unlock(&g_lock);
+
+  /* 0.14.0 安装调用测试：只对下载完成的 .pkg / .fpkg 生效，走完 dl_attempt
+   * 之后才发生，看不见下载过程；启动失败只记日志，任务仍然是已完成。 */
+  if(done_id && inst_pkg_name(done_name)) {
+    int auto_inst;
+
+    pthread_mutex_lock(&g_lock);
+    auto_inst = (g_inst_after || g_stream_install) ? 1 : 0;
+    pthread_mutex_unlock(&g_lock);
+    if(done_notkept) {
+      /* 省空间：安装器在下载过程中已接手，磁盘上没有整包文件可再装。 */
+      boot_trace("边下边装（省空间）: 下载完成 %s，未保留安装包（临时分块由"
+                 "回环源继续清理）",
+                 done_name);
+    } else if(inst_stream_owned(done_id)) {
+      /* 边下边装：安装器在下载过程中就已发起并在读这个文件，不再调第二次。 */
+      boot_trace("边下边装: 下载完成 %s，安装器由流式安装接手", done_name);
+    } else {
+      char full[1024];
+      char ierr[200];
+
+      if(!auto_inst) {
+        boot_trace("安装方式: %s 下载完成，未开启下载后自动安装，安装包保留",
+                   done_name);
+      } else if(path_join(full, sizeof(full), done_dir, done_name, "") == 0) {
+        if(inst_start_file(full, done_name, done_id, ierr, sizeof(ierr)) != 0) {
+          boot_trace("下载完成后自动安装: 启动失败 %s: %s", done_name, ierr);
+        } else {
+          boot_trace("下载完成后自动安装: 已发起 %s 的安装%s", done_name,
+                     dl_stream_trim_enabled()
+                       ? "（省空间已开启，PS5 拉取完成后删除原文件）"
+                       : "");
+          post_inst_watch_start(done_id, full, done_name);
+        }
+      }
+    }
+  }
   return NULL;
 }
 
@@ -2511,6 +3537,21 @@ dl_init(const char *data_dir) {
    * the migration on every boot. */
   save_settings();
   load_queue();
+  /* 上次崩溃/断电留下的省空间临时分块目录：开机时没有任何安装会话，全部
+   * 清掉（进程正常退出时由 inst_shutdown 清，这里兜底）。 */
+  {
+    int ci;
+
+    for(ci = 0; ci < g_count; ci++) {
+      char td[1024];
+
+      if(g_task[ci].id &&
+         snprintf(td, sizeof(td), "%s/.pandl-trim-%d", g_task[ci].dir,
+                  g_task[ci].id) > 0) {
+        inst_trim_drop(td);
+      }
+    }
+  }
   if(mkdirs(g_dir) == 0 && !strcmp(g_dir, DL_DEFAULT_DIR)) {
     /* Our own folder, and one an earlier version created 0755 (mkdir minus the
      * umask). Fix it on boot so an upgrade does not leave the download folder
@@ -2685,6 +3726,7 @@ dl_add_src(const char *url, const char *fid, const char *name, const char *dir,
     e->cancel = 0;
     e->attempts = 0;
     e->done = 0;
+    e->notkept = 0;
     e->err[0] = 0;
     e->src = src;
     if(src == DL_SRC_BAIDU) {
@@ -2891,6 +3933,7 @@ dl_retry(int id) {
     t->cancel = 0;
     t->attempts = 0;
     t->done = 0;
+    t->notkept = 0;
     t->err[0] = 0;
     n++;
   }
@@ -2941,6 +3984,38 @@ task_ua(const dl_task *t) {
 }
 
 int
+dl_task_file(int id, char *path, size_t cap, char *name, size_t ncap) {
+  int i;
+  int rc = -1;
+
+  if(id <= 0 || !path || !cap) {
+    return -1;
+  }
+  pthread_mutex_lock(&g_lock);
+  for(i = 0; i < g_count; i++) {
+    dl_task *t = &g_task[i];
+    struct stat st;
+    char full[1024];
+
+    if(t->id != id) {
+      continue;
+    }
+    if(t->state == DL_DONE &&
+       path_join(full, sizeof(full), t->dir, t->name, "") == 0 &&
+       stat(full, &st) == 0 && st.st_size > 0) {
+      snprintf(path, cap, "%s", full);
+      if(name && ncap) {
+        snprintf(name, ncap, "%s", t->name);
+      }
+      rc = 0;
+    }
+    break;
+  }
+  pthread_mutex_unlock(&g_lock);
+  return rc;
+}
+
+int
 dl_clear_finished(int src) {
   int i;
   int n = 0;
@@ -2953,7 +4028,7 @@ dl_clear_finished(int src) {
       continue;
     }
     if(t->state == DL_DONE || t->state == DL_FAILED || t->state == DL_CANCELED ||
-       t->state == DL_MISSING) {
+       t->state == DL_MISSING || t->state == DL_INSTALLED) {
       t->id = 0;
       n++;
     }
@@ -3016,6 +4091,81 @@ dl_set_limit(int src, int n) {
 }
 
 int
+dl_stream_enabled(void) {
+  int on;
+
+  pthread_mutex_lock(&g_lock);
+  on = g_stream_install;
+  pthread_mutex_unlock(&g_lock);
+  return on;
+}
+
+int
+dl_set_stream(int on) {
+  int before;
+
+  pthread_mutex_lock(&g_lock);
+  before = g_stream_install;
+  g_stream_install = on ? 1 : 0;
+  if(g_stream_install != before) {
+    save_settings();
+  }
+  on = g_stream_install;
+  pthread_mutex_unlock(&g_lock);
+  return on;
+}
+
+int
+dl_stream_trim_enabled(void) {
+  int on;
+
+  pthread_mutex_lock(&g_lock);
+  on = g_trim_install;
+  pthread_mutex_unlock(&g_lock);
+  return on;
+}
+
+int
+dl_set_stream_trim(int on) {
+  int before;
+
+  pthread_mutex_lock(&g_lock);
+  before = g_trim_install;
+  g_trim_install = on ? 1 : 0;
+  if(g_trim_install != before) {
+    save_settings();
+  }
+  on = g_trim_install;
+  pthread_mutex_unlock(&g_lock);
+  return on;
+}
+
+int
+dl_inst_after_enabled(void) {
+  int on;
+
+  pthread_mutex_lock(&g_lock);
+  on = g_inst_after;
+  pthread_mutex_unlock(&g_lock);
+  return on;
+}
+
+int
+dl_set_inst_after(int on) {
+  int before;
+
+  pthread_mutex_lock(&g_lock);
+  before = g_inst_after;
+  g_inst_after = on ? 1 : 0;
+  if(g_inst_after != before) {
+    save_settings();
+  }
+  on = g_inst_after;
+  pthread_mutex_unlock(&g_lock);
+  return on;
+}
+
+int
 dl_count(void) {
   int i;
   int n = 0;
@@ -3040,6 +4190,7 @@ state_name(int state) {
     case DL_CANCELED: return "canceled";
     case DL_MISSING: return "missing";
     case DL_PAUSED: return "paused";
+    case DL_INSTALLED: return "installed";
     default: return "unknown";
   }
 }
@@ -3054,10 +4205,11 @@ dl_json(char *out, size_t cap) {
      jstr(out, cap, &used, g_dir) < 0 ||
      app(out, cap, &used,
          ",\"limit_drive\":%d,\"limit_link\":%d,\"limit_baidu\":%d,"
+         "\"stream\":%d,\"trim\":%d,\"inst_after\":%d,"
          "\"running_drive\":%d,\"running_link\":%d,\"running_baidu\":%d,"
          "\"tasks\":[",
-         g_limit[0], g_limit[1], g_limit[2], g_running[0], g_running[1],
-         g_running[2]) < 0) {
+         g_limit[0], g_limit[1], g_limit[2], g_stream_install, g_trim_install, g_inst_after,
+         g_running[0], g_running[1], g_running[2]) < 0) {
     return -1;
   }
   pthread_mutex_lock(&g_lock);

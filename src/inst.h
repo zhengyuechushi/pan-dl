@@ -1,0 +1,98 @@
+#pragma once
+
+#include <stddef.h>
+
+/* 0.14.0 安装调用测试（仅 .pkg / .fpkg）
+ *
+ * 目的只有一个：验证 pan-dl 进程能不能把下载好的安装包通过本机回环 HTTP
+ * 交给 Sony 的安装器（sceAppInstUtilInstallByPackage）。
+ *
+ * 做法照 ps5upload 实测过的链路：
+ *   1. 在 127.0.0.1 上起一个只服务单个 .pkg 的 HTTP 源（GET/HEAD/Range/206/416）；
+ *   2. 后台线程里提权并调用 sceAppInstUtilInitialize + InstallByPackage(url)；
+ *   3. 调用返回后继续保留 HTTP 源，直到 PS5 把包拉完；
+ *   4. 状态通过 /api/install/status 给页面轮询（rc、PS5 请求次数、已发字节）。
+ *
+ * 本版只服务已经下载完成的文件，不改动任何下载路径。等这一步真机确认后，
+ * 下一步才把数据源换成下载中的 .part 做边下边装。 */
+
+/* 文件名是否是 Sony 安装包（.pkg 或 .fpkg，不区分大小写）。 */
+int inst_pkg_name(const char *name);
+
+/* 开始一次安装调用测试。task_id 只用于页面把状态对应回任务（0 表示无）。
+ * 返回 0 已启动；-1 失败，err 里是原因。 */
+int inst_start_file(const char *path, const char *name, int task_id, char *err,
+                    size_t cap);
+/* 本机文件安装（inst_start_file）的回环供数是否已完成（供省空间在
+ * "下载后再装"模式下安全删除原 .pkg）。返回 1 表示 PS5 拉取连接已全部关闭
+ * 且静默期满；0 表示还在进行；-1 表示被拒/中止/失败或已被别的安装顶替。 */
+int inst_local_pull_done(int task_id);
+void inst_local_pull_diag(int task_id, char *out, size_t cap);
+
+/* 当前安装测试状态的 JSON（/api/install/status）。返回 0 或 -1（缓冲不够）。 */
+int inst_json(char *out, size_t cap);
+
+/* 0.14.1 边下边装：回环 HTTP 源改为读取正在下载的 .part。
+ *
+ * 下载线程在分片池启动前调 inst_stream_begin：它打开 .part（预分配好的完整
+ * 长度）、按已有的分片位图/片内偏移把这些字节标成"可读"，然后起回环源并调
+ * InstallByPackage。之后每写完一段就调 inst_stream_mark，等着的读请求会被
+ * 唤醒；PS5 请求到还没下载到的位置时，回环线程按 64 KiB 块等待，不伪造数据。
+ * 下载完成调 inst_stream_done（所有字节可读，.part 改名后 inode 不变，仍可
+ * 通过已打开的 fd 读）；下载暂停/取消/失败调 inst_stream_abort，等待中的
+ * 请求立刻失败。
+ *
+ * 只有 ≥ SEG_MIN_BYTES 的分片下载会走这条路；小文件和不支持 Range 的源
+ * 保持"下载完成后再装"的原流程。 */
+int inst_stream_begin(int task_id, const char *path, const char *name,
+                      long long total, const unsigned char *bits,
+                      const long long *part, int n, char *err, size_t cap);
+void inst_stream_seed(int task_id, const unsigned char *bits,
+                      const long long *part, int n);
+void inst_stream_mark(int task_id, long long old_pos, long long new_pos);
+void inst_stream_done(int task_id);
+void inst_stream_abort(int task_id, const char *why);
+/* 该任务是否已有活着的流式安装（用于分片重入时不重复调安装器）。 */
+int inst_stream_live(int task_id);
+/* 该任务是否由流式安装接手（下载完成时跳过再装一次）。 */
+int inst_stream_owned(int task_id);
+
+/* 0.14.2：PS5 现在卡在等的最靠前字节偏移；没有等待中的读请求时返回 -1。
+ * 分片池领取下一片前先看它：被 PS5 跳读到的片（包尾部元数据等）即使还没
+ * 轮到也先下，否则读请求要等到自然轮到，超过 BGFT 的等待上限就报
+ * 0x80431068。 */
+long long inst_stream_want(int task_id);
+/* 该任务本次下载是否已经发起过流式安装且被安装器拒绝（INST_REFUSED）。
+ * 百度换链重入时不再重新发起，等下载完由完成路径整包装。 */
+int inst_stream_blocked(int task_id);
+
+/* 0.15.0 省空间边下边装：数据不写成一个完整 .part，而是写到 dir/c%05d 的
+ * 分块文件里（每块 chunk_bytes，固定 64 MiB）。PS5 读过的块（留一块做回看
+ * 缓冲）立即删除，磁盘上"已安装 + 临时分块"最多约等于一个包体大小；头块与
+ * 尾块保留到全部读完。PS5 若回头读已删的块，由 dl_trim_refetch 从网盘按
+ * Range 现取这一小段，不落盘。返回 0 表示回环源与安装器已发起。
+ * keep 非 0（0.15.1 暂停后恢复重发）：不清空分块目录，保留盘上未删分块，
+ * 也不拒绝 CALLED 状态的旧会话，直接重新发起一次安装。 */
+int inst_stream_begin_trim(int task_id, const char *dir, const char *name,
+                           long long total, long long chunk_bytes, int keep,
+                           char *err, size_t cap);
+/* 0.15.1 暂停恢复：保存/恢复逐出块边界（g_evict_k，表示 1..evict_k-1 块已
+ * 从盘上删除）与已释放字节、已交给 PS5 字节计数。 */
+int inst_trim_get_state(int task_id, int *evict_k, long long *released,
+                        long long *served);
+void inst_trim_restore_state(int task_id, int evict_k, long long released,
+                             long long served);
+/* 删掉一个分块目录（下载层取消/清理任务时用）。 */
+void inst_trim_drop(const char *dir);
+/* 该任务的省空间会话是否还活着（百度换链重入时不重复发起安装器）。 */
+int inst_trim_live(int task_id);
+/* 暂停后恢复时能否续用当前会话（额外检查 PS5 是否已断开全部连接超时离开）。 */
+int inst_trim_resumable(int task_id);
+/* 该任务的分块会话是否已经不能继续（被拒、失败、被别的安装顶替或已中断）。
+ * 省空间下载层据此停手并退回普通下载。 */
+int inst_stream_dead(int task_id);
+/* [off, off+len) 是否已经全部下载完（换链重入时用它恢复分片进度）。 */
+int inst_stream_seg_ready(int task_id, long long off, long long len);
+
+/* 退出时停掉回环 HTTP 源。 */
+void inst_shutdown(void);

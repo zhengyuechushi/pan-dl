@@ -23,7 +23,7 @@ endif
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 endif
 
-APP_VERSION := 0.13.14
+APP_VERSION := 0.16.3
 # 主屏幕条目的 titleId，必须与 assets/param.json 的 titleId 逐字一致。
 TITLE_ID    := QDLK85200
 BUILD_ID    ?= dev
@@ -51,7 +51,7 @@ LINUX_BIN := quark-dl-linux
 SRCS      := src/main.c src/websrv.c src/api.c src/kern.c src/asset.c src/notify.c \
              src/net.c src/httpc.c src/dl.c src/json.c src/cookie.c src/quark.c \
              src/baidu.c src/bdqrb.c \
-             src/boot.c src/shell.c src/launcher.c
+             src/boot.c src/shell.c src/launcher.c src/inst.c
 HEADERS   := $(wildcard src/*.h)
 
 # icon0.png 和 param.json 由 launcher.c 用 .incbin 直接嵌进 ELF：前者同时是

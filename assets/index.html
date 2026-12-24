@@ -52,6 +52,15 @@
   .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: #7b8794; margin: 0 0 14px; font-weight: 600; }
   .row { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px dashed #232a33; }
   .row:last-child { border-bottom: 0; }
+  .row.opt-row { align-items: center; cursor: pointer; user-select: none; padding: 13px 10px; margin: 0 -10px; border-radius: 10px; }
+  .row.opt-row:hover { background: #1a2028; }
+  .row.opt-row .k { cursor: pointer; }
+  .row.opt-row input[type=checkbox] { width: 28px; height: 28px; min-width: 28px; }
+  .row.opt-row input[type=checkbox]:disabled { opacity: .4; cursor: default; }
+  @media (pointer: coarse), (max-width: 640px) {
+    .row.opt-row { padding: 16px 12px; }
+    .row.opt-row input[type=checkbox] { width: 36px; height: 36px; min-width: 36px; }
+  }
   .k { color: #8b97a5; }
   .v { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; text-align: right; word-break: break-all; }
   .ok { color: #4ade80; }
@@ -71,6 +80,13 @@
     width: 100%; background: #0f1319; color: #e8ecf1; border: 1px solid #2a3038;
     border-radius: 10px; padding: 11px 13px; font-size: 14px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  /* 全局 input 规则会把复选框也设成 width:100% + 11px padding，PS5 浏览器下
+   * 原生小框被挤得极小；统一复位后再给安装方式面板单独放大。 */
+  input[type=checkbox] {
+    width: 18px; height: 18px; padding: 0; margin: 0; border: 0;
+    background: transparent; accent-color: #4f8cff; flex: 0 0 auto;
+    cursor: pointer;
   }
   textarea { min-height: 92px; resize: vertical; line-height: 1.5; }
   label.field { display: block; margin: 12px 0 6px; color: #8b97a5; font-size: 12.5px; }
@@ -179,6 +195,25 @@
         <div class="row"><span class="k">端口</span><span class="v" id="port">—</span></div>
         <div class="row"><span class="k">地址</span><span class="v" id="host">—</span></div>
         <div class="row"><span class="k">已运行</span><span class="v" id="uptime">—</span></div>
+      </div>
+
+      <div class="card">
+        <h2>安装方式（测试）</h2>
+        <label class="row opt-row" for="instAfterOn">
+          <span class="k">下载完成后自动安装</span>
+          <span class="v"><input type="checkbox" id="instAfterOn"></span>
+        </label>
+        <label class="row opt-row" for="streamOn">
+          <span class="k">边下边装：.pkg安装包</span>
+          <span class="v"><input type="checkbox" id="streamOn"></span>
+        </label>
+        <label class="row opt-row" for="trimOn">
+          <span class="k">省空间：原文件不保留</span>
+          <span class="v"><input type="checkbox" id="trimOn"></span>
+        </label>
+        <p class="note" id="instAfterState">正在读取设置…</p>
+        <p class="note" id="streamState">正在读取设置…</p>
+        <p class="note" id="trimState">正在读取设置…</p>
       </div>
 
       <div class="card">
@@ -292,6 +327,7 @@
           文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
         </p>
         <div id="tasks"></div>
+        <p class="note inst-state" data-src="drive" style="display:none"></p>
       </div>
     </section>
 
@@ -383,6 +419,7 @@
         </div>
         <p class="note" id="q3Info"></p>
         <div id="tasks3"></div>
+        <p class="note inst-state" data-src="baidu" style="display:none"></p>
       </div>
     </section>
 
@@ -431,6 +468,7 @@
         <!-- 直链任务只在这一页列出来；网盘页那份列表只放网盘任务。 -->
         <p class="note" id="q2Info"></p>
         <div id="tasks2"></div>
+        <p class="note inst-state" data-src="link" style="display:none"></p>
       </div>
     </section>
 
@@ -468,7 +506,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.13.14';
+  var PAGE_V = '0.16.3';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -492,7 +530,8 @@
   }
 
   var STATE = { queued: '等待中', running: '下载中', done: '已完成', failed: '失败',
-                canceled: '已取消', missing: '文件已被删除', paused: '已暂停' };
+                canceled: '已取消', missing: '文件已被删除', paused: '已暂停',
+                installed: '已安装' };
 
   function fmtSpeed(n) {
     if (!n || n <= 0) return '';
@@ -629,6 +668,9 @@
     /* The bytes are gone but the size is still known, so show that instead of
      * "0 / 285.8 MB", which reads like a download that failed at byte zero. */
     if (t.state === 'missing') line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') + '文件已不在了';
+    if (t.state === 'installed') {
+      line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') + '已完成安装，安装包未保留';
+    }
     if (t.state === 'running') {
       var sp = fmtSpeed(t.speed);
       if (sp) line += ' · ' + sp;
@@ -636,9 +678,10 @@
     meta.textContent = line + (t.err ? ' · ' + t.err : '');
     box.appendChild(meta);
 
-    if (t.state === 'running' || t.state === 'queued' || t.state === 'done') {
+    if (t.state === 'running' || t.state === 'queued' || t.state === 'done' ||
+        t.state === 'installed') {
       var bar = document.createElement('div');
-      bar.className = 'bar' + (t.state === 'done' ? ' done' : '');
+      bar.className = 'bar' + (t.state === 'done' || t.state === 'installed' ? ' done' : '');
       var fill = document.createElement('i');
       var pct = t.total > 0 ? Math.min(100, (t.done / t.total) * 100) : (t.state === 'running' ? 12 : 0);
       fill.style.width = pct.toFixed(1) + '%';
@@ -676,7 +719,7 @@
       bar2.appendChild(cancel);
       box.appendChild(bar2);
     } else if (t.state === 'failed' || t.state === 'canceled' || t.state === 'missing' ||
-               (t.state === 'done' && t.exists === false)) {
+               t.state === 'installed' || (t.state === 'done' && t.exists === false)) {
       /* 失败的链接多半是过期了；已完成但文件被删了，同一句话：再下一次。 */
       var again = document.createElement('button');
       again.className = 'small';
@@ -687,6 +730,33 @@
         json('POST', '/api/dl/retry?id=' + t.id, '', function () { pollQueue(); });
       };
       box.appendChild(again);
+    }
+
+    /* 0.14.0 安装调用测试：只对已完成的 .pkg / .fpkg 出现。 */
+    if (t.state === 'done' && t.exists !== false && /\.(pkg|fpkg)$/i.test(t.name || '')) {
+      var irow = document.createElement('div');
+      irow.className = 'toolbar';
+      irow.style.marginTop = '8px';
+      var ib = document.createElement('button');
+      ib.className = 'small';
+      ib.textContent = '安装到 PS5（测试）';
+      ib.onclick = function () {
+        ib.disabled = true;
+        ib.textContent = '正在发起…';
+        instLastErr = '';
+        instDismissedKey = '';
+        json('POST', '/api/install?id=' + t.id, '', function (err) {
+          if (err) {
+            instLastErr = '安装测试没启动：' + err.message;
+            instNote(instLastErr, taskSrcKey(t));
+            return;
+          }
+          pollInstall();
+          pollQueue();
+        });
+      };
+      irow.appendChild(ib);
+      box.appendChild(irow);
     }
     return box;
   }
@@ -733,7 +803,7 @@
     var done = 0;
     var groupSpeed = 0;
     for (var i = 0; i < items.length; i++) {
-      if (items[i].state === 'done') done++;
+      if (items[i].state === 'done' || items[i].state === 'installed') done++;
       if (items[i].state === 'running') groupSpeed += (items[i].speed || 0);
     }
     count.textContent = done + ' / ' + items.length;
@@ -875,6 +945,104 @@
     };
   }
 
+  /* 安装状态只显示在发起该任务的来源页（夸克/百度/直链），不三页同显。 */
+  var instPollBusy = false;
+  var instLastErr = '';
+  var instLastSrc = '';
+  /* 「清掉已完成」只关闭当前这次安装提示的显示，不动后台安装与供数状态；
+   * 用 gen（每次发起安装递增）区分旧提示与新安装，新安装自动恢复显示。 */
+  var instLastKey = '';
+  var instDismissedKey = '';
+  var lastTasks = [];
+  function taskSrcKey(t) {
+    if (t && t.src === 'link') return 'link';
+    if (t && t.src === 'baidu') return 'baidu';
+    return 'drive';
+  }
+  function resolveInstSrc(d) {
+    var i, hit = '';
+    if (d && d.id) {
+      for (i = 0; i < lastTasks.length; i++) {
+        if (lastTasks[i].id === d.id) return taskSrcKey(lastTasks[i]);
+      }
+    }
+    if (d && d.path) {
+      for (i = 0; i < lastTasks.length; i++) {
+        if ((lastTasks[i].dir || '') + '/' + lastTasks[i].name === d.path) {
+          return taskSrcKey(lastTasks[i]);
+        }
+      }
+    }
+    if (d && d.name) {
+      for (i = 0; i < lastTasks.length; i++) {
+        if (lastTasks[i].name === d.name) {
+          if (hit) return instLastSrc; /* 同名多来源时保持上一次已确认的页 */
+          hit = taskSrcKey(lastTasks[i]);
+        }
+      }
+      if (hit) return hit;
+    }
+    return instLastSrc;
+  }
+  function hideAllInstNotes() {
+    var nodes = document.querySelectorAll('.inst-state');
+    for (var i = 0; i < nodes.length; i++) nodes[i].style.display = 'none';
+  }
+  function instNote(msg, srcKey) {
+    var nodes = document.querySelectorAll('.inst-state');
+    for (var i = 0; i < nodes.length; i++) {
+      var nsrc = nodes[i].getAttribute('data-src');
+      if (srcKey && nsrc === srcKey) {
+        nodes[i].style.display = 'block';
+        nodes[i].textContent = msg;
+      } else {
+        nodes[i].style.display = 'none';
+      }
+    }
+  }
+  function pollInstall() {
+    if (instPollBusy) return;
+    instPollBusy = true;
+    json('GET', '/api/install/status', null, function (err, d) {
+      instPollBusy = false;
+      if (err || !d) return;
+      if (!d.state || d.state === 'idle') {
+        instLastKey = '';
+        if (instLastErr && instLastSrc) { instNote(instLastErr, instLastSrc); return; }
+        hideAllInstNotes();
+        return;
+      }
+      instLastKey = d.gen ? 'g:' + d.gen
+                          : 'i:' + (d.id || 0) + ':' + (d.name || '');
+      if (instDismissedKey && instLastKey === instDismissedKey) {
+        hideAllInstNotes();
+        return;
+      }
+      instLastErr = '';
+      var srcKey = resolveInstSrc(d);
+      if (srcKey) instLastSrc = srcKey;
+      var label = d.state === 'starting' ? '启动中' :
+                  d.state === 'refused' ? '安装被拒' :
+                  d.state === 'failed' ? '启动失败' :
+                  d.state === 'aborted' ? '已中断' : '安装中';
+      var s = (d.stream ? '边下边装' : '安装') + '（' + (d.name || '') + '）：' + label;
+      if (d.total > 0 && d.requests > 0) {
+        var pct = Math.floor(d.served * 100 / d.total);
+        if (pct > 100) pct = 100;
+        s += ' · 进度 ' + fmtSize(d.served) + ' / ' + fmtSize(d.total) + '（' + pct + '%）';
+      } else if (d.state === 'called') {
+        s += ' · 等待 PS5 拉取';
+      }
+      if (d.trim && d.released) s += ' · 已删分块 ' + fmtSize(d.released);
+      if (d.has_rc && d.rc_hex && parseInt(d.rc_hex, 16) !== 0) s += ' · rc=' + d.rc_hex;
+      if (d.has_init_rc && d.init_rc_hex && parseInt(d.init_rc_hex, 16) !== 0) s += ' · init=' + d.init_rc_hex;
+      if ((d.state === 'refused' || d.state === 'failed' || d.state === 'aborted') && d.msg) {
+        s += ' · ' + d.msg;
+      }
+      instNote(s, instLastSrc);
+    });
+  }
+
   function pollQueue() {
     if (queueBusy || addBusy) return;
     queueBusy = true;
@@ -895,7 +1063,26 @@
       if (limBaidu && el('limitSel3').value !== String(limBaidu)) {
         el('limitSel3').value = String(limBaidu);
       }
+      var instAfterOn = !!data.inst_after;
+      if (el('instAfterOn').checked !== instAfterOn) {
+        el('instAfterOn').checked = instAfterOn;
+      }
+      var streamOn = !instAfterOn && !!data.stream;
+      if (el('streamOn').checked !== streamOn) {
+        el('streamOn').checked = streamOn;
+      }
+      syncInstExclusion();
+      instAfterNote(instAfterOn, !instAfterOn && streamOn);
+      streamNote(streamOn, instAfterOn);
+      if (!trimArmed) {
+        var trimOn = (data.trim === undefined) ? false : !!data.trim;
+        if (el('trimOn').checked !== trimOn) {
+          el('trimOn').checked = trimOn;
+        }
+        trimNote(trimOn);
+      }
       var all = data.tasks || [];
+      lastTasks = all;
       var drive = [], link = [], baidu = [], running = 0;
       for (var i = 0; i < all.length; i++) {
         if (all[i].src === 'link') {
@@ -912,6 +1099,7 @@
       renderQueue(el('tasks'), drive, '还没有网盘任务。');
       renderQueue(el('tasks2'), link, '还没有直链任务。');
       renderQueue(el('tasks3'), baidu, '还没有百度任务。');
+      pollInstall();
       /* 按钮的文案和可用状态跟着本页列表走：全都完了就变灰，全停了就变「继续」。 */
       syncBulk('drive', el('pauseAll'), el('cancelAll'), drive);
       syncBulk('link', el('pauseAll2'), el('cancelAll2'), link);
@@ -1036,6 +1224,11 @@
 
   function clearDone(msgId, src) {
     json('POST', '/api/dl/clear' + (src ? '?src=' + src : ''), '', function (err) {
+      if (!err && (!src || !instLastSrc || instLastSrc === src)) {
+        instDismissedKey = instLastKey;
+        instLastErr = '';
+        hideAllInstNotes();
+      }
       if (msgId) {
         text(msgId, err ? '清空失败：' + err.message : '已清掉本页已完成的任务');
       }
@@ -1060,6 +1253,99 @@
 
   el('limitSel').onchange = function () { setLimit('limitSel', 'drive', 'limitState'); };
   el('limitSel2').onchange = function () { setLimit('limitSel2', 'link', 'limitState2'); };
+
+  /* 安装方式：inst_after（下载完成后自动安装，默认关）/ stream（边下边装）/
+   * trim（省空间，默认关），都存 settings.txt，从 /api/dl/list 回填。 */
+  var trimArmed = 0;
+  var trimArmTimer = null;
+
+  /* 边下边装与下载完成后自动安装双向互斥：勾选哪一个就禁用另一个，
+   * 取消勾选后对方恢复可选；底层 stream 设置值保留，不因互斥丢用户偏好。 */
+  function syncInstExclusion() {
+    el('instAfterOn').disabled = !!el('streamOn').checked;
+    el('streamOn').disabled = !!el('instAfterOn').checked;
+  }
+
+  function instAfterNote(on, streamBlocked) {
+    if (streamBlocked) {
+      text('instAfterState', '当前不可选：已勾选「边下边装：.pkg安装包」。取消勾选边下边装后即可开启。');
+      return;
+    }
+    text('instAfterState', on
+      ? '已开启：.pkg/.fpkg 下载完成后自动安装，「边下边装」不可选；若同时开启省空间，原安装包在安装数据拉取完成后删除。'
+      : '未开启：下载完成后不自动安装（边下边装开启时按边下边装执行，边下边装未能接管时仍在下载完成后装）。');
+  }
+  el('instAfterOn').onchange = function () {
+    var on = el('instAfterOn').checked ? 1 : 0;
+    syncInstExclusion();
+    instAfterNote(!!on, false);
+    streamNote(!!el('streamOn').checked, !!on);
+    json('POST', '/api/settings', 'inst_after=' + on, function (err, d) {
+      if (err) { text('instAfterState', '没保存：' + err.message); pollQueue(); return; }
+      syncInstExclusion();
+      pollQueue();
+    });
+  };
+
+  function streamNote(on, instAfter) {
+    if (instAfter) {
+      text('streamState', '边下边装当前不可选：已勾选「下载完成后自动安装」。取消勾选「下载完成后自动安装」即可恢复选择。');
+      return;
+    }
+    text('streamState', on
+      ? '已开启：.pkg/.fpkg 下载时边下边装（先下尾部再顺序下）；暂停只停网盘下载可继续装，取消会终止并清理。「下载完成后自动安装」不可选。'
+      : '已关闭：不边下边装。');
+  }
+  el('streamOn').onchange = function () {
+    var on = el('streamOn').checked ? 1 : 0;
+    syncInstExclusion();
+    instAfterNote(!!el('instAfterOn').checked, !!on);
+    streamNote(!!on, !!el('instAfterOn').checked);
+    json('POST', '/api/settings', 'stream=' + on, function (err, d) {
+      if (err) { text('streamState', '没保存：' + err.message); pollQueue(); return; }
+      syncInstExclusion();
+      streamNote(!!(d && d.stream), !!el('instAfterOn').checked);
+      pollQueue();
+    });
+  };
+
+  /* 省空间开关：settings.txt 的 trim=0/1。开启会真删原文件（边下边装不留整包，
+   * 下载后再装也在安装数据拉完后删原包），所以勾选必须两段确认：第一下退回未勾
+   * 选并提示，6 秒内再勾一次才发设置；超时或取消勾选直接生效不确认。 */
+  function trimNote(on) {
+    text('trimState', on
+      ? '已开启：边下边装的原包不保留（PS5 读完的分块即删）；「下载后再装」的安装包在 PS5 拉取完成后也会删除原文件。'
+      : '已关闭：下载的安装包会保留在磁盘上。');
+  }
+  el('trimOn').onchange = function () {
+    var on = el('trimOn').checked ? 1 : 0;
+    var now = new Date().getTime();
+
+    if (on) {
+      if (!trimArmed || now - trimArmed > 6000) {
+        var stamp = now;
+        trimArmed = now;
+        el('trimOn').checked = false;
+        text('trimState', '确认开启省空间？开启后安装包原文件会被删除（含下载后再装的包），确认无误请在 6 秒内再勾选一次。');
+        trimArmTimer = setTimeout(function () {
+          if (trimArmed !== stamp) return;
+          trimArmed = 0;
+          trimArmTimer = null;
+          el('trimOn').checked = false;
+          trimNote(false);
+        }, 6000);
+        return;
+      }
+      if (trimArmTimer) { clearTimeout(trimArmTimer); trimArmTimer = null; }
+      trimArmed = 0;
+    }
+    json('POST', '/api/settings', 'trim=' + on, function (err, d) {
+      if (err) { text('trimState', '没保存：' + err.message); pollQueue(); return; }
+      el('trimOn').checked = !!(d && d.trim);
+      trimNote(!!(d && d.trim));
+      pollQueue();
+    });
+  };
 
   /* 两个页面各清各的那一半：按钮就长在各自的列表旁边，顺手把另一页的任务也删掉
    * 会让人以为点错了。回显跟着按钮走——直链页的按钮在「直链下载队列」卡里，
