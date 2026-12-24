@@ -4,16 +4,16 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.16.3**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.16.3.elf`，约 1 MB（其中 ~200 KB 是根证书库）
+- 当前版本：**0.18.0**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.18.0.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.16.3.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.16.3 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.18.0.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.18.0 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -58,6 +58,45 @@
   探测通过后本次运行内后续百度任务直接走经典通道；经典通道也被拒时退回 `filemetas`；
 - 直链懒加载：队列只存 fid / 路径，下载开始才换链，排多后都不会 412；重试/重新下载都会换新链；
 - 同名文件已存在则跳过；剩余空间 < 64 MB 在开始前就报错。
+
+**安装方式（测试）**：
+
+- `下载完成后自动安装` 与 `边下边装：.pkg安装包` 互斥；开启时提示注明「压缩包解压需wfm-7zip-helper.elf」；
+- **下载完成后安装（压缩包）**：勾选后，`.zip` / 非分卷 `.rar` **一律先完整下载，再全量解压**。
+  下载前通过 Range 预检包内解压后最大的 `.pkg/.fpkg`——没有则暂停并提示「压缩包内无pkg文件」；
+  同时按「剩余压缩包 + 全部解压产物总大小 + 余量」一次性检查磁盘峰值，不足在下载前直接失败
+  并给出所需空间（ZIP 按条目表累计，RAR 按全包扫描累计）。预检通过后走普通下载（多连接分片，
+  支持断点续传）完整落盘压缩包；下载完成后在压缩包同目录全量解压出**全部文件**（其它小 pkg、
+  普通文件，保留包内相对目录结构），删除原压缩包，再安装最大 pkg。
+  最大 pkg 安装完成后只删除该最大 pkg，其它小 pkg 与其它类型文件保留。非分卷的 RAR5 字典超过
+  2048 MiB（内置 libarchive 已放宽到 2 GiB 窗口）在预检阶段明确暂停，不白下整包；
+  路径穿越条目（`../` 等）会被忽略；
+- **分卷压缩包（0.17.8，下载前预检 0.17.9）**：`.partNN.rar`、旧式 `.rar + .rNN`、`.7z.001` 等 `.NNN`
+  也走「下载完成后自动安装」流程。下载前先检查队列中同组分卷是否连续齐全，不齐则暂停并提示缺少第几卷；
+  齐全后先做下载前头部预检（0.17.9：RAR 分卷用 HTTP Range 读当前卷头，识别头/文件名加密或任一加密条目；
+  带密码且尚未输入时整组暂停并弹出密码输入框，输入一次同步到同组全部分卷后再开始下载；普通卷记录本卷
+  pkg 头信息）。预检通过后完整下载，下载完成后调用 `wfm-7zip-helper` 从首卷整体解压，成功后删除全部分卷
+  并安装最大 pkg。分卷不做整包 pkg 本地扫描（条目跨卷）；`.7z.001` / `.zip.001` 暂无头部格式预检，密码在
+  helper 解压阶段输入。同组任务同一时间只解压一次，解压成功后同组已完成任务从队列移除。
+- **wfm-7zip-helper（0.17.6，查找路径 0.17.7 扩充，分卷解压 0.17.8，分卷预检 0.17.9）**：压缩包本地解压优先调用独立的 `wfm-7zip-helper`
+  （`/system_tmp/wfm-7zip-helper.sock`，协议 `W7HP` 大端帧）。未检测到 helper 时自动查找并尝试
+  把 `wfm-7zip-helper.elf` 经 ELF loader `127.0.0.1:9021` 启动（5 秒内等待 PING/PONG 就绪）。
+  查找路径按顺序：`/data/wfm/wfm-7zip-helper.elf`、`/data/pldmgr/payloads/{local,repo}/`（含
+  同名子目录）、`/data/etaHEN/payloads/`、`/data/ps5-payloads/`、`/data/payloads/`、
+  `/data/ps5_autoloader/`、`/data/nexHEN/payloads|plugins/`、`/data/homebrew/` 等常见目录，仍
+  未找到时再对常见 payload 根目录（最多 2 层、200 个目录）和 `/data`（最多 2 层、150 个目录）限制扫描兜底；启动成功/失败都会
+  在启动日志写出实际路径或已查找的目录。连上 socket 但无有效 PONG 时不重启，避免打断正在解压的
+  任务。helper 缺失、无法启动或通信失败时回退内置 `zip_extract_local` / `rar_extract_local`；需要
+  helper 的加密包或非存储/Deflate ZIP 则提示需要 helper。加密 ZIP/RAR 在预检阶段弹出密码输入框，
+  密码只在内存中传递，不落盘、不写日志，提交后任务自动重新排队继续（已下载的压缩包保留，不重下）；
+  密码错误时再次弹出输入框。解压目录已有同名文件时任务暂停，任务卡出现「确认覆盖」按钮，确认后带
+  `overwrite=1` 重试；预检与磁盘峰值检查仍按「剩余压缩包 + 全部解压产物 + 32 MiB」核对（ZIP
+  加密/非常规压缩条目在 helper 路径下也计入）。helper 不捆绑在 Pan-DL ELF 内，需用户自行安装；
+- `边下边装：.pkg安装包`（`stream`）独立开关；面板中每一项开关的简短提示就放在该项正下方；
+- **边下边装：单个压缩包**（`stream_rar`，0.17.0–0.17.9 测试功能）已在 **0.18.0 下线**：页面开关
+  「边下边装：单个压缩包」、`/api/settings` 的 `stream_rar` 参数与 `settings.txt` 的 `stream_rar=`
+  读写均已移除，下载流程不再进入该分支；相关代码（`dl_rar_attempt`、`rar_stream_run`/`zip_stream_run`
+  等）保留在源码中备用，详见 CHANGELOG 0.18.0。
 
 **设置**：默认保存目录（默认 `/data/homebrew/Pandownload`，旧 `Quarkdownload` 目录与旧目录
 `/data/homebrew` 的队列在升级时自动迁移）、三个来源各自的并发数，都写进 `settings.txt`，重启保留。
@@ -182,7 +221,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.16.3 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.18.0 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.16.3**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.18.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -41,6 +41,16 @@
 | 0.13.4 | 百度「下载文件夹」全部 403：换直链成功、拿到的链接被 CDN 拒。取链默认用普通形式（`origin=dlna` 是风控盯的那个），拿不到链接才退回 dlna；被 403 时反向再试一次另一种。探测失败的响应体与 `error_code` 也补进日志——此前这类失败只剩一句 403 |
 | 0.16.1 | 安装进度只在对应来源下载页显示；修复全局 input 样式挤压复选框并整行可点放大；下载后再装删包改用 4 KiB 去重字节位图判定、删后 stat 复查全路径日志 |
 | 0.16.2 | 修复安装方式单向互斥：勾选「边下边装」时禁用「下载完成后自动安装」，取消后恢复可选；旧配置两项同时为 1 时按实际生效项显示 |
+| 0.18.0 | 下线「边下边装：单个压缩包」功能（页面开关、设置参数与 `settings.txt` 读写移除，相关代码保留备用）；「下载完成后自动安装」提示注明压缩包解压需 wfm-7zip-helper.elf；修复分卷恢复标志丢失、运行中分卷暂停未中断传输及严格编译告警 |
+| 0.17.9 | 分卷压缩包下载前预检：队列齐全后先用 HTTP Range 读 RAR 分卷卷头，识别加密头/加密条目，带密码时暂停整组并先输入密码（输入一次同步全部分卷），随后再完整下载；普通卷记录本卷最大 pkg 头信息 |
+| 0.17.8 | 分卷压缩包（`.partNN.rar`、旧式 `.rar+.rNN`、`.7z.001` 等 `.NNN`）纳入「下载完成后自动安装」：下载前检查队列同组分卷是否连续齐全（缺卷暂停提示），齐全才下载；完成后由 wfm-7zip-helper 从首卷整体解压，成功删除全部分卷并安装最大 pkg |
+| 0.17.7 | 自动查找 `wfm-7zip-helper.elf` 的安装位置：扩充常见路径并按目录受限扫描兜底，启动日志输出实际路径或已查找目录 |
+| 0.17.6 | 压缩包解压接入 wfm-7zip-helper（缺失时自动经 127.0.0.1:9021 ELF loader 启动 `/data/wfm/wfm-7zip-helper.elf`，失败回退内置解压）；ZIP/RAR 加密在预检阶段弹出密码输入框（密码只存内存、不落盘不写日志）；覆盖冲突暂停并弹出「确认覆盖」 |
+| 0.17.5 | 「下载完成后自动安装」压缩包一律先完整下载再全量解压（不再边下边解）；预检按「剩余压缩包 + 全部解压产物总大小 + 余量」一次性检查空间（ZIP 条目表 / RAR 全包扫描累计）；普通下载多连接且支持断点续传 |
+| 0.17.4 | 修 0.17.3 压缩包边下载边解压「无响应」与 RAR 大字典失败：任务进度/速度实时更新并每 10 秒打日志；磁盘够时多连接拉压缩流到临时缓存（解压完即删）；libarchive RAR5 字典窗口上限放宽到 2048 MiB（4 GiB 仍拒绝） |
+| 0.17.3 | 「下载完成后自动安装」勾选后的压缩包流程：预检最大 pkg（无则暂停提示），全量解压包内所有文件，优先边下边解压，失败退回先下载再解压、删原包；最大 pkg 安装完只删该 pkg，其它文件保留；RAR5 超 64 MiB 字典预检拒绝 |
+| 0.17.2 | 修 0.17.1 RAR 压缩流起点错误（Unrecognized archive format）；压缩模式多连接并行拉压缩段加速；PS5 流式安装超时放弃后自动转本地安装解压出的 PKG |
+| 0.17.0 | 测试：「安装方式（测试）」新增「边下边装：单个压缩包」（`stream_rar`）：内嵌 libarchive 扫描 RAR4/RAR5，无压缩存储模式按偏移映射走分片随机供数，压缩模式顺序流式解压供数（详见下文 0.17.0 节） |
 | 0.16.3 | 本页「清掉已完成」同步清除本页安装提示（只关显示不中断安装，新安装自动恢复显示）；安装提示精简为短格式并保留进度百分比 |
 | 0.16.0 | **安装方式面板与省空间扩展**（本地构建，未推送）：卡片改名「安装方式（测试）」，新增「下载完成后自动安装」（默认不勾，勾选时边下边装不可选）；边下边装/省空间文案精简；省空间默认改不勾、勾选需 6 秒内二次确认；省空间开启时「下载后再装」的安装包在 PS5 拉取完成后也删除原文件 |
 | 0.15.1 | **省空间暂停可续**（本地构建，未推送）：暂停只停网盘下载，安装会话保留、PS5 继续用本地未删分块装；位图/片内偏移与已删块边界落盘到临时目录；恢复时只补没下到的分片（已删块由网盘现取兜底，不重新落盘），若原会话已超时离开则保留未删分块重新发起安装；取消仍为彻底清理 |
@@ -72,6 +82,101 @@
 - 仅页面 HTML/CSS/JS 改动，下载引擎与接口无变化。
 
 **一、版本号** 0.13.14（Makefile / 页面 `PAGE_V` / README / 本文档）。
+
+## 0.17.2：修 0.17.1 RAR 流起点回归，压缩流多连接提速，超时自动转本地安装（本地测试版，未推送）
+
+真机 0.17.1 暴露两个现象：`本体.rar`（RAR5 m1，数据偏移 85）报
+`无法读取 RAR 压缩流：Unrecognized archive format` 直接失败；`PPSA30553.zip`（m8，解压 1.66 GiB，
+压缩数据 1.47 GiB）BGFT 首包只取到 64 KB，尾块请求在 120 秒后超时返回 `0x80431068`，
+而压缩流又继续跑了 1 分多钟才解压完，任务最终标成「已完成安装」但磁盘上只留下未安装的 PKG。
+
+- **P0 修复 0.17.1 RAR 压缩流起点回归**：0.17.1 给 `net_thread_main` 加了按 `start_off` 发 Range 的逻辑，
+  而 `dl_rar_attempt` 对 RAR 也传了 `start_off = info.data_off`（条目数据起点），导致 libarchive 从
+  RAR 压缩数据而不是 RAR 魔数开始解析。现在 `rar_stream_run` 强制 `start_off=0 / pack_bytes=0`
+  并从字节 0 拉流；单元测试专门覆盖「调用方故意传污染 start_off」的单连接与多连接场景。
+- **压缩模式多连接并行拉流**：`rar_stream_run` / `zip_stream_run` 新增可选 `net_conns` 与
+  `net_fetch_off / net_fetch_bytes`。多连接时由若干 worker 以 16 MiB 分块从原子队列动态领取 Range 请求，
+  并发写入本地临时缓存文件 `<out_dir>/.pandl-rseg-<task_id>.tmp`（按偏移 `pwrite`，单分块字节数封顶
+  防服务端多发污染相邻段）；网络线程按 1 MiB 粒度的连续就绪前缀顺序 `pread` 出来喂入原有 16 MiB 环形缓冲，
+  因此对 libarchive / tinfl 而言仍是一条严格顺序的字节流。RAR 拉流范围是 `[0, rar_total)` 并随目标
+  pkg 解完立即置 `net_stop` 通过 `abort_group` 中止在飞请求（提前停止）；ZIP 拉流范围只限
+  `[data_off, data_off + pack_size)`。所有 worker 都在网络线程返回前 join 完毕，临时缓存文件在
+  所有成功/失败/暂停/取消/提前停止路径均删除；磁盘空间不够同时放下压缩缓存与解压输出时自动退回单连接。
+- **流式安装被 PS5 放弃后自动转本地安装**：压缩模式解压结束返回 `RAR_RUN_OK` 时先查
+  `inst_stream_owned(task_id)`。若仍为 1，保持原行为（安装器继续读本地已解压文件）。
+  若为 0（典型为 BGFT 120 秒超时返回 0x80431068，`g_stream_aborted=1`、`g_state=INST_REFUSED`），
+  校验盘上已改名好的完整内嵌 PKG 大小一致后写入任务内存字段 `fallback_pkg`，由 `dl_worker`
+  调用 `inst_start_file` 从本地磁盘重新发起 `InstallByPackage` 并挂 `post_inst_watch_start`：
+  - 成功启动：状态记 `DL_INSTALLED`，提示「边下边装超时已自动转为本地安装（解压出的安装包在同目录）」；
+    若开启省空间，PS5 本地拉取完成后 `post_inst_watch_thread` 仍会删除该 PKG（`trim_remove_downloaded_pkg`
+    放开接受已是 `DL_INSTALLED` 的回退任务，仍校验 `g_task[i].name` 与文件大小防误删）。
+  - 未能启动（如安装器忙）：状态如实记 `DL_FAILED` 并在 `err` 写明原因与「解压出的安装包已留在同目录」，
+    绝不谎报已完成安装。回退路径不写 downloads.txt 新字段，不破坏队列文件兼容与重启恢复。
+- **日志与界面修正**：去掉 ZIP 分支与公共 `scan_done` 重复打印内嵌信息的日志（消除 `RAR0 内嵌` 错误标签，
+  公共日志按类型打印 `ZIP` / `RAR4` / `RAR5`）；任务列表 `installed` 行统一显示「已完成安装」并由
+  `err` 说明具体文件保留/转本地安装情况，避免一句话重复两遍。
+- **测试**：`tools/test-rarstream.c` 扩到 **100 项断言全过**（新增 RAR 污染 `start_off` 单/多连接回归、
+  60 MB RAR5 多连接提前停止核对少下载字节数、50 MB ZIP 多连接乱序分块逐字节一致、多连接断网/暂停/
+  忽略 Range 200 拒绝及临时缓存零残留）；Windows 主机测试桩给 `_lseeki64`+`pwrite/pread` 加了互斥锁
+  （POSIX 真 `pwrite/pread` 无文件偏移竞态，仅主机测试需要串行化）。页面测试全过；musl 与 FreeBSD
+  `-Oz -Wall -Werror` 交叉编译通过；解压+多连接代码 Thin LTO 链接约 182 KiB。
+
+## 0.17.1：压缩包边下边装扩展到 ZIP，修空目录残留与提示语排版（本地测试版，未推送）
+
+- **新增 `.zip` 支持**：「边下边装：单个压缩包」在 `.rar` 之外新增 `.zip`（同样 ≥64 MiB、与
+  `inst_after` 互斥、`stream_rar` 开关复用，持久化键不变）：
+  - 扫描走尾部 EOCD + 中央目录（支持 **ZIP64** EOCD/locator 与 `0x0001` extra、支持局部头
+    data descriptor bit 3 零尺寸占位），回读局部文件头按局部 `fn_len + extra_len` 精确定位
+    `data_off`（不受局部头比中央目录多出的 extra 字段影响）。
+  - **存储 ZIP（method 0）**：无固实概念、必为非固实连续存放 → 直接复用 Path A 偏移映射分片供数，
+    完成后保留 `.zip`。
+  - **Deflate ZIP（method 8）**：`zip_stream_run` 网络线程直接从 `data_off` 起发 HTTP Range
+    只拉 `[data_off, data_off + pack_size)` 这段压缩数据（遇到 40 MiB 等后续无关条目也不下载），
+    推入同一 16 MiB 环形缓冲；解压线程用内嵌 **miniz tinfl**（MIT，仅编译 `miniz_tinfl.c` 约 20 KB）
+    流式解压，并用自带表驱动 CRC32 与字节数双重复核（防 tinfl 边界静默截断），完成后改名为
+    `<压缩包同目录>/<pkg_name>` 保留并停止网络，ZIP 本体不保留。服务端若忽略 Range 返回 HTTP 200，
+    判定失败而非误读偏移。
+  - 自动退回普通 `.zip` 下载的情形：分卷 ZIP、加密（flag bit 0 / AES extra `0x9901` / method 99）、
+    无 `.pkg/.fpkg`、压缩方式非存储/Deflate（如 bzip2 m12、zstd 等）。7z 等格式因固实块与格式复杂度
+    不做，退回普通下载。
+- **修解压后空文件夹残留**：根因是队列按文件夹勾选时 `t->name` 带相对路径（如 `某文件夹/game.rar`），
+  下载在 `t->dir/某文件夹` 建了目录并产生 0 字节 `.part`，而 Path B 把解压出的 pkg 写到了根目录
+  `t->dir`，删掉 `.part` 后子目录变空壳。现改为把 Path B 输出目录设为压缩包本应所在的目录
+  （`final` 去掉文件名后的目录），并在完成/暂停/取消/`drop_partials` 时沿相对父目录链调用 `rmdir`
+  清理空目录（非空目录天然删不动，绝不会误删文件，也不删 `t->dir` 本身）；0 字节预建 `.part` 在
+  暂停/取消时一并清理。任务列表 `installed` 状态对解压保留 pkg 的情况改显「已保留解压出的安装包」。
+- **安装方式（测试）面板排版**：四项开关各自与对应提示语组成 `.opt-item`，提示语紧跟该项正下方，
+  不再四项挤在卡片底部；提示文案统一精简到一句话（≤45 字），保留互斥与省空间二次确认提示。
+- **顺带修复**：`rar_stream_run` 网络线程读取的 `s.pub` 字段此前未赋值（全 0），真实 `http_perform`
+  会拿到 NULL URL/headers（测试假网络未暴露）；现两条流式函数都在启动网络线程前完整 `s.pub = *req`。
+- **验证**：`tools/test-rarstream.c` 扩充至 87 项断言全部通过（新增 Python `zlib` 真实 deflate 各级别/
+  固定哈夫曼/纯哈夫曼/RLE 策略、bit 3 data descriptor + 5000B 局部 extra、ZIP64、>4 GiB 虚拟偏移、
+  AES/加密/bzip2 拒绝、3 字节碎块网络、CRC 篡改、暂停/取消/断网/begin 失败、忽略 Range、提前停网
+  与 >16 MiB 环形缓冲反压）；`tools/test-page.mjs` 全通过并新增「提示紧跟对应项」与「≤45 字」断言；
+  musl/linux/freebsd `-Oz -Wall -Werror` 与 `-flto=thin --gc-sections` 链接检查通过（RAR+ZIP 全套
+  解压供数链接后代码约 183 KB）。
+
+## 0.17.0：单个 .rar 内 PKG 边下边装（本地测试版，未推送）
+
+- **界面**：「安装方式（测试）」中在「边下边装：.pkg安装包」下方新增「边下边装：单个压缩包」
+  （默认不勾选，持久化 `settings.txt` 的 `stream_rar=0/1`，接口字段 `stream_rar`）。
+  与「下载完成后自动安装」（`inst_after`）互斥；与 `.pkg` 边下边装（`stream`）独立，可只开其中一个。
+- **范围**：单个非分卷、未加密的 `.rar`（≥ 64 MiB）内的第一个 `.pkg`/`.fpkg`；分卷、加密或
+  未找到安装包时记录日志并自动退回普通 `.rar` 下载。小于 64 MiB 或开 `inst_after` 时不介入。
+- **路径 A（存储模式 m0 未压缩）**：内嵌 pkg 字节在 RAR 内连续原样存放，直接用现有
+  `dl_segmented` 把 RAR 分片下到 `<name>.rar.part`；回环源通过 `inst_stream_begin_at` 的
+  `base_off` 把 pkg 坐标平移到 RAR 偏移，PS5 对包尾元数据的随机读取直接命中对应分片。
+  下载完成后 `.rar.part` 改名为 `<name>.rar` 保留在磁盘上，安装器继续读完内嵌 pkg。
+- **路径 B（压缩模式 m1–m5，或不支持 Range 的存储包）**：新起网络下载线程把 RAR 字节推进
+  16 MiB 有界环形缓冲（满则阻塞形成 TCP 反压），当前工作线程用内嵌 BSD-2-Clause libarchive
+  顺序流式解压目标 pkg 到 `<dir>/.pandl-rarpkg-<id>.part`，边写边 `inst_stream_mark`；
+  解压完整后改名为 `<包内 pkg 名>` 保留在磁盘上，RAR 本体不保留，剩余未下载的 RAR 尾部字节不再拉取。
+  - 限制：PS5 安装器初始需读尾部约 55 MiB 元数据，若压缩模式+网盘速度下尾块未能及时解压产出，
+    可能触发 BGFT 约 120 秒无数据超时（`0x80431068`）；本次真机测试重点观察。
+  - 压缩流不支持从条目中间断点续解：暂停后继续会从 RAR 字节 0 重新流式下载解压；取消会清理临时文件。
+  - 省空间分块（`trim`）暂不作用于 RAR 路径。若安装器在启动边下边装时拒绝，退回普通 `.rar` 下载。
+- **第三方库**：新增 `third_party/libarchive`（libarchive v3.7.9，BSD-2-Clause，20 个纯 C 源文件，
+  `la_config.h` 适配 musl/PS5），不用 UnRAR（其许可与 GPLv3 不兼容）。
 
 ## 0.16.3：安装提示精简与清掉已完成同步清除（本地构建，未推送）
 
@@ -581,3 +686,171 @@ baidu add: 勾选 1 项（目录 1 个），展开 6 个文件，目标 /data/ho
 - 产物名带版本号，Payload Manager 会显示成标题 `quark dl` + 版本 `v0.12.6`。
 - 历史版本的 ELF 不进仓库（`.gitignore` 已排除 `deliverables-stage*/`），需要时从 GitHub Actions
   对应 run 的 artifacts 重新下载。
+
+
+## 0.18.0：下线「边下边装：单个压缩包」+ 疏漏修复（本地测试版，未推送）
+
+- **下线「边下边装：单个压缩包」**（0.17.0 起的功能）：页面删除「边下边装：单个压缩包」复选框与提示；
+  `/api/settings` 不再接受或返回 `stream_rar`；`settings.txt` 不再读写 `stream_rar=`（旧配置里的
+  `stream_rar=1` 会被忽略）。`src/dl.c` 保留 `dl_rar_attempt`、`dl_segmented` 的 `map_*` 参数与
+  `rarstream.c` 的流式解压/扫描代码，由 `DL_STREAM_RAR_LEGACY 0` 开关控制（`dl_stream_rar_enabled()`
+  恒返回 0），日后恢复时改成 1 并恢复接口与页面入口即可；「下载完成后安装」压缩包流程继续使用
+  `rar_pick_pkg` / `zip_pick_pkg` / `rar_split_pick_pkg` / `rar_extract_local` / `zip_extract_local`
+  与 helper 解压。
+- **提示语**：「下载完成后自动安装」开启时的提示改为「已开启：.pkg 自动安装；压缩包解压需wfm-7zip-helper.elf」。
+- **疏漏修复**：
+  - 分卷成员被另一卷提交的密码/覆盖确认恢复时，`dl_attempt` 开头原本每次重试都会清零 `arc_split_resume`，
+    运行中的卷在重试睡眠后收到恢复会丢掉自动回队列标志而卡在暂停；改为只在 worker 暂停分支/完成/继续时清零。
+  - 运行中的分卷被标记等待密码（`arc_split_mark_need_pwd`）或被密码恢复（`dl_archive_secret`）时只置
+    `pause=1`，分片传输只认 `cancel` 不会停；两处都补置 `cancel=1`（worker 先走暂停分支，保留 `.part`），
+    且恢复运行中的卷时不再把 `cancel` 清零。
+  - `src/rarstream.c` 的 `la_extract_entry` 未使用参数 `entry` 在 `-Wall -Wextra -Werror` 下报错，补 `(void)entry;`。
+- `tools/test-page.mjs` 同步：删除 `streamRarOn`/`stream_rar` 断言，新增开关与提示已移除、开启提示含
+  `wfm-7zip-helper.elf` 的检查。
+- 版本号升至 0.18.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文档）。
+
+## 0.17.9：分卷压缩包下载前预检 + 密码输入前置（本地测试版，未推送）
+
+- **下载前头部预检**：`src/rarstream.c` 新增 `rar_split_pick_pkg()`，与 `rar_pick_pkg()` 共用窗口扫描，
+  但允许 RAR4/RAR5 主头带 VOLUME 标志、允许文件条目跨卷分片（`split=1` 不再当错误），并记录本卷
+  任一加密条目（新增 `rar_pkg_info.any_encrypted`）与加密头提示（RAR4 `MHD_PASSWORD` / RAR5 Crypt 头）。
+  `dl.c` 的 `dl_split_preflight()` 在分卷数量齐全后、开始下载前用 HTTP Range 读当前卷头：
+  - 发现加密头/加密条目且任务还没有密码 → 暂停并要求输入密码（不再先下整包）；
+  - 已有密码 → 记录日志后正常下载；普通卷记录本卷 pkg 头（名称/解压大小/压缩方法/跨卷分片）；
+  - 本卷未出现 pkg 头、非 RAR 分卷（`.7z.001`/`.zip.001`）或无 Range 时只记日志不阻塞。
+- **密码/覆盖确认整组共享**：`arc_split_mark_need_pwd()` 把一个分卷的“等待密码”同步到同组所有未完成
+  分卷（排队中的转暂停，运行中的置 pause 等 worker 落暂停）；`dl_archive_secret()` 收到密码或覆盖
+  确认后同步填充同组其它等待分卷并恢复排队（运行中的卷通过 `arc_split_resume` 在暂停分支自动回队列，
+  避免误落取消）。避免每个分卷各弹一次密码框。
+- **测试**：`tools/test-rarstream.c` 新增「分卷 RAR 下载前预检」7 项（RAR4/RAR5 分卷 pkg、加密条目、
+  加密头、官方 RAR5 加密文件名 fixture、跨卷分片在预检模式下不再拒绝）；样本由 `gen_rar_fixtures.py`
+  追加 `syn_volpkg_rar4/5.rar`、`syn_venc_rar4/5.rar`、`syn_vhdr_rar4.rar`。
+- 版本号升至 0.17.9（Makefile / `assets/index.html` `PAGE_V` / README / 本文档）。
+
+## 0.17.8：分卷压缩包走「完整下载 → helper 从首卷解压 → 删分卷 → 安装最大 pkg」（本地测试版，未推送）
+
+- **命名的分卷识别 `src/arcsplit.c/.h`**：三种分卷命名——`.partNN.rar`（编号 ≥1，可带前缀或无前缀
+  `part01.rar`）、旧式 `.rar + .rNN/.RNN`（`.rar` 为第 0 卷、`.r00` 起算）、`.NNN` 数字分卷
+  （要求去掉 `.NNN` 后 base 为常见压缩包扩展名，或队列中已有同组其它编号，避免把普通 `foo.001`
+  当压缩包）。非法样式（`part00`、`partxx`）不当作分卷或普通 `.rar` 首卷。
+- **队列齐全检查**：分卷成员在下载预检前先等 150 ms 让同批入队完成，收集同目录同组任务名，从首卷
+  到最大编号逐号核对；齐全后标记 `arc_split=1` 并走普通完整下载（多连接 + 断点续传，分卷不做本地
+  pkg 预检；预检遇到 RAR 主头声明分卷但队列不齐时兜底重判，缺卷暂停并提示缺少第几卷）。
+- **首卷 helper 解压与选举**：各分卷 worker 下载完成后登记 `arc_split_ready`；同组所有卷都就绪时
+  选举一个任务调用 `wfm-7zip-helper`（同一时间只允许一个解压）以首卷（`.part01.rar` / `base.rar` /
+  `.001`）为 source 解压到压缩包所在目录，密码输入 / 覆盖确认 / 空间不足 / 取消暂停沿用原流程；
+  分卷必须由 helper 解压，helper 不可用或失败时暂停提示「分卷压缩包需要 wfm-7zip-helper 解压」，
+  不误走内置解压。
+- **收尾**：解压成功后删除同组全部分卷文件，扫描目录找最大 `.pkg/.fpkg` 安装，并把同组其它已完成的
+  分卷任务从队列移除；其它解压产物保留。最大 pkg 安装后仍只删该 pkg。
+- 新增 `tools/test-arcsplit.c` 单测（命名解析、base 判定、组齐全/缺卷/跨组/带目录/旧式/7z/单卷）。
+- 版本号升至 0.17.8（Makefile / `assets/index.html` `PAGE_V` / README / 本文档）。
+
+## 0.17.7：自动查找 wfm-7zip-helper.elf 的安装位置（本地测试版，未推送）
+
+- **问题**：0.17.6 只有在 `/data/wfm/wfm-7zip-helper.elf` 存在时才会自动拉起 helper；真机
+  把 helper 放在其它安装目录（如 Payload Manager 的 `/data/pldmgr/payloads/local/`）时找不到
+  文件，只能手动启动 helper。
+- **修复**：`src/wfmhelper.c` 新增 `find_helper_elf()`：先按常见路径逐个核对有效 ELF
+  （`/data/wfm/`、`/data/pldmgr/payloads/{local,repo}/` 及其同名子目录、`/data/etaHEN/payloads/`、
+  `/data/ps5-payloads/`、`/data/payloads/`、`/data/ps5_autoloader/`、`/data/nexHEN/payloads|plugins/`、
+  `/data/GoldHEN/`、`/data/homebrew/`），再对上述 payload 根目录最多 2 层 / 200 目录、`/data`
+  最多 2 层 / 150 目录做受限扫描兜底。找到后仍走原有流程：原始 ELF 字节流发到
+  `127.0.0.1:9021`，`shutdown(SHUT_WR)` 后 100 ms 一次 PING/PONG 最多 5 秒。
+- **日志**：`wfm_helper_elf_found()` 返回实际选中的 ELF 路径；`dl.c` 在 helper 就绪时写启动
+  日志（自动启动显示路径，已在运行显示「已在运行」）；未找到时错误信息提示已查找
+  `/data/wfm`、`/data/pldmgr/payloads`、`/data/etaHEN/payloads` 等及建议放置位置。
+- 加密 ZIP/RAR 密码输入、覆盖确认、helper 优先/失败回退内置解压的流程不变；版本号升至 0.17.7。
+
+## 0.17.6：压缩包解压接入 wfm-7zip-helper + 加密包预检输入密码（本地测试版，未推送）
+
+- **helper 客户端 `src/wfmhelper.c/.h`**：与 `owendswang/wfm-7zip-helper` 的 `W7HP` 协议对齐（20 字节
+  大端帧头、`PING/PONG`、`EXTRACT` 固定头 + 密码 + 每项 source/dest 长度与字节 + overwrite TLV 扩展
+  `id=1,len=1`、`ACCEPTED/PROGRESS/CURRENT_FILE/PASSWORD_REQUIRED/DONE/ERROR`、`ACK_TASK`/`CANCEL`）。
+  Linux 主机测试用 `/tmp/wfm-7zip-helper.sock`，PS5 用 `/system_tmp/wfm-7zip-helper.sock`；socket 密码
+  请求缓冲发送后立即清零，任务里的密码只在内存中且终态/取消/清空时清零，不写 `downloads.txt` 与日志。
+- **自动启动**：`wfm_helper_ensure()` 先探测（PING/PONG）；未运行时把 `/data/wfm/wfm-7zip-helper.elf`
+  （校验 `\x7fELF`，≤128 MiB）原始字节流发送到 `127.0.0.1:9021`（无长度头，发完 `shutdown(SHUT_WR)`），
+  之后每 100 ms 探测一次最多 5 秒。socket 已连上但无有效 PONG 返回已有进程不重启，避免打断其它解压。
+  helper 不可用、启动失败、通信失败或报告不支持格式时回退内置 `zip_extract_local`/`rar_extract_local`；
+  预检判定必须由 helper 解压的包（加密、ZIP 非存储/Deflate、RAR 头/文件名加密）不静默回退。
+- **预检与密码**：ZIP/RAR 在预检读到 `info.encrypted`（含 ZIP AES、ZIP 局部头加密、RAR EX_CRYPT）且任务
+  还没密码时暂停并标记 `need_pwd`，页面任务卡出现密码输入框（`type=password`）；密码经
+  `POST /api/dl/archive_pwd`（表单体 `id`/`password`/`overwrite`）提交，任务自动重新排队：
+  未下载的重新预检后下载；已下载完压缩包的直接跳过下载重新解压（不重下整包）。密码错误时 helper 返回
+  `archive_bad_password`，任务再次暂停并要求重输。RAR 头/文件名校验失败（无法本地列条目）在提供密码后
+  交由 helper 解压，完成时递归扫描解压目录取最大 `.pkg/.fpkg`（跳过符号链接、限制深度）。
+- **覆盖确认**：helper 返回 `archive_overwrite_required` 时暂停并标记 `need_overwrite`，任务卡出现
+  「确认覆盖」按钮，确认后以 `overwrite=1` 重试；覆盖标记只在用户确认后置位，任务结束/取消/失败时清除，未确认时再次遇到同名文件仍会暂停等待确认。
+- **空间检查**：helper 路径下 ZIP 峰值累计包含加密/非常规压缩条目；RAR 仍以 `all_unp_size` 加最大
+  pkg 计。helper 返回 `archive_no_space` 时直接失败并提示空间不足。helper 解压进度不覆盖下载进度。
+- **页面**：任务卡在暂停且 `need_pwd`/`need_overwrite` 时显示输入框与按钮；2 秒轮询在输入框聚焦时
+  跳过任务列表重绘，密码草稿按任务 id 保留在页面内存，提交失败显示错误文本；提交成功后清除草稿。
+- **测试**：`tools/test-rarstream.c` 增加 12 项 wfmhelper 帧头/EXTRACT payload 纯函数测试（共 160 项）；
+  `tools/test-page.mjs` 增加密码输入框、URL 编码提交、密码不进入查询串、覆盖确认仅发 `overwrite=1`
+  等 9 项断言。musl `-Oz -Wall -Werror` 校验 `wfmhelper.c` 与 `dl.c` 通过。
+
+## 0.17.5：压缩包一律先完整下载再全量解压（本地测试版，未推送）
+
+勾选「下载完成后自动安装」后的 `.zip` / 非分卷 `.rar` 不再尝试边下载边解压，统一走：
+
+1. 下载前 Range 预检（只读 ZIP 中央目录 / RAR 头块）：选最大 `.pkg/.fpkg`；无 pkg 暂停提示；
+   加密 / 分卷 / 超 2048 MiB 字典 / ZIP 非存储或 Deflate 暂停；
+2. **一次性核对磁盘峰值**：剩余压缩包字节 + 全部解压产物总大小 + 32 MiB 余量。ZIP 按预检
+   条目表累计非目录/非加密/受支持条目大小；RAR 在 `rar_scan_acc` 新增 `total_unp` 累计所有
+   非目录、非加密条目并在 `rar_pkg_info.all_unp_size` 返回；不足时在开始下载前失败并写明需多少
+   MiB（不再下到一半才 ENOSPC）；
+3. 普通下载引擎完整落盘压缩包（多连接分片 + Range 断点续传，暂停/断网可继续），任务页进度
+   与速度就是普通下载的进度与速度；
+4. 下载完成后 worker 调 `dl_archive_after_finish` → 本地 `zip_extract_local` /
+   `rar_extract_local` 全量解压（保留相对目录、CRC 校验、临时文件原子改名）→ 删除原压缩包 →
+   安装最大 pkg；安装完成只删最大 pkg，其它小 pkg / 文件保留。
+
+删除 0.17.3–0.17.4 的 `extract_only + extract_all` 流式解压入口与进度线程；底层流式解压
+（独立开关「边下边装：单个压缩包」）继续保留不受影响。压缩包 200G 级时峰值约为
+「压缩包大小 + 全部解压产物」，需预留相应空间。
+
+## 0.17.4：修压缩包边下边解压「无响应」与 RAR 大字典（本地测试版，未推送）
+
+0.17.3 真机反馈：勾选「下载完成后自动安装」后 ZIP 下载看起来无响应（70 多秒进度/日志都不动），
+RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下：
+
+- **ZIP 进度不动**：0.17.3 的 `extract_only + extract_all` 流式路径不调用安装钩子，
+  `t->done` 全程停在 0，任务页像卡死；现在把 `net_done` 绑到任务进度（拉进环形缓冲的压缩字节
+  原子累加，任务页百分比/速度实时变化），并起进度日志线程每 10 秒写一条「边下载边解压
+  x/y MiB（z%）」；成功时 `done=total`，失败/回退时还原为原普通下载进度。
+- **单连接 CDN 限速**：1.5 GiB 压缩包单连接拉流要十几分钟。剩余空间够放
+  「解压出的 pkg + 临时压缩缓存（`.pandl-rseg-<id>.tmp`）」时改用 4/8 连接并行预取到临时文件、
+  按连续前缀顺序喂解压器，解压完成后立即删除缓存；空间不够自动退回单连接（峰值仍只有解压出的
+  pkg）。RAR 与 ZIP 流式解压共用这套逻辑。
+- **RAR5 大字典**：去掉 64 MiB 硬拒绝。内嵌 libarchive 的 RAR5 字典窗口上限从 64 MiB 放宽到
+  2048 MiB（`shift` 0..14），4096 MiB（`shift 15`）仍预检拒绝；`init_unpack` 改为只分配一个
+  窗口缓冲、过滤器缓冲按需分配，分配失败会明确报「内存不足」。预检、流式解压、本地解压和
+  界面提示统一为「超过解压上限 2048 MiB」。
+- 测试夹具补 128 MiB（可解）与 4 GiB（拒绝）字典 RAR5 用例；单测 148 项全过，页面测试全过。
+
+## 0.17.3：「下载完成后安装」压缩包接入（本地测试版，未推送）
+
+勾选「下载完成后自动安装」后，`.zip` / 单个非分卷 `.rar` 任务不再按普通文件下完就结束，
+而是走「先查包内 pkg → 优先边下边解压 → 失败退先下载再解压 → 安装最大 pkg」：
+
+- **预检（Range）**：`zip_pick_pkg` / `rar_pick_pkg` 读完整 ZIP 中央目录或顺序扫完 RAR 头块，
+  取出解压后字节数最大的 `.pkg/.fpkg` 并记录其包内安全相对路径 `pkg_rel`。没有 pkg 返回提示
+  「压缩包内无pkg文件」并将任务置为暂停；加密、分卷、ZIP 非存储/非 Deflate、RAR5 字典位移 > 9
+  （libarchive 窗口上限 64 MiB）直接标注不支持并暂停，避免先下载整包再在解压器里报错。
+  ZIP 同时返回全部条目的安全相对路径与数据区间（`zip_arc_entry` 表，超过 4096 条拒绝），
+  条目名经 `sanitize_rel_path` 清洗：拒绝 `..`、绝对路径、盘符、控制字符，路径穿越条目忽略。
+- **优先边下载边解压（全量解压）**：`rar_stream_run` / `zip_stream_run` 在 `extract_only +
+  extract_all` 下不调用安装钩子、不上报流式进度，单连接顺序解出压缩包内**全部文件**并保留
+  包内相对目录结构：其它小 pkg 与普通文件一并落盘，目标最大 pkg 用同目录临时
+  `.pandl-rarpkg-<id>.part` 写入、校验大小/CRC 后改名；单个非目标条目损坏/不支持只跳过，
+  不阻断安装目标。解完由 worker 调本地安装，原压缩包从未落盘。单目标流式模式（原
+  「边下边装：单个压缩包」）行为保持不变。
+- **回退先下载再解压**：预检或流式解压不可用时，普通下载完成后由 `dl_archive_after_finish`
+  调用 `zip_extract_local` / `rar_extract_local` 全量解压到压缩包同目录（保留相对目录、
+  ftruncate 预分配、CRC32 校验、目标临时文件原子改名），成功后删除原压缩包、清理空父目录，
+  再安装最大 pkg。`out_name` 返回目标最大 pkg 在输出目录下的相对路径（可含子目录）。
+- **安装完成后只删最大 pkg**：压缩包解压任务的安装监视线程在 PS5 拉取完成（供数结束）后，
+  不依赖「省空间」开关也会删除已安装的最大 pkg；其它小 pkg 与其它类型解压文件保持原样。
+- **RAR 条目按目标相对路径匹配**：`rar_stream_run` / `rar_extract_local` 解压全部条目时按
+  `pkg_rel` 区分最大 pkg 与其它文件；`zip_stream_run` 按预检条目表从文件头顺序拉取并落盘。

@@ -57,6 +57,11 @@
   .row.opt-row .k { cursor: pointer; }
   .row.opt-row input[type=checkbox] { width: 28px; height: 28px; min-width: 28px; }
   .row.opt-row input[type=checkbox]:disabled { opacity: .4; cursor: default; }
+  /* 每个开关与自己的说明包成一个 .opt-item，提示语紧跟在对应行正下方 */
+  .opt-item { border-bottom: 1px dashed #232a33; padding-bottom: 4px; }
+  .opt-item:last-child { border-bottom: 0; }
+  .opt-item .row.opt-row { border-bottom: 0; padding-bottom: 6px; }
+  .opt-item .opt-note { margin: 0 0 4px 0; padding: 0 10px; font-size: 12.5px; line-height: 1.55; }
   @media (pointer: coarse), (max-width: 640px) {
     .row.opt-row { padding: 16px 12px; }
     .row.opt-row input[type=checkbox] { width: 36px; height: 36px; min-width: 36px; }
@@ -197,23 +202,29 @@
         <div class="row"><span class="k">已运行</span><span class="v" id="uptime">—</span></div>
       </div>
 
-      <div class="card">
+      <div class="card" id="instOptCard">
         <h2>安装方式（测试）</h2>
-        <label class="row opt-row" for="instAfterOn">
-          <span class="k">下载完成后自动安装</span>
-          <span class="v"><input type="checkbox" id="instAfterOn"></span>
-        </label>
-        <label class="row opt-row" for="streamOn">
-          <span class="k">边下边装：.pkg安装包</span>
-          <span class="v"><input type="checkbox" id="streamOn"></span>
-        </label>
-        <label class="row opt-row" for="trimOn">
-          <span class="k">省空间：原文件不保留</span>
-          <span class="v"><input type="checkbox" id="trimOn"></span>
-        </label>
-        <p class="note" id="instAfterState">正在读取设置…</p>
-        <p class="note" id="streamState">正在读取设置…</p>
-        <p class="note" id="trimState">正在读取设置…</p>
+        <div class="opt-item">
+          <label class="row opt-row" for="instAfterOn">
+            <span class="k">下载完成后自动安装</span>
+            <span class="v"><input type="checkbox" id="instAfterOn"></span>
+          </label>
+          <p class="note opt-note" id="instAfterState">正在读取设置…</p>
+        </div>
+        <div class="opt-item">
+          <label class="row opt-row" for="streamOn">
+            <span class="k">边下边装：.pkg安装包</span>
+            <span class="v"><input type="checkbox" id="streamOn"></span>
+          </label>
+          <p class="note opt-note" id="streamState">正在读取设置…</p>
+        </div>
+        <div class="opt-item">
+          <label class="row opt-row" for="trimOn">
+            <span class="k">省空间：原文件不保留</span>
+            <span class="v"><input type="checkbox" id="trimOn"></span>
+          </label>
+          <p class="note opt-note" id="trimState">正在读取设置…</p>
+        </div>
       </div>
 
       <div class="card">
@@ -506,7 +517,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.16.3';
+  var PAGE_V = '0.18.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -643,6 +654,12 @@
     });
   }
 
+  /* 0.17.6 压缩包密码/覆盖确认：密码输入框随 2 秒轮询重建列表会被清空，所以
+   * 草稿按任务号保存在内存里；输入框聚焦期间跳过任务列表重绘，避免打断输入。 */
+  var pwdDraft = {};
+  var pwdErr = {};
+  var pwdEditing = false;
+
   function taskNode(t) {
     var box = document.createElement('div');
     box.className = 'task';
@@ -669,7 +686,9 @@
      * "0 / 285.8 MB", which reads like a download that failed at byte zero. */
     if (t.state === 'missing') line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') + '文件已不在了';
     if (t.state === 'installed') {
-      line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') + '已完成安装，安装包未保留';
+      /* 具体保留了哪个文件（原压缩包 / 解压出的 pkg / 已自动转本地安装）由 t.err 说明 */
+      line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') +
+        (t.err ? '已完成安装' : '已完成安装，安装包未保留');
     }
     if (t.state === 'running') {
       var sp = fmtSpeed(t.speed);
@@ -730,6 +749,79 @@
         json('POST', '/api/dl/retry?id=' + t.id, '', function () { pollQueue(); });
       };
       box.appendChild(again);
+    }
+
+    /* 0.17.6 压缩包（下载完成后安装）：加密包在预检/解压时要求输入密码，
+     * 解压目录已有同名文件时要求确认覆盖。提交后任务自动重新排队继续。 */
+    if (t.state === 'paused' && (t.need_pwd || t.need_overwrite)) {
+      var arow = document.createElement('div');
+      arow.className = 'toolbar';
+      arow.style.marginTop = '8px';
+      arow.style.flexWrap = 'wrap';
+      if (t.need_pwd) {
+        var pin = document.createElement('input');
+        pin.type = 'password';
+        pin.className = 'pwd';
+        pin.placeholder = '压缩包密码';
+        pin.autocomplete = 'off';
+        pin.style.width = '150px';
+        pin.value = pwdDraft[t.id] || '';
+        pin.oninput = function () {
+          pwdDraft[t.id] = pin.value;
+          delete pwdErr[t.id];
+        };
+        pin.onfocus = function () { pwdEditing = true; };
+        pin.onblur = function () { pwdEditing = false; };
+        arow.appendChild(pin);
+        var pbtn = document.createElement('button');
+        pbtn.className = 'small';
+        pbtn.textContent = '提交密码';
+        pbtn.onclick = function () {
+          var val = pwdDraft[t.id] || '';
+          if (!val) {
+            pwdErr[t.id] = '请输入压缩包密码';
+            pollQueue();
+            return;
+          }
+          pbtn.disabled = true;
+          pwdEditing = false;
+          json('POST', '/api/dl/archive_pwd',
+            'id=' + t.id + '&password=' + encodeURIComponent(val),
+            function (err) {
+              if (err) {
+                pwdErr[t.id] = err.message || '提交失败';
+                pollQueue();
+                return;
+              }
+              delete pwdDraft[t.id];
+              delete pwdErr[t.id];
+              pollQueue();
+            });
+        };
+        arow.appendChild(pbtn);
+      }
+      if (t.need_overwrite) {
+        var obtn = document.createElement('button');
+        obtn.className = 'small danger';
+        obtn.textContent = '确认覆盖';
+        obtn.onclick = function () {
+          obtn.disabled = true;
+          json('POST', '/api/dl/archive_pwd', 'id=' + t.id + '&overwrite=1',
+            function (err) {
+              if (err) { pwdErr[t.id] = err.message || '提交失败'; }
+              pollQueue();
+            });
+        };
+        arow.appendChild(obtn);
+      }
+      if (pwdErr[t.id]) {
+        var perr = document.createElement('span');
+        perr.className = 'muted';
+        perr.style.color = '#f87171';
+        perr.textContent = pwdErr[t.id];
+        arow.appendChild(perr);
+      }
+      box.appendChild(arow);
     }
 
     /* 0.14.0 安装调用测试：只对已完成的 .pkg / .fpkg 出现。 */
@@ -1081,6 +1173,10 @@
         }
         trimNote(trimOn);
       }
+      if (pwdEditing && document.activeElement &&
+          document.activeElement.tagName === 'INPUT') {
+        return;
+      }
       var all = data.tasks || [];
       lastTasks = all;
       var drive = [], link = [], baidu = [], running = 0;
@@ -1268,12 +1364,12 @@
 
   function instAfterNote(on, streamBlocked) {
     if (streamBlocked) {
-      text('instAfterState', '当前不可选：已勾选「边下边装：.pkg安装包」。取消勾选边下边装后即可开启。');
+      text('instAfterState', '当前不可选：与边下边装互斥');
       return;
     }
     text('instAfterState', on
-      ? '已开启：.pkg/.fpkg 下载完成后自动安装，「边下边装」不可选；若同时开启省空间，原安装包在安装数据拉取完成后删除。'
-      : '未开启：下载完成后不自动安装（边下边装开启时按边下边装执行，边下边装未能接管时仍在下载完成后装）。');
+      ? '已开启：.pkg 自动安装；压缩包解压需wfm-7zip-helper.elf'
+      : '关闭中：.pkg 与压缩包均不自动安装');
   }
   el('instAfterOn').onchange = function () {
     var on = el('instAfterOn').checked ? 1 : 0;
@@ -1289,12 +1385,12 @@
 
   function streamNote(on, instAfter) {
     if (instAfter) {
-      text('streamState', '边下边装当前不可选：已勾选「下载完成后自动安装」。取消勾选「下载完成后自动安装」即可恢复选择。');
+      text('streamState', '当前不可选：已开启下载后自动安装');
       return;
     }
     text('streamState', on
-      ? '已开启：.pkg/.fpkg 下载时边下边装（先下尾部再顺序下）；暂停只停网盘下载可继续装，取消会终止并清理。「下载完成后自动安装」不可选。'
-      : '已关闭：不边下边装。');
+      ? '已开启：.pkg 边下边装，暂停后可继续'
+      : '关闭中：.pkg 下载完再处理');
   }
   el('streamOn').onchange = function () {
     var on = el('streamOn').checked ? 1 : 0;
@@ -1314,8 +1410,8 @@
    * 选并提示，6 秒内再勾一次才发设置；超时或取消勾选直接生效不确认。 */
   function trimNote(on) {
     text('trimState', on
-      ? '已开启：边下边装的原包不保留（PS5 读完的分块即删）；「下载后再装」的安装包在 PS5 拉取完成后也会删除原文件。'
-      : '已关闭：下载的安装包会保留在磁盘上。');
+      ? '已开启：安装数据读完后删除原 .pkg'
+      : '关闭中：安装包原文件保留');
   }
   el('trimOn').onchange = function () {
     var on = el('trimOn').checked ? 1 : 0;
@@ -1326,7 +1422,7 @@
         var stamp = now;
         trimArmed = now;
         el('trimOn').checked = false;
-        text('trimState', '确认开启省空间？开启后安装包原文件会被删除（含下载后再装的包），确认无误请在 6 秒内再勾选一次。');
+        text('trimState', '确认删除原安装包？6 秒内再勾选一次生效');
         trimArmTimer = setTimeout(function () {
           if (trimArmed !== stamp) return;
           trimArmed = 0;

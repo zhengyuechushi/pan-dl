@@ -199,6 +199,13 @@ int dl_set_stream_trim(int on);
 /* 下载完成后自动安装（0.16.0，默认关）：开启时边下边装不生效。 */
 int dl_inst_after_enabled(void);
 int dl_set_inst_after(int on);
+
+/* 边下边装：单个压缩包（0.17.0 起 .rar，0.17.1 起 .zip）：0.18.0 起功能下线，
+ * 页面开关、设置参数与 settings.txt 读写均已移除；dl_stream_rar_enabled() 恒返回
+ * 0，dl_set_stream_rar() 不再改变状态，相关实现保留备用（见 dl.c 的
+ * DL_STREAM_RAR_LEGACY）。 */
+int dl_stream_rar_enabled(void);
+int dl_set_stream_rar(int on);
 /* 回环源回读已释放的块时调用：按 Range 从网盘现取 [off, off+len) 放进 buf。
  * 成功返回 0、*got 为字节数；失败返回 -1，err 填原因。由 inst.c 在回环
  * 读线程里调用；取数参数（当前直链与请求头）由分片下载开始时快照保存。 */
@@ -206,6 +213,12 @@ int dl_trim_refetch(int task_id, long long off, long long len, void *buf,
                     long long *got, char *err, size_t cap);
 /* 省空间会话结束/被顶替时清掉下载层保存的取数参数（目录由 inst.c 清理）。 */
 void dl_trim_release(int task_id);
+
+/* 0.17.6 压缩包「下载完成后安装」：提交密码或确认覆盖后继续暂停的任务。
+ * 密码只保留在进程内存中（不落盘、不写日志，用后清零）；overwrite 为 1
+ * 表示用户已确认覆盖解压目录中的同名文件。返回 0，或 -1 且 err 填原因。 */
+int dl_archive_secret(int id, const char *password, int overwrite, char *err,
+                      size_t cap);
 
 /* Removes finished tasks from the list, restricted to `src` (DL_SRC_ALL drops
  * every source). Returns how many were dropped. */

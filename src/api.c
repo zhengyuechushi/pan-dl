@@ -881,6 +881,59 @@ api_dl_retry(struct MHD_Connection *conn, const char *method) {
   return send_json(conn, MHD_HTTP_OK, body);
 }
 
+/* 0.17.6：压缩包「下载完成后安装」需要密码或确认覆盖时，页面把密码放在
+ * POST 表单体里提交（id 可在查询串或表单体里）。密码只进内存任务状态，不
+ * 回显、不落盘、不写日志；长度上限 256 字节由 dl_archive_secret 校验。 */
+static enum MHD_Result
+api_dl_archive_pwd(struct MHD_Connection *conn, const char *method,
+                   const char *body, size_t size) {
+  const char *arg;
+  char idbuf[24];
+  char pwd[300];
+  char ow[16];
+  char err[220];
+  char safe[460];
+  char reply[700];
+  int id;
+  int overwrite = 0;
+  enum MHD_Result ret;
+
+  if(strcmp(method, MHD_HTTP_METHOD_POST)) {
+    return send_json(conn, MHD_HTTP_METHOD_NOT_ALLOWED,
+                     "{\"ok\":false,\"error\":\"use POST\"}");
+  }
+  idbuf[0] = 0;
+  arg = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "id");
+  if(arg && arg[0]) {
+    snprintf(idbuf, sizeof(idbuf), "%s", arg);
+  } else {
+    form_field(body, size, "id", idbuf, sizeof(idbuf));
+  }
+  id = atoi(idbuf);
+  if(id <= 0) {
+    return send_json(conn, MHD_HTTP_BAD_REQUEST,
+                     "{\"ok\":false,\"error\":\"缺少或无效的任务 id\"}");
+  }
+  pwd[0] = 0;
+  ow[0] = 0;
+  form_field(body, size, "password", pwd, sizeof(pwd));
+  form_field(body, size, "overwrite", ow, sizeof(ow));
+  arg = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "overwrite");
+  if((arg && !strcmp(arg, "1")) || (ow[0] && !strcmp(ow, "1"))) {
+    overwrite = 1;
+  }
+  err[0] = 0;
+  if(dl_archive_secret(id, pwd, overwrite, err, sizeof(err)) != 0) {
+    json_escape(safe, sizeof(safe), err[0] ? err : "无法提交");
+    snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":\"%s\"}", safe);
+    memset(pwd, 0, sizeof(pwd));
+    return send_json(conn, MHD_HTTP_BAD_REQUEST, reply);
+  }
+  memset(pwd, 0, sizeof(pwd));
+  ret = send_json(conn, MHD_HTTP_OK, "{\"ok\":true}");
+  return ret;
+}
+
 static enum MHD_Result
 api_dl_clear(struct MHD_Connection *conn, const char *method) {
   char body[120];
@@ -2450,6 +2503,10 @@ api_request(struct MHD_Connection *conn, const char *url, const char *method,
   }
   if(!strcmp(path, "/api/dl/retry")) {
     return api_dl_retry(conn, method);
+  }
+  if(!strcmp(path, "/api/dl/archive_pwd")) {
+    return is_post ? api_dl_archive_pwd(conn, method, body, size)
+                   : api_not_found(conn, path);
   }
   if(!strcmp(path, "/api/dl/clear")) {
     return api_dl_clear(conn, method);

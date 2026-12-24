@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 /* Runs the page's own script against a stub DOM and drives the queue button.
  *
  * Why this exists: "I selected a file, pressed 加入下载队列, nothing happened"
@@ -14,7 +15,7 @@
  *   node tools/test-page.mjs
  */
 
-import fs from 'node:fs';
+
 import vm from 'node:vm';
 
 const HTML_URL = new URL('../assets/index.html', import.meta.url);
@@ -1091,6 +1092,47 @@ pollInstallSettings();
 settingsState.stream = 0;
 pollInstallSettings();
 
+/* 0.18.0：「边下边装：单个压缩包」功能下线，安装方式面板只剩三项；
+ * 「下载完成后自动安装」的提示注明压缩包解压需 wfm-7zip-helper.elf。 */
+{
+  const htmlSrc = html;
+  const iPkgLabel = htmlSrc.indexOf('<span class="k">边下边装：.pkg安装包</span>');
+  const iTrimLabel = htmlSrc.indexOf('<span class="k">省空间：原文件不保留</span>');
+  check('“边下边装：单个压缩包”开关与提示已移除',
+        htmlSrc.indexOf('streamRarOn') < 0 &&
+        htmlSrc.indexOf('streamRarState') < 0 &&
+        htmlSrc.indexOf('边下边装：单个压缩包') < 0 &&
+        htmlSrc.indexOf('stream_rar') < 0 &&
+        iPkgLabel > 0 && iTrimLabel > iPkgLabel);
+
+  /* 每个提示语紧跟在对应开关下面、且在下一个开关之前，不再统一堆在卡片底部 */
+  const cardStart = htmlSrc.indexOf('id="instOptCard"');
+  const cardEnd = htmlSrc.indexOf('<h2>网络自检</h2>');
+  const cardHtml = cardStart >= 0 && cardEnd > cardStart ? htmlSrc.slice(cardStart, cardEnd) : '';
+  const ids = ['instAfterOn', 'instAfterState', 'streamOn', 'streamState',
+               'trimOn', 'trimState'];
+  const pos = ids.map((id) => cardHtml.indexOf(`id="${id}"`));
+  check('安装方式面板每项提示紧跟对应开关正下方',
+        cardHtml.length > 0 && pos.every((p, i) => p >= 0 && (i === 0 || p > pos[i - 1])) &&
+        cardHtml.indexOf('streamRar') < 0);
+}
+
+instAfterBox.checked = true;
+instAfterBox.onchange();
+check('开启下载完成后自动安装的提示注明解压需 wfm-7zip-helper.elf',
+      /wfm-7zip-helper\.elf/.test(nodeFor('instAfterState').textContent),
+      nodeFor('instAfterState').textContent);
+drain();
+check('开启后页面仍保持勾选且禁用边下边装',
+      instAfterBox.checked === true && streamBox.disabled === true);
+instAfterBox.checked = false;
+instAfterBox.onchange();
+drain();
+pollInstallSettings();
+check('关闭后提示恢复为不自动安装',
+      /不自动安装/.test(nodeFor('instAfterState').textContent),
+      nodeFor('instAfterState').textContent);
+
 requests.length = 0;
 trimBox.checked = true;
 trimBox.onchange();
@@ -1113,6 +1155,12 @@ trimBox.onchange();
 const trimOffReq = requests.find((r) => /(^|&)trim=0(&|$)/.test(r.body || ''));
 check('取消勾选省空间无需二次确认直接发 trim=0', !!trimOffReq);
 drain();
+
+check('安装方式各开关提示语简短（≤ 45 字）',
+      ['instAfterState', 'streamState', 'trimState']
+        .every((id) => nodeFor(id).textContent.length > 0 && nodeFor(id).textContent.length <= 45),
+      ['instAfterState', 'streamState', 'trimState']
+        .map((id) => nodeFor(id).textContent).join(' | '));
 
 const tBefore = timers.length;
 trimBox.checked = true;
@@ -1216,6 +1264,68 @@ instStatusAnswer = { ok: true, state: 'idle' };
 runPollTick();
 
 route = prevInstRoute;
+
+console.log('\n压缩包密码与覆盖确认（0.17.6）');
+{
+  const pwdTasks = [
+    { id: 41, state: 'paused', done: 0, total: 10, attempts: 1, name: '加密.zip', dir: '/d', exists: null, need_pwd: true, need_overwrite: false, err: '压缩包已加密，请输入密码' },
+    { id: 42, state: 'paused', done: 10, total: 10, attempts: 1, name: '覆盖.rar', dir: '/d', exists: null, need_pwd: false, need_overwrite: true, err: '解压目录已有同名文件，请确认覆盖后重试' },
+  ];
+  route = (method, url, body) => {
+    const path = url.split('?')[0];
+    if (path === '/api/dl/list') {
+      return { status: 200, text: JSON.stringify({ ok: true, limit_drive: 2, limit_link: 2, tasks: pwdTasks }) };
+    }
+    if (path === '/api/dl/archive_pwd') {
+      return { status: 200, text: JSON.stringify({ ok: true }) };
+    }
+    return { status: 200, text: '{}' };
+  };
+  nodeFor('clear').onclick();
+  drain();
+  const taskName = (c) => {
+    const top = c.children.find((k) => k.className === 'top');
+    const nm = top ? top.children.find((k) => k.className === 'name') : null;
+    return nm ? nm.textContent : '';
+  };
+  const findTask = (fname) => nodeFor('tasks').children.find((c) =>
+    c.className === 'task' && taskName(c) === fname);
+  const tEnc = findTask('加密.zip');
+  const tOvr = findTask('覆盖.rar');
+  check('加密任务与覆盖任务都渲染出来', !!tEnc && !!tOvr);
+  const encBtns = tEnc ? tEnc.getElementsByTagName('BUTTON') : [];
+  const encInp = tEnc ? tEnc.getElementsByTagName('INPUT').find((i) => i.type === 'password') : null;
+  check('加密暂停任务有密码输入框', !!encInp && encInp.type === 'password');
+  const pBtn = encBtns.find((b) => b.textContent === '提交密码');
+  check('加密暂停任务有「提交密码」按钮', !!pBtn);
+  const ovrBtn = tOvr ? tOvr.getElementsByTagName('BUTTON').find((b) => b.textContent === '确认覆盖') : null;
+  check('覆盖暂停任务有「确认覆盖」按钮', !!ovrBtn);
+  check('普通暂停任务不出现密码/覆盖按钮', !encBtns.some((b) => b.textContent === '确认覆盖'));
+
+  requests.length = 0;
+  if(encInp) {
+    encInp.value = 'pa ss&=';
+    if(encInp.oninput) encInp.oninput();
+  }
+  if(pBtn) pBtn.onclick();
+  const pReq = requests.find((r) => r.url.split('?')[0] === '/api/dl/archive_pwd');
+  check('提交密码 POST 到 /api/dl/archive_pwd', !!pReq && pReq.method === 'POST' &&
+        pReq.url === '/api/dl/archive_pwd', pReq && pReq.url);
+  check('密码放在表单体并 URL 编码', !!pReq && /(^|&)id=41(&|$)/.test(pReq.body || '') &&
+        /(^|&)password=pa%20ss%26%3D(&|$)/.test(pReq.body || ''),
+        pReq && pReq.body);
+  check('密码不出现在 URL 查询串', !!pReq && pReq.url.indexOf('password') < 0);
+  drain();
+
+  requests.length = 0;
+  if(ovrBtn) ovrBtn.onclick();
+  const oReq = requests.find((r) => r.url.split('?')[0] === '/api/dl/archive_pwd');
+  check('确认覆盖只发 overwrite=1 不带密码', !!oReq &&
+        /(^|&)id=42(&|$)/.test(oReq.body || '') &&
+        /(^|&)overwrite=1(&|$)/.test(oReq.body || '') &&
+        !/password=/.test(oReq.body || ''), oReq && oReq.body);
+  drain();
+}
 
 console.log('');
 if (failures) {

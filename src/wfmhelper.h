@@ -1,0 +1,78 @@
+#pragma once
+
+#include <stddef.h>
+
+/* wfm-7zip-helper 本地 Unix socket 客户端（0.17.6）。
+ *
+ * Pan-DL 不链接、不捆绑 helper，只通过 /system_tmp/wfm-7zip-helper.sock
+ * （Linux 主机测试为 /tmp/wfm-7zip-helper.sock）调用用户另行安装的
+ * wfm-7zip-helper.elf。协议为 20 字节大端帧头 "W7HP"：
+ *   +0  4  magic
+ *   +4  2  message type
+ *   +6  2  flags（固定 0）
+ *   +8  4  payload size
+ *   +12 8  request / job id
+ * 解析/发送细节与 CPP/7zip/Bundles/WfmHelper 的 WfmProtocol/WfmMain 实现对齐。
+ *
+ * 密码只存在于内存中的 EXTRACT 请求与任务结构，不落盘、不写日志；发送后
+ * 请求缓冲会被清零。 */
+
+#define WFM_HLP_OK 0
+#define WFM_HLP_PWD_REQUIRED 1
+#define WFM_HLP_BAD_PWD 2
+#define WFM_HLP_CANCELED 3
+#define WFM_HLP_ERROR 4
+#define WFM_HLP_IO 5
+
+typedef struct {
+  void (*progress)(void *ctx, unsigned long long done,
+                   unsigned long long total);
+  int (*cancel)(void *ctx);
+  void *ctx;
+} wfm_extract_cb;
+
+/* 探测 helper 是否可用：0 可用（PING/PONG 正常），-1 未运行，-2 连上了但
+ * 没有有效 PONG（此时不应重启 helper，避免打断已有解压任务）。 */
+int wfm_helper_probe(void);
+
+/* 确保 helper 可用：已经在运行直接返回 0；未运行时自动查找
+ * wfm-7zip-helper.elf（/data/wfm/、Payload Manager、etaHEN、nexHEN、
+ * ps5-payloads、autoloader 等常见目录），把找到的 ELF 原始字节流发送到
+ * 127.0.0.1:9021（ELF loader，无长度头，发送完 shutdown(SHUT_WR)），再最多等
+ * 5 秒 PING 就绪。已连上但无 PONG 时直接失败，绝不替换现有进程。返回 0 就绪，
+ * -1 失败，err 填可读原因（调用方据此回退内置解压）。 */
+int wfm_helper_ensure(char *err, size_t cap);
+
+/* 最近一次 wfm_helper_ensure 自动启动时实际选中的 helper ELF 路径；
+ * 已在运行或未找到时为空串。仅用于日志，不参与协议。 */
+const char *wfm_helper_elf_found(void);
+
+/* 向 helper 发起一次 EXTRACT：source 为压缩包绝对路径，dest_dir 为解压目录
+ * （保留包内相对目录结构）。password 可为 NULL/空串；overwrite 为覆盖批准。
+ * 返回 WFM_HLP_*；失败时 code（<=63 字节错误码）/ message 填 helper 原文或
+ * 本地协议错误说明。job_id 必须唯一。 */
+int wfm_helper_extract(const char *source, const char *dest_dir,
+                       unsigned long long job_id, const char *password,
+                       int overwrite, const wfm_extract_cb *cb,
+                       char *code, size_t code_cap, char *message,
+                       size_t msg_cap);
+
+/* 供主机单元测试核对线协议的纯函数（不依赖 socket）。 */
+#define WFM_FRAME_HEADER_SIZE 20u
+#define WFM_HELPER_MAX_PAYLOAD (1024u * 1024u)
+#define WFM_HELPER_MAX_PATH (256u * 1024u)
+#define WFM_HELPER_MAX_PASSWORD (256u * 1024u)
+
+void wfm_frame_encode_header(unsigned char *out, unsigned short type,
+                             unsigned int payload_size,
+                             unsigned long long request_id);
+int wfm_frame_decode_header(const unsigned char *in, unsigned short *type,
+                            unsigned int *payload_size,
+                            unsigned long long *request_id);
+/* 构造 EXTRACT payload（大端）：保留(0)/密码长/条目数/保留(0) + 密码 +
+ * source 长/dest 长/source/dest + TLV(id=1,len=1,overwrite)。返回 malloc
+ * 缓冲，调用方发送后应先清零再 free；失败返回 NULL。 */
+unsigned char *wfm_build_extract_payload(const char *source,
+                                         const char *dest_dir,
+                                         const char *password, int overwrite,
+                                         unsigned int *out_size);
