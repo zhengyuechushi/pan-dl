@@ -644,6 +644,10 @@ jobs:
                  "el('streamOpt').style.opacity" in page and \
                  "el('instAfterOpt').style.opacity" in page, \
               'install mode row layout or dim state is missing'
+          assert 'id="helperNote"' in page and \
+                 '压缩包解压依赖wfm-7zip-helper.elf！' in page and \
+                 '.helper-note {' in page, \
+              'wfm-7zip-helper.elf dependency note is missing'
           assert 'if(store_direct) {' in dl and 'if(store_stream) {' in dl, \
               'store-mode preflight branches are missing'
           assert 'dl_store_direct_install' in dl and \

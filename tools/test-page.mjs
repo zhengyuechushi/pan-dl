@@ -1187,6 +1187,12 @@ pollInstallSettings();
         cardHtml.indexOf('id="streamOpt"') < cardHtml.indexOf('id="instAfterOpt"') &&
         cardHtml.indexOf('id="instAfterOn"') < rowEnd &&
         rowEnd < cardHtml.indexOf('id="instModeState"'));
+  /* 0.22.0：卡片底部一行黄色小字——压缩包解压依赖 wfm-7zip-helper.elf */
+  check('安装方式卡片底部黄色小字提示压缩包解压依赖 wfm-7zip-helper.elf',
+        cardHtml.indexOf('id="helperNote"') > cardHtml.indexOf('id="trimState"') &&
+        /id="helperNote">压缩包解压依赖wfm-7zip-helper\.elf！</.test(cardHtml) &&
+        /\.helper-note\s*\{[^}]*color:\s*#fbbf24/.test(htmlSrc),
+        cardHtml.slice(cardHtml.indexOf('helperNote') - 24, cardHtml.indexOf('helperNote') + 50));
   /* 省空间整行放在一个可隐藏的容器里（0.22.0） */
   check('省空间开关带可隐藏容器且默认 display:none',
         /id="trimItem"[^>]*style="display:none"/.test(cardHtml) &&

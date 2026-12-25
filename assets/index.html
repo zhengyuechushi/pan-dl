@@ -72,6 +72,8 @@
   }
   .inst-mode-opt:hover { background: #1f2630; }
   .inst-mode-opt input[type=checkbox] { width: 24px; height: 24px; min-width: 24px; }
+  /* 0.22.0：安装方式卡片底部黄色小字——压缩包解压依赖 wfm-7zip-helper.elf */
+  .helper-note { margin: 8px 0 0; padding: 0 10px; font-size: 12px; line-height: 1.55; color: #fbbf24; }
   @media (pointer: coarse), (max-width: 640px) {
     .inst-mode-opt input[type=checkbox] { width: 32px; height: 32px; min-width: 32px; }
   }
@@ -237,6 +239,7 @@
           </label>
           <p class="note opt-note" id="trimState">正在读取设置…</p>
         </div>
+        <p class="note helper-note" id="helperNote">压缩包解压依赖wfm-7zip-helper.elf！</p>
       </div>
 
       <!-- 0.19.0 待机保持：自动 = 有任务/安装时请求主机保持在待机准备态。 -->
