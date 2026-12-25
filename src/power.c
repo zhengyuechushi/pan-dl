@@ -129,6 +129,7 @@ power_thread(void *arg) {
     int safe = 0;
     int unsafe = 0;
     int pin;
+    int tick;
     int mode;
     int want_keep;
 
@@ -170,39 +171,60 @@ power_thread(void *arg) {
     mode = dl_standby_mode();
     inst = inst_active();
     dl_power_running(&safe, &unsafe);
-    /* 永不休眠（2）没有任务也保活；自动（1）只在任务/安装进行时保活。 */
+    /* 0.22.3：自动/永不休眠不再一律用 PowerTick 把主机钉在 1000。
+     *   - 只有安全盘任务或安装：不阻止系统自动待机，由系统计时器把 1000 送进
+     *     500，我们随后用 RequestToKeepMainOnStandby 把主机保持在 500（息屏、
+     *     低功耗，下载/解压/安装继续）；任务结束停止续期，约 10 秒后落 300。
+     *   - 存在 USB 等非安全盘的 RUNNING 任务：仍每 30 秒 PowerTick 保持 1000，
+     *     因为进入 500 后守卫会先暂停 USB 任务，它没法在 500 下继续下载。
+     *   - 关闭（0）：沿用旧行为（有任务/安装就 PowerTick），但不请求保持，手动/
+     *     自动待机后按系统默认落 300。
+     * 永不休眠（2）没有任务也算 pin：自动待机到 500 后一直保持不落 300。 */
     pin = inst || safe > 0 || unsafe > 0 || mode == 2;
+    tick = pin && (unsafe > 0 || mode == 0);
     if(pin) {
       if(!pinned) {
         if(mode == 2 && !inst && safe == 0 && unsafe == 0) {
-          boot_trace("待机保活：永不休眠，开始阻止自动待机");
+          boot_trace("待机保活：永不休眠，允许系统自动待机并在 500 保持主机在线");
+        } else if(tick) {
+          boot_trace("待机保活：USB 任务/关闭模式进行中（任务 安全盘=%d 非安全盘=%d，"
+                     "安装=%d），PowerTick 保持 1000", safe, unsafe, inst);
         } else {
-          boot_trace("待机保活：传输/安装进行中（任务 安全盘=%d 非安全盘=%d，安装=%d），"
-                     "开始阻止自动待机", safe, unsafe, inst);
+          boot_trace("待机保活：安全盘任务/安装进行中（安全盘=%d 非安全盘=%d，"
+                     "安装=%d），不阻止自动待机，到 500 后保持在线",
+                     safe, unsafe, inst);
         }
-        last_tick = 0;
       }
+    } else if(pinned) {
+      boot_trace("待机保活：没有进行中的任务/安装，停止保活");
+    }
+    pinned = pin;
+
+    if(tick) {
       if(last_tick == 0 || mono - last_tick >= POWER_TICK_MS) {
+        if(last_tick == 0) {
+          boot_trace("待机保活：PowerTick 开始（保持 1000）");
+        }
         tick_call();
         last_tick = mono;
       }
     } else {
-      if(pinned) {
-        boot_trace("待机保活：没有进行中的任务/安装，停止 PowerTick");
+      if(last_tick != 0 && pin) {
+        boot_trace("待机保活：PowerTick 停止（改为允许自动待机到 500）");
       }
       last_tick = 0;
     }
-    pinned = pin;
 
     if(inst != inst_prev) {
       boot_trace("待机保活：安装保活 %s", inst ? "开始（保活到安装拉取结束）" : "结束");
       inst_prev = inst;
     }
 
-    /* 自动模式：安全盘/非安全盘上有 RUNNING 任务就续请求（非安全盘会被守卫
+    /* 自动（1）：安全盘/非安全盘上有 RUNNING 任务就续请求（非安全盘会被守卫
      * 在 1 秒内暂停，暂停落地后 unsafe 归零才停止续请求，这样暂停过程中不会
-     * 掉进深度睡眠）；安装进行中则无论文件在哪个盘都保活到装完。永不休眠
-     * 不依赖任务，一直续请求。 */
+     * 掉进深度睡眠）；安装进行中则无论文件在哪个盘都保活到装完。永不休眠（2）
+     * 不依赖任务，一直续请求。请求在 1000 时就已开始续，系统自动待机进入 500
+     * 的瞬间就能接住。关闭（0）不请求保持。 */
     want_keep = g_keep_supported != 0 &&
                 (mode == 2 ||
                  (mode == 1 && (safe > 0 || unsafe > 0 || inst)));

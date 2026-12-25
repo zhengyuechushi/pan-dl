@@ -1,13 +1,17 @@
 #pragma once
 
-/* 0.19.0 待机保持（参照 ps5-baidupan 真机验证过的三个系统调用）。
+/* 0.19.0 待机保持（参照 ps5-baidupan 真机验证过的三个系统调用；0.22.3 起
+ * 自动/永不休眠不再用 PowerTick 把主机钉在 1000，见下）。
  *
- * 按键待机后系统先进 MAIN_ON_STANDBY（500），约 10 秒后进入深度睡眠（300，
- * 断网、进程冻结）。sceSystemStateMgrRequestToKeepMainOnStandby(name) 请求
- * 保持在 500，请求会自己过期，需要每 5 秒用两个名字轮流续；任务结束不再续，
- * 主机照常睡。sceSystemServicePowerTick() 重置自动待机计时，传输期间每 30 秒
- * 调一次（不影响手动按电源键）。sceSystemStateMgrGetCurrentState() 读电源状态
- * （13.60 实测状态在返回值里，仍传一个缓冲区兜底）。
+ * 按键待机或系统自动待机后先进入 MAIN_ON_STANDBY（500），约 10 秒后进入深度
+ * 睡眠（300，断网、进程冻结）。sceSystemStateMgrRequestToKeepMainOnStandby(name)
+ * 请求保持在 500，请求会自己过期，需要每 5 秒用两个名字轮流续；任务结束不再续，
+ * 主机照常睡。sceSystemServicePowerTick() 重置自动待机计时（使系统不进 500）：
+ * 0.22.3 起只在有 USB 等非安全盘 RUNNING 任务、或待机休眠模式为关闭且仍有任务/
+ * 安装时每 30 秒调一次；安全盘任务/安装与永不休眠不调，让系统计时器把 1000 送进
+ * 500，再由上面的保持请求把主机按在 500 继续任务（息屏、低功耗）。不阻止手动
+ * 按电源键。sceSystemStateMgrGetCurrentState() 读电源状态（13.60 实测状态在返回
+ * 值里，仍传一个缓冲区兜底）。
  *
  * 只用这三个接口；不要凭名字去试别的系统调用（ps5-baidupan 实测
  * ExtendShutdownTimer 返回成功但无效，还会让主机卡在深度睡眠只能断电）。 */

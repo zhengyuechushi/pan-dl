@@ -1415,8 +1415,9 @@ console.log('\n压缩包密码与覆盖确认（0.17.6）');
   drain();
 }
 
-/* 0.22.2：待机休眠模式下拉（1 自动 / 2 永不休眠 / 0 关闭，默认自动），以及电源状态行。 */
-console.log('\n待机休眠模式（0.22.2）');
+/* 0.22.2：待机休眠模式下拉（1 自动 / 2 永不休眠 / 0 关闭，默认自动），以及电源状态行；
+ * 0.22.3：自动/永不休眠允许系统自动待机到 500 后保持，提示语同步。 */
+console.log('\n待机休眠模式（0.22.3）');
 const standbySelHtml = html.match(/<select id="standbySel"[\s\S]*?<\/select>/);
 const standbySelText = standbySelHtml ? standbySelHtml[0] : '';
 check('状态页有待机卡片与三档下拉，标签为待机休眠模式，自动默认选中',
@@ -1455,6 +1456,10 @@ check('待机提示语简短（≤ 45 字）',
       nodeFor('standbyState').textContent.length > 0 &&
       nodeFor('standbyState').textContent.length <= 45,
       nodeFor('standbyState').textContent);
+check('自动提示语：安全盘自动待机后继续，USB 任务保持开机',
+      /安全盘任务自动待机后继续/.test(nodeFor('standbyState').textContent) &&
+      /USB 任务保持开机/.test(nodeFor('standbyState').textContent),
+      nodeFor('standbyState').textContent);
 check('电源状态行显示运行中',
       /电源运行中（1000）/.test(nodeFor('standbyInfo').textContent),
       nodeFor('standbyInfo').textContent);
@@ -1470,6 +1475,7 @@ drain();
 check('standby=2 回填永不休眠并提示保持已生效',
       nodeFor('standbySel').value === '2' &&
       /永不休眠/.test(nodeFor('standbyState').textContent) &&
+      /自动待机后仍保持在线/.test(nodeFor('standbyState').textContent) &&
       /保持已生效/.test(nodeFor('standbyInfo').textContent),
       nodeFor('standbySel').value + ' / ' + nodeFor('standbyState').textContent + ' / ' +
       nodeFor('standbyInfo').textContent);
@@ -1482,9 +1488,10 @@ standbyListAnswer = {
 requests.length = 0;
 nodeFor('clear').onclick();
 drain();
-check('待机准备态显示保持已生效且 USB 任务已暂停',
+check('待机准备态显示保持已生效，安全盘任务继续且 USB 任务已暂停',
       /待机准备（500）/.test(nodeFor('standbyInfo').textContent) &&
       /保持已生效/.test(nodeFor('standbyInfo').textContent) &&
+      /安全盘任务继续/.test(nodeFor('standbyInfo').textContent) &&
       /USB 任务已暂停/.test(nodeFor('standbyInfo').textContent),
       nodeFor('standbyInfo').textContent);
 

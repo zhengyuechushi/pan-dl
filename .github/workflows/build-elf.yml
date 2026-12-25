@@ -551,7 +551,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.22.2' in mk, 'version is not 0.22.2'
+          assert 'APP_VERSION := 0.22.3' in mk, 'version is not 0.22.3'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -592,6 +592,20 @@ jobs:
           assert '待机休眠模式' in page and '永不休眠' in page and \
                  '<option value="2">永不休眠</option>' in page, \
               'page has no never-sleep standby option'
+          # 0.22.3: 自动/永不休眠不再用 PowerTick 钉在 1000；仅 USB 任务或关闭模式
+          # 才 PowerTick。安全盘任务/安装交给系统计时器进 500，再续保持；
+          # 永不休眠允许自动待机到 500 后一直保持。
+          assert 'tick = pin && (unsafe > 0 || mode == 0);' in power, \
+              'auto/never-sleep still pins the console at 1000 with PowerTick'
+          assert '不阻止自动待机，到 500 后保持在线' in power and \
+                 '永不休眠，允许系统自动待机并在 500 保持主机在线' in power and \
+                 'USB 任务/关闭模式进行中' in power and \
+                 'PowerTick 停止（改为允许自动待机到 500）' in power, \
+              '0.22.3 standby policy logs are missing'
+          assert '安全盘任务自动待机后继续，USB 任务保持开机' in page and \
+                 '自动待机后仍保持在线' in page and \
+                 '安全盘任务继续，USB 任务已暂停' in page, \
+              'page does not explain the 0.22.3 standby policy'
           # 0.19.0: Payload Manager 把 helper 存成 wfm-7zip-helper-v26.06-1.elf，
           # 只认精确文件名会报「未找到」而实际文件就在 /data/pldmgr/payloads/local/wfm/。
           wfmhelper = io.open('src/wfmhelper.c', encoding='utf-8').read()
@@ -692,7 +706,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.22.2\'' in page, 'page version is not 0.22.2'
+          assert 'PAGE_V = \'0.22.3\'' in page, 'page version is not 0.22.3'
           print('ok')
           PY
 

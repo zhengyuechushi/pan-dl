@@ -242,7 +242,8 @@
         <p class="note helper-note" id="helperNote">压缩包解压依赖wfm-7zip-helper.elf！</p>
       </div>
 
-      <!-- 0.19.0 待机休眠模式：自动 = 有任务/安装时保持在线；永不休眠 = 始终保活。 -->
+      <!-- 0.19.0 待机休眠模式（0.22.3 起自动/永不休眠允许系统自动待机到 500 后保持）：
+           自动 = 安全盘任务/安装到点自动待机后继续（USB 任务保持开机）；永不休眠 = 始终在线。 -->
       <div class="card" id="standbyCard">
         <h2>待机</h2>
         <div class="opt-item">
@@ -569,7 +570,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.22.2';
+  var PAGE_V = '0.22.3';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1475,14 +1476,14 @@
     saveInstMode('stream', el('streamOn').checked ? 1 : 0);
   };
 
-  /* 待机休眠模式（0.22.2）：standby=1 自动 / 2 永不休眠 / 0 关闭，存
-   * settings.txt，从 /api/dl/list 回填；电源状态与是否正在保持也由同一份
-   * 响应带回来。 */
+  /* 待机休眠模式（0.22.2；0.22.3 起自动/永不休眠不再把主机钉在 1000）：
+   * standby=1 自动 / 2 永不休眠 / 0 关闭，存 settings.txt，从 /api/dl/list
+   * 回填；电源状态与是否正在保持也由同一份响应带回来。 */
   function standbyNote(mode) {
     text('standbyState', mode === 2
-      ? '已开启：主机永不休眠'
+      ? '已开启：永不休眠，自动待机后仍保持在线'
       : mode === 1
-        ? '已开启：有任务时保持主机在线'
+        ? '已开启：安全盘任务自动待机后继续，USB 任务保持开机'
         : '关闭中：待机时按系统默认休眠');
   }
   function powerInfoText(data) {
@@ -1501,7 +1502,7 @@
       s += ' · 未请求保持';
     }
     if (st === 500 || st === 300) {
-      s += '；USB 任务已暂停，唤醒后续传';
+      s += '；安全盘任务继续，USB 任务已暂停，唤醒后续传';
     }
     return s;
   }

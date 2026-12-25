@@ -188,11 +188,15 @@ int dl_cancel(int id, int src);
 int dl_limit(int src);
 int dl_set_limit(int src, int n);
 
-/* 0.22.2 待机休眠模式（settings.txt 的 standby=0/1/2，默认 1 自动）：
- *   0 关闭：不请求保持；守卫仍会把非安全盘任务在待机前暂停、唤醒后恢复；
- *   1 自动：有任务/安装时请求主机保持在 MAIN_ON_STANDBY，直到任务/安装结束；
- *   2 永不休眠：没有任务也持续 PowerTick 并请求保持在待机准备态，手动待机也
- *     不落到 300。 */
+/* 0.22.2 待机休眠模式（settings.txt 的 standby=0/1/2，默认 1 自动）；
+ * 0.22.3 起自动/永不休眠允许系统自动待机到 500 再保持，不再把主机钉在 1000：
+ *   0 关闭：不请求保持；有任务/安装时仍 PowerTick，守卫会暂停非安全盘任务，
+ *     待机后按系统默认落 300；
+ *   1 自动：安全盘任务/安装进行时不阻止系统自动待机，到 500 后请求保持在
+ *     MAIN_ON_STANDBY 直到任务/安装结束；存在 USB 等非安全盘 RUNNING 任务时
+ *     仍 PowerTick 保持 1000（否则进 500 会被守卫暂停）；
+ *   2 永不休眠：没有任务也不落 300；自动待机到 500（或手动待机）后一直保持
+ *     在 500（有 USB 任务时仍 PowerTick 保持 1000）。 */
 int dl_standby_mode(void);
 int dl_set_standby_mode(int mode);
 
