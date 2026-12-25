@@ -102,9 +102,9 @@ typedef struct {
   char arc_pkg_rel[384]; /* 预检最大 pkg 的包内相对路径（helper 解压后核对） */
   long long arc_pkg_size; /* 预检最大 pkg 的解压字节数 */
   /* 0.21.0 单卷存储模式压缩包：pkg 在包内连续存放（m0、未加密、非固实）。
-   * arc_store_direct 表示本次不走 helper 解压，而是下载完成后直接按
-   * arc_data_off 偏移映射安装包内 pkg（保留原压缩包）；若同时勾选省空间且
-   * 压缩包够大，则改为边下边装（dl_archive_store_stream）。仅内存。 */
+   * arc_store_direct 表示本次不走 helper 解压，而是先完整下载再按
+   * arc_data_off 偏移映射安装包内 pkg；0.22.0 起安装方式为自动选择且压缩包
+   * 够大并支持 Range 时改走边下边装（dl_archive_store_stream）。仅内存。 */
   int arc_store_direct;
   long long arc_data_off;
   /* 0.17.8 分卷压缩包：arc_split 表示属于同一组分卷；arc_split_ready 表示本卷
@@ -135,22 +135,25 @@ static int g_limit[DL_SRC_SLOTS] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT,
                                     DL_DEFAULT_LIMIT_BD};
 /* 0.18.2 百度单文件分片连接数（settings.txt 的 bd_conns=，默认 8、范围 1–16）。 */
 static int g_bd_conns = SEG_CONNS_BD;
-/* 0.14.1 边下边装：默认开启，只对分片下载的 .pkg / .fpkg 生效。关掉后
- * 回到“下载完成后触发安装”的 0.14.0 行为；普通文件无论开关都不受影响。 */
-static int g_stream_install = 1;
-/* 0.15.0 省空间边下边装：默认开启，只对边下边装的 .pkg / .fpkg 生效。把
- * 下载数据写成分块、PS5 读完即删，磁盘占用从约 2 倍包体降到约 1 倍。 */
-static int g_trim_install = 0;
-static int g_inst_after = 0;
-/* 0.20.0：单卷压缩包的边下边装只保留「存储模式」Path A（偏移映射，零解压），
- * 仅在「下载完成后自动安装」开启时由预检自动分流（不另设开关）。0.21.0 起
- * 省空间是总开关：省空间关时存储模式单卷包先完整下载，再由 worker 以同一
- * 偏移映射直接安装内嵌 pkg（不解压、保留原压缩包）；省空间开时才走 Path A
- * 边下边装，并在安装数据拉完后删除原压缩包。压缩模式（RAR m1–m5 / ZIP
- * Deflate）不再走顺序流式解压（Path B 已删除）：PS5 先读包尾元数据，压缩流
- * 要解到末尾才拿得到，安装与下载几乎不重叠，还要在本进程承担大字典解压
- * 内存与不可续传的风险；这类包一律完整下载后交给 helper。 */
-static int g_next_id = 1;
+/* 0.22.0 安装方式：自动选择（stream）与先下后装（inst_after）二选一，也可
+ * 都不选；两者都不选时不自动安装，省空间隐藏且不生效（设置入口会清掉 trim）。
+ * 勾选任意一项即开启自动安装。 */
+static int g_stream_install = 1;   /* 自动选择（默认）：pkg/存储包边下边装 */
+static int g_trim_install = 0;     /* 省空间：安装后删原文件（默认关） */
+static int g_inst_after = 0;       /* 先下后装：pkg/存储包完整下载后再装 */
+
+/* 两个安装方式都没选时不自动安装（压缩包也不解压）。 */
+static int
+auto_install_on(void) {
+  return g_stream_install || g_inst_after;
+}
+
+/* 自动选择：pkg 与单卷存储模式压缩包走边下边装；勾选先下后装时走完整下载。 */
+static int
+auto_stream_on(void) {
+  return g_stream_install && !g_inst_after;
+}
+
 /* 0.19.0 待机保持：模式 0 关闭 / 1 自动（默认自动）、守卫静默标志，以及由
  * 待机守卫暂停、等待唤醒后自动恢复的任务 id 名单（仅内存）。 */
 static int g_standby_mode = 1;
@@ -640,6 +643,15 @@ load_settings(void) {
     }
   }
   fclose(f);
+  /* 0.22.0 安装方式：自动选择（stream）与先下后装（inst_after）只能有一个；
+   * 旧配置两项同时为 1 时按原先实际生效的先下后装。两者都没选时省空间隐藏
+   * 且不生效，一并清掉。 */
+  if(g_inst_after) {
+    g_stream_install = 0;
+  }
+  if(!g_stream_install && !g_inst_after) {
+    g_trim_install = 0;
+  }
 }
 
 static void
@@ -2838,13 +2850,13 @@ zip_http_range_read(void *vctx, long long off, size_t len, unsigned char *dst) {
 }
 
 /* 0.20.0 单卷存储模式压缩包（RAR/ZIP method=0、未加密、非固实、pkg 完整连续）
- * 的边下边装（0.21.0 起只在省空间开启时启用）：沿用 0.17.x 的 Path A——
- * dl_segmented 分片下载压缩包，回环源用 base_off/offset 映射把 pkg 坐标平移
- * 到压缩包内 pkg 数据起点（尾部 3 片优先下载，PS5 一开始要读的包尾元数据
- * 直接命中分片），不经过任何解压器。下载完成后至少保留到安装数据拉完：
- * 省空间开启时由 post_inst 监视在供数完成后删除原压缩包；若安装器没有接管
- * 或中途放弃（inst_stream_owned=0），保留 t->archive_after=1，由 worker 走
- * 标准 helper 解压流程兜底，已下载的压缩包不重下。
+ * 的边下边装（0.22.0 起在「自动选择」安装方式下启用）：沿用 0.17.x 的
+ * Path A——dl_segmented 分片下载压缩包，回环源用 base_off/offset 映射把 pkg
+ * 坐标平移到压缩包内 pkg 数据起点（尾部 3 片优先下载，PS5 一开始要读的包尾
+ * 元数据直接命中分片），不经过任何解压器。下载完成后至少保留到安装数据拉完：
+ * 省空间开启时由 post_inst 监视在供数完成后删除原压缩包，未开启则保留；若
+ * 安装器没有接管或中途放弃（inst_stream_owned=0），保留 t->archive_after=1，
+ * 由 worker 走标准 helper 解压流程兜底，已下载的压缩包不重下。
  * 返回 0：压缩包已完整下载（安装已由流式安装接管，或未接管转 helper 解压）；
  * -1 可重试网络失败 / -2 暂停或取消 / -3 永久失败（与 dl_attempt 一致）。 */
 static int
@@ -2857,10 +2869,12 @@ dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
   int frc;
 
   boot_trace("下载完成后安装（压缩包·存储）%s：%s 内嵌 %s 为存储模式（解压 %lld "
-             "字节、压缩数据 %lld 字节、m0，数据偏移 %lld），省空间开启，"
-             "走偏移映射边下边装，安装完成后删除原压缩包",
+             "字节、压缩数据 %lld 字节、m0，数据偏移 %lld），自动选择走偏移映射"
+             "边下边装，%s",
              t->name, is_zip ? "ZIP" : (info->format == 5 ? "RAR5" : "RAR4"),
-             info->pkg_name, info->pkg_size, info->pack_size, info->data_off);
+             info->pkg_name, info->pkg_size, info->pack_size, info->data_off,
+             dl_stream_trim_enabled() ? "安装完成后删除原压缩包"
+                                      : "保留原压缩包");
   for(;;) {
     seg = dl_segmented(t, fd, have, total, conns, 0, NULL, info->pkg_name,
                        info->data_off, info->pkg_size);
@@ -2906,8 +2920,8 @@ dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
     owned = inst_stream_owned(t->id);
     if(owned) {
       /* 安装器已接管并由回环源读压缩包内的 pkg：不再由 worker 调 helper
-       * 解压（原压缩包要保留给安装器继续读）。0.21.0 省空间开启时起监视，
-       * 等 PS5 把 pkg 全部拉完后删除原压缩包并把任务标为已安装。 */
+       * 解压（原压缩包要保留给安装器继续读）。省空间开启时起监视，等 PS5
+       * 把 pkg 全部拉完后删除原压缩包并把任务标为已安装；未开启则保留。 */
       t->archive_after = 0;
       t->arc_needs_helper = 0;
       t->arc_store_direct = 0;
@@ -3450,10 +3464,13 @@ dl_split_preflight(dl_task *t, long long total, int can_range, const char *hdrs,
 
 /* 0.17.5「下载完成后安装」勾选后的压缩包流程（.rar / .zip）：默认先完整
  * 下载（普通下载引擎，多连接 + Range 断点续传）→ 本地全量解压 → 删除原压缩
- * 包 → 安装最大 pkg。0.21.0 起，单卷存储模式（m0、未加密、非固实、pkg 连续
- * 存放）不走解压器：省空间关时完整下载后由 worker 按偏移映射直接安装内嵌
- * pkg（保留原压缩包）；省空间开时走 dl_archive_store_stream 边下边装（安装
- * 数据拉完后删除原压缩包）。
+ * 包 → 安装最大 pkg。0.22.0 安装方式二选一（都不选则不自动安装，不会进来）：
+ *  - 自动选择：单卷存储模式（m0、未加密、非固实、pkg 连续存放）包达到分片
+ *    下限且支持 Range 时走 dl_archive_store_stream 偏移映射边下边装；包太小
+ *    或服务端不支持 Range 时完整下载后按偏移映射直装内嵌 pkg；
+ *  - 先下后装：单卷存储模式包一律完整下载后按偏移映射直装内嵌 pkg（不解压）。
+ * 原压缩包（及直装时是否删除）由「省空间」开关决定：压缩包解压后总会删除
+ * 原压缩包，偏移映射直装/边下边装在省空间开启时于安装数据拉完后删除原压缩包。
  * 本函数只在下载前做轻量预检（读 ZIP 中央目录 / RAR 头块，不拉整包）：包内
  * 无 pkg 主动暂停；最大 pkg 加密/分卷/超字典上限等明确暂停；并按「剩余压缩
  * 包 + 全部解压产物 + 余量」一次性检查磁盘峰值（存储直装只算剩余压缩包）。
@@ -3809,12 +3826,14 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
     t->arc_pkg_size = info.pkg_size;
   }
 
-  /* 0.21.0：单卷、存储模式（m0、未加密、非固实、pkg 完整连续存放）一律不走
-   * 解压器，改以包内 pkg 的偏移映射直接安装：
-   *   省空间开 + 达到分片下限 → Path A 偏移映射边下边装（dl_archive_store_stream），
-   *                              安装数据拉完后删除原压缩包；
-   *   省空间关（或包太小）   → 先完整下载，完成后由 worker 以同一偏移映射发起
-   *                              安装（不解压）；省空间开时安装完再删原压缩包。
+  /* 0.22.0：单卷、存储模式（m0、未加密、非固实、pkg 完整连续存放）的压缩包
+   * 不走解压器，改以包内 pkg 的偏移映射直接安装：
+   *   自动选择（auto_stream_on）+ 达到分片下限且支持 Range
+   *                              → Path A 偏移映射边下边装（dl_archive_store_stream）；
+   *   先下后装、包太小或不支持 Range
+   *                              → 先完整下载，完成后由 worker 以同一偏移映射发起
+   *                                安装（不解压，dl_store_direct_install）。
+   * 是否删除原压缩包只看「省空间」：勾选时安装数据拉完后删除，未勾选保留。
    * 压缩模式（RAR m1–m5 / ZIP Deflate）、加密、分卷、pkg 跨卷保持门下的
    * 「完整下载 → wfm-7zip-helper 解压 → 安装最大 pkg」。不再做顺序流式解压。 */
   if(!helper_only && !t->arc_split && !info.encrypted && !info.unsupported &&
@@ -3824,7 +3843,7 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
     store_direct = 1;
     t->arc_store_direct = 1;
     t->arc_data_off = info.data_off;
-    if(dl_stream_trim_enabled() && total >= SEG_MIN_BYTES) {
+    if(auto_stream_on() && can_range && total >= SEG_MIN_BYTES) {
       store_stream = 1;
     }
   }
@@ -3864,7 +3883,9 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
                  "（预计峰值 %lld MiB = 剩余压缩包 %lld + 余量 32）",
                  t->name,
                  store_stream
-                   ? "省空间开启，走偏移映射边下边装，安装完成后删除原压缩包"
+                   ? (dl_stream_trim_enabled()
+                        ? "自动选择：偏移映射边下边装，安装完成后删除原压缩包"
+                        : "自动选择：偏移映射边下边装，保留原压缩包")
                    : (dl_stream_trim_enabled()
                         ? "完整下载后按偏移映射直接安装内嵌 pkg，"
                           "安装完成后删除原压缩包"
@@ -3979,11 +4000,13 @@ dl_attempt(dl_task *t) {
     snprintf(t->err, sizeof(t->err), "目标路径过长");
     return -3;
   }
-  /* 0.17.5「下载完成后安装」勾选时，压缩包走专用流程：下载前预检 pkg 与空间 →
-   * 完整下载（可断点续传）→ 本地全量解压 → 删原包 → 安装最大 pkg。先打标，
-   * 供 worker 在下载完成后做本地解压。0.17.8 起分卷压缩包也走此流程（跳过
-   * pkg 预检，改为检查同组分卷是否都在队列；解压统一交给 wfm-7zip-helper）。 */
-  if(g_inst_after) {
+  /* 0.22.0「自动选择」或「先下后装」勾选时，压缩包走专用流程：下载前预检 pkg
+   * 与空间 → 完整下载（可断点续传）→ 本地全量解压 → 删原包 → 安装最大 pkg；
+   * 单卷存储模式包改走偏移映射直装或边下边装（见 dl_archive_after_attempt）。
+   * 先打标，供 worker 在下载完成后做本地解压。0.17.8 起分卷压缩包也走此流程
+   * （跳过 pkg 预检，改为检查同组分卷是否都在队列；解压统一交给
+   * wfm-7zip-helper）。两者都不勾选时不自动安装，压缩包只下载不解压。 */
+  if(auto_install_on()) {
     int split_member = arc_split_detect(t, NULL);
 
     if(split_member || rar_name_is_rar(t->name) || zip_name_is_zip(t->name)) {
@@ -4183,11 +4206,12 @@ dl_attempt(dl_task *t) {
     if(total > 0) {
       t->total = total;
     }
-    /* 0.17.5「下载完成后安装」压缩包流程（.rar/.zip）：先预检包内最大 pkg 与
-     * 磁盘峰值，没有 pkg/不支持/空间不足则直接暂停或失败；预检通过后走普通
-     * 下载完整落盘，完成后由 worker 本地全量解压、删原包并安装最大 pkg；
-     * 单卷存储模式则由预检分流为偏移映射直装/边下边装（见上）。 */
-    if(g_inst_after && !t->cancel &&
+    /* 0.22.0 安装方式任一勾选时，压缩包都先预检包内最大 pkg 与磁盘峰值：
+     * 自动选择时单卷存储模式包可走偏移映射边下边装，先下后装（或包太小/
+     * 无 Range）时完整下载后偏移映射直装；其它压缩包预检通过后走普通下载
+     * 完整落盘，完成后由 worker 用 wfm-7zip-helper 解压、删原包并安装最大
+     * pkg。两项都不勾选时不自动安装，不进入此流程。 */
+    if(auto_install_on() && !t->cancel &&
        (t->arc_split || rar_name_is_rar(t->name) || zip_name_is_zip(t->name) ||
         arc_split_detect(t, NULL))) {
       int arc_rc = dl_archive_after_attempt(t, fd, have, total, prc == 0, hdrs,
@@ -4214,8 +4238,9 @@ dl_attempt(dl_task *t) {
       char trim_dir[1024];
 
       trim_dir[0] = 0;
-      /* 0.15.0 省空间：只在"没有 .part 进度、开关都开着、是安装包"时启用。
-       * 预检已证明服务器支持 Range 且文件够大，这里先建空的分块目录。 */
+      /* 0.22.0 省空间：只在自动选择（边下边装）且安装包足够大时启用。
+       * 先下后装不在这里边下边装。预检已证明服务器支持 Range 且文件够大，
+       * 这里先建空的分块目录。 */
       if(!had_part && dl_stream_trim_enabled() && dl_stream_enabled() &&
          !g_inst_after && inst_pkg_name(t->name)) {
         char iodir[300];
@@ -4757,11 +4782,12 @@ post_inst_watch_start(int task_id, const char *full, const char *name,
   free(w);
 }
 
-/* 0.21.0：单卷存储模式压缩包「先完整下载再安装」路径。下载完成后直接以
- * pkg 在压缩包内的偏移发起安装（不调用 helper 解压、不落盘解压产物）；
- * 原压缩包在安装期间保留给安装器读取，省空间开启时由安装后监视在数据拉完
- * 后删除。直装没发起（记录不可用/安装器忙等）时恢复 archive_after 并保留
- * 压缩包，由 worker 走 wfm-7zip-helper 解压安装兜底，下载已完成的状态不变。 */
+/* 0.22.0：单卷存储模式压缩包「先完整下载再安装」路径（先下后装模式，或自动
+ * 选择下包太小/服务端无 Range）。下载完成后直接以 pkg 在压缩包内的偏移发起
+ * 安装（不调用 helper 解压、不落盘解压产物）；原压缩包在安装期间保留给安装
+ * 器读取，省空间开启时由安装后监视在数据拉完后删除。直装没发起（记录不可用/
+ * 安装器忙等）时恢复 archive_after 并保留压缩包，由 worker 走 wfm-7zip-helper
+ * 解压安装兜底，下载已完成的状态不变。 */
 static int
 dl_store_direct_install(dl_task *t) {
   char final[1024];
@@ -5205,8 +5231,9 @@ dl_worker(void *arg) {
     }
   }
 
-  /* 0.21.0：单卷存储模式压缩包完整下载完成后，不解压，直接以包内 pkg 偏移
-   * 映射发起安装（省空间开启时安装数据拉完后删除原压缩包）。 */
+  /* 0.22.0：单卷存储模式压缩包完整下载完成后，不解压，直接以包内 pkg 偏移
+   * 映射发起安装（仅先下后装，或自动选择下包太小/无 Range 时会走到这里；
+   * 省空间开启时安装数据拉完后删除原压缩包）。 */
   if(rc == 0 && t->arc_store_direct) {
     (void)dl_store_direct_install(t);
   }
@@ -6486,12 +6513,26 @@ dl_stream_enabled(void) {
 
 int
 dl_set_stream(int on) {
-  int before;
+  int changed = 0;
 
+  /* 0.22.0：自动选择与先下后装二选一，勾选一个自动取消另一个；两项都没选
+   * 时省空间隐藏且不生效，一并清掉。 */
   pthread_mutex_lock(&g_lock);
-  before = g_stream_install;
-  g_stream_install = on ? 1 : 0;
-  if(g_stream_install != before) {
+  if(on) {
+    if(!g_stream_install || g_inst_after) {
+      changed = 1;
+    }
+    g_stream_install = 1;
+    g_inst_after = 0;
+  } else if(g_stream_install) {
+    g_stream_install = 0;
+    changed = 1;
+  }
+  if(!g_stream_install && !g_inst_after && g_trim_install) {
+    g_trim_install = 0;
+    changed = 1;
+  }
+  if(changed) {
     save_settings();
   }
   on = g_stream_install;
@@ -6504,7 +6545,7 @@ dl_stream_trim_enabled(void) {
   int on;
 
   pthread_mutex_lock(&g_lock);
-  on = g_trim_install;
+  on = g_trim_install && (g_stream_install || g_inst_after);
   pthread_mutex_unlock(&g_lock);
   return on;
 }
@@ -6514,6 +6555,10 @@ dl_set_stream_trim(int on) {
   int before;
 
   pthread_mutex_lock(&g_lock);
+  if(on && !g_stream_install && !g_inst_after) {
+    /* 两种安装方式都没选时省空间隐藏且不生效（页面此时不显示该复选框）。 */
+    on = 0;
+  }
   before = g_trim_install;
   g_trim_install = on ? 1 : 0;
   if(g_trim_install != before) {
@@ -6536,12 +6581,25 @@ dl_inst_after_enabled(void) {
 
 int
 dl_set_inst_after(int on) {
-  int before;
+  int changed = 0;
 
+  /* 同 dl_set_stream：二选一，取消唯一选中项同时清掉省空间。 */
   pthread_mutex_lock(&g_lock);
-  before = g_inst_after;
-  g_inst_after = on ? 1 : 0;
-  if(g_inst_after != before) {
+  if(on) {
+    if(!g_inst_after || g_stream_install) {
+      changed = 1;
+    }
+    g_inst_after = 1;
+    g_stream_install = 0;
+  } else if(g_inst_after) {
+    g_inst_after = 0;
+    changed = 1;
+  }
+  if(!g_stream_install && !g_inst_after && g_trim_install) {
+    g_trim_install = 0;
+    changed = 1;
+  }
+  if(changed) {
     save_settings();
   }
   on = g_inst_after;

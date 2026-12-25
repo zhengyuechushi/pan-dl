@@ -205,20 +205,20 @@
       <div class="card" id="instOptCard">
         <h2>安装方式（测试）</h2>
         <div class="opt-item">
-          <label class="row opt-row" for="instAfterOn">
-            <span class="k">下载完成后自动安装</span>
-            <span class="v"><input type="checkbox" id="instAfterOn"></span>
-          </label>
-          <p class="note opt-note" id="instAfterState">正在读取设置…</p>
-        </div>
-        <div class="opt-item">
           <label class="row opt-row" for="streamOn">
-            <span class="k">边下边装：.pkg安装包</span>
+            <span class="k">自动选择</span>
             <span class="v"><input type="checkbox" id="streamOn"></span>
           </label>
           <p class="note opt-note" id="streamState">正在读取设置…</p>
         </div>
         <div class="opt-item">
+          <label class="row opt-row" for="instAfterOn">
+            <span class="k">先下后装</span>
+            <span class="v"><input type="checkbox" id="instAfterOn"></span>
+          </label>
+          <p class="note opt-note" id="instAfterState">正在读取设置…</p>
+        </div>
+        <div class="opt-item" id="trimItem" style="display:none">
           <label class="row opt-row" for="trimOn">
             <span class="k">省空间：原文件不保留</span>
             <span class="v"><input type="checkbox" id="trimOn"></span>
@@ -553,7 +553,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.21.0';
+  var PAGE_V = '0.22.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1203,16 +1203,13 @@
       if (el('streamOn').checked !== streamOn) {
         el('streamOn').checked = streamOn;
       }
-      syncInstExclusion();
-      instAfterNote(instAfterOn, !instAfterOn && streamOn);
-      streamNote(streamOn, instAfterOn);
       if (!trimArmed) {
         var trimOn = (data.trim === undefined) ? false : !!data.trim;
         if (el('trimOn').checked !== trimOn) {
           el('trimOn').checked = trimOn;
         }
-        trimNote(trimOn);
       }
+      renderInstNotes();
       var standbyOn = (data.standby === undefined) ? 1 : (data.standby ? 1 : 0);
       if (el('standbySel').value !== String(standbyOn)) {
         el('standbySel').value = String(standbyOn);
@@ -1396,27 +1393,63 @@
   el('limitSel').onchange = function () { setLimit('limitSel', 'drive', 'limitState'); };
   el('limitSel2').onchange = function () { setLimit('limitSel2', 'link', 'limitState2'); };
 
-  /* 安装方式：inst_after（下载完成后自动安装，默认关）/ stream（边下边装）/
-   * trim（省空间，默认关），都存 settings.txt，从 /api/dl/list 回填。 */
+  /* 安装方式（0.22.0）：自动选择（stream）与先下后装（inst_after）二选一，
+   * 也可以都不勾选；都不勾选时不自动安装，隐藏「省空间」。省空间（trim，
+   * 默认关）只决定安装完成后是否删除原文件。三者都存 settings.txt，从
+   * /api/dl/list 回填。 */
   var trimArmed = 0;
   var trimArmTimer = null;
 
-  /* 边下边装与下载完成后自动安装双向互斥：勾选哪一个就禁用另一个，
-   * 取消勾选后对方恢复可选；底层 stream 设置值保留，不因互斥丢用户偏好。 */
-  function syncInstExclusion() {
-    el('instAfterOn').disabled = !!el('streamOn').checked;
-    el('streamOn').disabled = !!el('instAfterOn').checked;
+  function renderInstNotes() {
+    var s = !!el('streamOn').checked;
+    var a = !!el('instAfterOn').checked;
+
+    text('streamState', s
+      ? '已开启：.pkg 和单卷存储压缩包边下边装，其它压缩包解压后安装最大 pkg'
+      : (a ? '未选中：当前为先下后装' : '未选中：不自动安装，文件只下载不安装'));
+    text('instAfterState', a
+      ? '已开启：.pkg 和单卷存储压缩包先下后装，其它压缩包解压后安装最大 pkg'
+      : (s ? '未选中：当前为自动选择' : '未选中：不自动安装，文件只下载不安装'));
+    el('trimItem').style.display = (s || a) ? '' : 'none';
+    if (!trimArmed) {
+      trimNote(!!el('trimOn').checked);
+    }
   }
 
-  function instAfterNote(on, streamBlocked) {
-    if (streamBlocked) {
-      text('instAfterState', '当前不可选：与边下边装互斥');
-      return;
+  /* 两个勾选互斥：勾上一个自动取消另一个；两个都不勾选时后端同时清掉省空间
+   * （省空间随之隐藏）。 */
+  function saveInstMode(which, on) {
+    if (on) {
+      if (which === 'stream') {
+        el('instAfterOn').checked = false;
+      } else {
+        el('streamOn').checked = false;
+      }
     }
-    text('instAfterState', on
-      ? '已开启：.pkg 自动安装；单卷存储模式压缩包边下边装（省空间）或直装；其它压缩包需wfm-7zip-helper.elf解压'
-      : '关闭中：.pkg 与压缩包均不自动安装');
+    renderInstNotes();
+    json('POST', '/api/settings', which + '=' + (on ? 1 : 0), function (err, d) {
+      if (err) {
+        renderInstNotes();
+        pollQueue();
+        return;
+      }
+      if (d) {
+        el('instAfterOn').checked = !!d.inst_after;
+        el('streamOn').checked = !d.inst_after && !!d.stream;
+        if (!trimArmed && d.trim !== undefined) {
+          el('trimOn').checked = !!d.trim;
+        }
+      }
+      renderInstNotes();
+      pollQueue();
+    });
   }
+  el('instAfterOn').onchange = function () {
+    saveInstMode('inst_after', el('instAfterOn').checked ? 1 : 0);
+  };
+  el('streamOn').onchange = function () {
+    saveInstMode('stream', el('streamOn').checked ? 1 : 0);
+  };
 
   /* 待机保持（0.19.0）：standby=1 自动 / 0 关闭，存 settings.txt，从
    * /api/dl/list 回填；电源状态与是否正在保持也由同一份响应带回来。 */
@@ -1453,39 +1486,6 @@
       var v = d && d.standby ? 1 : 0;
       el('standbySel').value = String(v);
       standbyNote(!!v);
-      pollQueue();
-    });
-  };
-  el('instAfterOn').onchange = function () {
-    var on = el('instAfterOn').checked ? 1 : 0;
-    syncInstExclusion();
-    instAfterNote(!!on, false);
-    streamNote(!!el('streamOn').checked, !!on);
-    json('POST', '/api/settings', 'inst_after=' + on, function (err, d) {
-      if (err) { text('instAfterState', '没保存：' + err.message); pollQueue(); return; }
-      syncInstExclusion();
-      pollQueue();
-    });
-  };
-
-  function streamNote(on, instAfter) {
-    if (instAfter) {
-      text('streamState', '当前不可选：已开启下载后自动安装');
-      return;
-    }
-    text('streamState', on
-      ? '已开启：.pkg 边下边装，暂停后可继续'
-      : '关闭中：.pkg 下载完再处理');
-  }
-  el('streamOn').onchange = function () {
-    var on = el('streamOn').checked ? 1 : 0;
-    syncInstExclusion();
-    instAfterNote(!!el('instAfterOn').checked, !!on);
-    streamNote(!!on, !!el('instAfterOn').checked);
-    json('POST', '/api/settings', 'stream=' + on, function (err, d) {
-      if (err) { text('streamState', '没保存：' + err.message); pollQueue(); return; }
-      syncInstExclusion();
-      streamNote(!!(d && d.stream), !!el('instAfterOn').checked);
       pollQueue();
     });
   };

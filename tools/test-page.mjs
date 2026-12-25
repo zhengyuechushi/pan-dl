@@ -1037,19 +1037,27 @@ check('已扫码时说的是去手机上确认',
       /在手机上点「确认登录」/.test(nodeFor('bQrMsg').textContent),
       nodeFor('bQrMsg').textContent);
 
-console.log('\n安装方式与省空间开关（0.16.0 / 0.16.2）');
+console.log('\n安装方式与省空间开关（0.16.0 / 0.16.2 / 0.22.0）');
 const prevSettingsRoute = route;
 const settingsState = { stream: 0, trim: 0, inst_after: 0 };
 route = (method, url, body) => {
   const path = url.split('?')[0];
   if (path === '/api/settings' && method === 'POST') {
     const b = body || '';
-    if (/(^|&)inst_after=1(&|$)/.test(b)) settingsState.inst_after = 1;
-    if (/(^|&)inst_after=0(&|$)/.test(b)) settingsState.inst_after = 0;
-    if (/(^|&)stream=1(&|$)/.test(b)) settingsState.stream = 1;
-    if (/(^|&)stream=0(&|$)/.test(b)) settingsState.stream = 0;
-    if (/(^|&)trim=1(&|$)/.test(b)) settingsState.trim = 1;
-    if (/(^|&)trim=0(&|$)/.test(b)) settingsState.trim = 0;
+    const get = (k) => {
+      const m = new RegExp('(^|&)' + k + '=([01])(&|$)').exec(b);
+      return m ? Number(m[2]) : null;
+    };
+    const st = get('stream');
+    const ia = get('inst_after');
+    const tr = get('trim');
+    /* 模拟后端的二选一互斥：勾一个清另一个；两个都不选时清省空间。 */
+    if (st === 1) { settingsState.stream = 1; settingsState.inst_after = 0; }
+    if (st === 0) { settingsState.stream = 0; }
+    if (ia === 1) { settingsState.inst_after = 1; settingsState.stream = 0; }
+    if (ia === 0) { settingsState.inst_after = 0; }
+    if (tr !== null) settingsState.trim = tr;
+    if (!settingsState.stream && !settingsState.inst_after) settingsState.trim = 0;
     return { status: 200, text: JSON.stringify({ ok: true, ...settingsState }) };
   }
   if (path === '/api/dl/list') {
@@ -1061,109 +1069,125 @@ route = (method, url, body) => {
 const instAfterBox = nodeFor('instAfterOn');
 const streamBox = nodeFor('streamOn');
 const trimBox = nodeFor('trimOn');
+const trimItem = nodeFor('trimItem');
 const pollInstallSettings = () => {
   timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
   drain();
 };
 
 pollInstallSettings();
-streamBox.checked = false;
-streamBox.onchange();
-drain();
-instAfterBox.checked = false;
-instAfterBox.onchange();
-drain();
-check('默认不勾选下载完成后自动安装，边下边装可选',
-      instAfterBox.checked === false && streamBox.disabled === false);
-check('省空间未勾选时不发确认直接回填为关', trimBox.checked === false);
+check('默认两个安装方式都未勾选时隐藏省空间',
+      streamBox.checked === false && instAfterBox.checked === false &&
+      trimItem.style.display === 'none');
 
-instAfterBox.checked = true;
-instAfterBox.onchange();
-drain();
-check('勾选下载完成后自动安装发到 inst_after=1 且禁用边下边装',
-      settingsState.inst_after === 1 && streamBox.disabled === true);
-
-instAfterBox.checked = false;
-instAfterBox.onchange();
-drain();
-check('取消下载完成后自动安装恢复边下边装可选',
-      settingsState.inst_after === 0 && streamBox.disabled === false);
-
+/* 0.22.0：勾选自动选择 → 发 stream=1，互斥取消先下后装，省空间行显示出来。 */
 streamBox.checked = true;
 streamBox.onchange();
-check('勾选边下边装立即禁用下载完成后自动安装（不等接口返回）',
-      streamBox.checked && instAfterBox.disabled === true);
+check('勾选自动选择立即取消先下后装（不等接口返回）',
+      streamBox.checked === true && instAfterBox.checked === false &&
+      trimItem.style.display !== 'none');
+drain();
+check('自动选择保存为 stream=1 且后端清掉 inst_after',
+      settingsState.stream === 1 && settingsState.inst_after === 0 &&
+      streamBox.checked === true && instAfterBox.checked === false);
+check('自动选择提示说明 pkg/存储压缩包边下边装且其它压缩包解压安装',
+      /边下边装/.test(nodeFor('streamState').textContent) &&
+      /单卷存储压缩包/.test(nodeFor('streamState').textContent) &&
+      /其它压缩包.*解压.*安装.*最大 pkg/.test(nodeFor('streamState').textContent),
+      nodeFor('streamState').textContent);
+
+/* 勾选先下后装 → 发 inst_after=1，自动选择自动取消。 */
+instAfterBox.checked = true;
+instAfterBox.onchange();
+check('勾选先下后装立即取消自动选择（不等接口返回）',
+      instAfterBox.checked === true && streamBox.checked === false &&
+      trimItem.style.display !== 'none');
+drain();
+check('先下后装保存为 inst_after=1 且后端清掉 stream',
+      settingsState.inst_after === 1 && settingsState.stream === 0 &&
+      instAfterBox.checked === true && streamBox.checked === false);
+check('先下后装提示说明 pkg/存储压缩包先下后装且其它压缩包解压安装',
+      /先下后装/.test(nodeFor('instAfterState').textContent) &&
+      /单卷存储压缩包/.test(nodeFor('instAfterState').textContent) &&
+      /其它压缩包.*解压.*安装.*最大 pkg/.test(nodeFor('instAfterState').textContent),
+      nodeFor('instAfterState').textContent);
+
+/* 两个都不勾选：不自动安装，省空间隐藏且后端一并清掉上次勾的省空间。 */
+settingsState.trim = 1;
+trimBox.checked = true;
+instAfterBox.checked = false;
+instAfterBox.onchange();
 drain();
 pollInstallSettings();
-check('边下边装保存后轮询仍保持互斥且自身已开启',
-      settingsState.stream === 1 && streamBox.checked === true &&
-      instAfterBox.disabled === true && instAfterBox.checked === false &&
-      /不可选/.test(nodeFor('instAfterState').textContent));
+check('两个都不勾选时省空间隐藏并清空勾选',
+      settingsState.stream === 0 && settingsState.inst_after === 0 &&
+      settingsState.trim === 0 && trimItem.style.display === 'none' &&
+      trimBox.checked === false);
+check('两项都不选时提示不自动安装',
+      /不自动安装/.test(nodeFor('streamState').textContent) &&
+      /不自动安装/.test(nodeFor('instAfterState').textContent),
+      nodeFor('streamState').textContent + ' | ' +
+      nodeFor('instAfterState').textContent);
 
-streamBox.checked = false;
-streamBox.onchange();
-check('取消边下边装立即恢复下载完成后自动安装可选',
-      instAfterBox.disabled === false);
-drain();
-pollInstallSettings();
-check('取消边下边装后轮询状态一致',
-      settingsState.stream === 0 && streamBox.checked === false &&
-      instAfterBox.disabled === false);
-
+/* 后端偶尔仍返回旧配置两项同时为 1：页面按先下后装显示（与后端归一一致）。 */
 settingsState.stream = 1;
 settingsState.inst_after = 1;
 pollInstallSettings();
-check('旧配置同时为 1 时按实际生效的下载后安装显示并禁用边下边装',
-      instAfterBox.checked === true && instAfterBox.disabled === false &&
-      streamBox.checked === false && streamBox.disabled === true);
-instAfterBox.checked = false;
-instAfterBox.onchange();
-drain();
-pollInstallSettings();
+check('旧配置同时为 1 时按先下后装显示且自动选择不勾',
+      instAfterBox.checked === true && streamBox.checked === false &&
+      trimItem.style.display !== 'none');
 settingsState.stream = 0;
 pollInstallSettings();
 
-/* 0.18.0：「边下边装：单个压缩包」功能下线，安装方式面板只剩三项；
- * 「下载完成后自动安装」的提示注明压缩包解压需 wfm-7zip-helper.elf。 */
+/* 0.18.0：「边下边装：单个压缩包」功能下线；0.22.0 面板改为 自动选择 / 先下后装 /
+ * 省空间三项，省空间开关默认隐藏，等选中任一安装方式才显示。 */
 {
   const htmlSrc = html;
-  const iPkgLabel = htmlSrc.indexOf('<span class="k">边下边装：.pkg安装包</span>');
+  const iAutoLabel = htmlSrc.indexOf('<span class="k">自动选择</span>');
+  const iAfterLabel = htmlSrc.indexOf('<span class="k">先下后装</span>');
   const iTrimLabel = htmlSrc.indexOf('<span class="k">省空间：原文件不保留</span>');
-  check('“边下边装：单个压缩包”开关与提示已移除',
+  check('“边下边装：单个压缩包”开关与旧标签已移除',
         htmlSrc.indexOf('streamRarOn') < 0 &&
         htmlSrc.indexOf('streamRarState') < 0 &&
         htmlSrc.indexOf('边下边装：单个压缩包') < 0 &&
         htmlSrc.indexOf('stream_rar') < 0 &&
-        iPkgLabel > 0 && iTrimLabel > iPkgLabel);
+        htmlSrc.indexOf('下载完成后自动安装') < 0 &&
+        htmlSrc.indexOf('边下边装：.pkg安装包') < 0 &&
+        iAutoLabel > 0 && iAfterLabel > iAutoLabel && iTrimLabel > iAfterLabel);
 
   /* 每个提示语紧跟在对应开关下面、且在下一个开关之前，不再统一堆在卡片底部 */
   const cardStart = htmlSrc.indexOf('id="instOptCard"');
   const cardEnd = htmlSrc.indexOf('<h2>网络自检</h2>');
   const cardHtml = cardStart >= 0 && cardEnd > cardStart ? htmlSrc.slice(cardStart, cardEnd) : '';
-  const ids = ['instAfterOn', 'instAfterState', 'streamOn', 'streamState',
+  const ids = ['streamOn', 'streamState', 'instAfterOn', 'instAfterState',
                'trimOn', 'trimState'];
   const pos = ids.map((id) => cardHtml.indexOf(`id="${id}"`));
   check('安装方式面板每项提示紧跟对应开关正下方',
         cardHtml.length > 0 && pos.every((p, i) => p >= 0 && (i === 0 || p > pos[i - 1])) &&
         cardHtml.indexOf('streamRar') < 0);
+  /* 省空间整行放在一个可隐藏的容器里（0.22.0） */
+  check('省空间开关带可隐藏容器且默认 display:none',
+        /id="trimItem"[^>]*style="display:none"/.test(cardHtml) &&
+        cardHtml.indexOf('id="trimItem"') < cardHtml.indexOf('id="trimOn"'));
 }
 
+/* 勾选自动选择后省空间行显示，提示与省空间说明保持原文案；随后切回先下后装。 */
+streamBox.checked = true;
+streamBox.onchange();
+drain();
+check('开启自动选择的提示注明单卷存储压缩包边下边装',
+      /单卷存储压缩包边下边装/.test(nodeFor('streamState').textContent),
+      nodeFor('streamState').textContent);
+check('开启自动选择后省空间行显示', trimItem.style.display !== 'none');
+streamBox.checked = false;
+streamBox.onchange();
+drain();
+check('取消自动选择后提示恢复为不自动安装',
+      /不自动安装/.test(nodeFor('streamState').textContent),
+      nodeFor('streamState').textContent);
 instAfterBox.checked = true;
 instAfterBox.onchange();
-check('开启下载完成后自动安装的提示注明单卷存储模式边下边装且解压需 wfm-7zip-helper.elf',
-      /单卷存储模式.*边下边装/.test(nodeFor('instAfterState').textContent) &&
-      /wfm-7zip-helper\.elf/.test(nodeFor('instAfterState').textContent),
-      nodeFor('instAfterState').textContent);
 drain();
-check('开启后页面仍保持勾选且禁用边下边装',
-      instAfterBox.checked === true && streamBox.disabled === true);
-instAfterBox.checked = false;
-instAfterBox.onchange();
-drain();
-pollInstallSettings();
-check('关闭后提示恢复为不自动安装',
-      /不自动安装/.test(nodeFor('instAfterState').textContent),
-      nodeFor('instAfterState').textContent);
 
 requests.length = 0;
 trimBox.checked = true;

@@ -70,23 +70,26 @@
   有「监听端口」没「通知已发出」= 被阻塞在两者之间。**
 - 下载的每个文件记 开始/完成/卡住/重试，失败时附 CDN 原话和 URL 实际长度。
 
-## 压缩包边下边装与省空间（0.21.0，红线）
+## 安装方式与省空间（0.22.0，红线）
 
-- **省空间是删/留原文件与存储模式压缩包是否边下边装的总开关**（`settings.txt` 的 `trim=`）：
-  - 勾选「下载完成后自动安装」、**未勾选省空间**：`.pkg` 完整下载后安装并保留；单卷存储模式
-    压缩包完整下载后偏移映射直装内嵌 pkg（**不解压、不调用 helper、保留压缩包**）；其它压缩包
-    下载 → 解压 → 解压后删原压缩包 → 安装最大 pkg（保留最大 pkg）。
-  - 勾选「下载完成后自动安装」、**勾选省空间**：`.pkg` 安装数据拉完后删 pkg；单卷存储模式压缩包
-    偏移映射**边下边装**，PS5 拉完 pkg 后删除原压缩包；其它压缩包装完最大 pkg 后删除最大 pkg。
-  - 勾选「边下边装：.pkg」、未勾选省空间：`.part` 边下边装，安装后保留 pkg；勾选省空间：分块
-    边下边装，PS5 读过即删，不保留 pkg。
+- **安装方式只有两个开关**：`自动选择`（`stream`，默认 1）与 `先下后装`（`inst_after`，默认
+  0），二选一、也可以都不选（`dl_set_stream` / `dl_set_inst_after` 设 1 时互清另一个；两项都
+  为 0 时清 `trim`，`dl_set_stream_trim` 也拒绝在两项都未选时打开；`load_settings` 归一旧配置：
+  两项同时为 1 按先下后装）。**不要退回成两个都能勾或禁用态互斥**。都不选时不自动安装、压缩包
+  不解压，页面隐藏整行「省空间」。
+- **省空间（`trim=`）只决定安装完成后删不删原文件**：
+  - **自动选择**：`.pkg/.fpkg` 与单卷存储模式压缩包走边下边装（`auto_stream_on()`）；
+    **先下后装**：二者完整下载后再装；**其它压缩包两种模式一致**：下载 → 解压 → 删原压缩包 →
+    安装最大 pkg。两模式是否自动安装由 `auto_install_on()`（`stream || inst_after`）统一门控。
+  - 省空间关：保留原文件（`.pkg`、单卷存储模式压缩包、最大 pkg 都保留；压缩包原包仍按解压
+    流程在解压后删除）；省空间开：安装数据拉完后删除（`.pkg` 整包或分块、原压缩包、最大 pkg）。
 - **只有存储模式（Path A）能边下边装**：单卷、未加密、非固实、`method == 0`、`pack_size ==
-  pkg_size` 的 RAR/ZIP，预检记 `store_direct=1`；仅当 `dl_stream_trim_enabled() &&
+  pkg_size` 的 RAR/ZIP，预检记 `store_direct=1`；仅当 `auto_stream_on() && can_range &&
   total >= SEG_MIN_BYTES` 才置 `store_stream=1` 走 `dl_archive_store_stream()`（分片下载 +
-  `inst_stream_begin_at()` 偏移映射供数，尾部 3 片优先）。未勾选省空间时**不要**走边下边装，
-  回到普通完整下载，完成后由 worker 的 `dl_store_direct_install()` 用同一偏移映射直装
+  `inst_stream_begin_at()` 偏移映射供数，尾部 3 片优先）。否则（先下后装、包太小、不支持
+  Range）回到普通完整下载，完成后由 worker 的 `dl_store_direct_install()` 用同一偏移映射直装
   （`inst_stream_begin_at` → `inst_stream_mark(0, pkg_size)` → `inst_stream_done`）。
-- **删除时机与监视**：存储压缩包在安装期间不能删（回环源正在读它）。开启省空间时，边下边装
+- **删除时机与监视**：存储压缩包在安装期间不能删（回环源正在读它）。省空间开启时，边下边装
   路径在下载完成（`inst_stream_owned` 为真）后、完整下载直装路径在发起安装后，调用
   `post_inst_watch_start(task, final, name, 2)`；`post_inst_watch_thread` 等
   `inst_local_pull_done()` 判定供数完成后删除原压缩包并把任务改为 `DL_INSTALLED` /

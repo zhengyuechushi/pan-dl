@@ -208,19 +208,22 @@ void dl_power_running(int *safe, int *unsafe);
 int dl_bd_conns(void);
 int dl_set_bd_conns(int n);
 
-/* 0.14.1 边下边装开关（默认开，写入 settings.txt 的 stream=0/1）。只影响
- * ≥ SEG_MIN_BYTES 且支持 Range 的 .pkg/.fpkg：下载开始时起本机回环源并调
- * Sony 安装器，让它边拉边装；关掉或启动失败时仍在下载完成后再装。 */
+/* 0.22.0 安装方式「自动选择」（settings.txt 的 stream=0/1，默认开；与
+ * inst_after 互斥，设 1 时清掉 inst_after，也可与它都不选）：≥ SEG_MIN_BYTES
+ * 且支持 Range 的 .pkg/.fpkg 与单卷存储模式压缩包走边下边装，其它压缩包
+ * 解压后安装最大 pkg；两项都不选时不自动安装。 */
 int dl_stream_enabled(void);
 int dl_set_stream(int on);
 
-/* 省空间（0.15.0 起，0.16.0 起默认关，settings.txt 的 trim=0/1）：
- * 边下边装时数据写成分块文件而不是一整份 .part，PS5 读过的块立刻删除，原包不
- * 保留（任务状态 DL_INSTALLED）；0.15.1 起暂停可续（只停网盘下载）；0.16.0 起
- * 在"下载后再装"路径下，PS5 把包拉取完成后也删除原安装包。 */
+/* 省空间（0.15.0 起，0.16.0 起默认关，settings.txt 的 trim=0/1，0.22.0 起只
+ * 决定安装完成后是否删除原文件）：勾选时边下边装的数据写成分块、PS5 读过即删，
+ * 安装数据拉完后删除 .pkg / 单卷存储模式压缩包 / 压缩包解出的最大 pkg；未勾选
+ * 保留原文件。两项安装方式都未选时隐藏且不生效（设置入口清 0）。 */
 int dl_stream_trim_enabled(void);
 int dl_set_stream_trim(int on);
-/* 下载完成后自动安装（0.16.0，默认关）：开启时边下边装不生效。 */
+/* 0.22.0 安装方式「先下后装」（0.16.0，默认关，settings.txt 的 inst_after=0/1；
+ * 与 stream 互斥，设 1 时清掉 stream）：.pkg/.fpkg 与单卷存储模式压缩包完整
+ * 下载后再安装；其它压缩包解压后安装最大 pkg。 */
 int dl_inst_after_enabled(void);
 int dl_set_inst_after(int on);
 
