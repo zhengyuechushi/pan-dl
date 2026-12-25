@@ -42,6 +42,7 @@
 
 #include "boot.h"
 #include "dl.h"
+#include "storage.h"
 
 #ifdef __SCE__
 #include <ps5/kernel.h>
@@ -213,10 +214,12 @@ inst_trim_purge_dir(const char *dir) {
   DIR *d;
   struct dirent *de;
   char p[INST_PATH_MAX + 64];
+  char iobuf[INST_PATH_MAX];
 
   if(!dir || !dir[0]) {
     return;
   }
+  dir = storage_io(dir, iobuf, sizeof(iobuf));
   d = opendir(dir);
   if(d) {
     while((de = readdir(d)) != NULL) {
@@ -832,9 +835,12 @@ inst_stream_seg_ready(int task_id, long long off, long long len) {
 
 void
 inst_trim_drop(const char *dir) {
+  char iobuf[INST_PATH_MAX];
+
   if(!dir || !dir[0]) {
     return;
   }
+  dir = storage_io(dir, iobuf, sizeof(iobuf));
   /* 目录被外部删掉（取消/退回普通下载/重启清理），若它正属于一个还活着
    * 的省空间会话，必须让该会话立刻停手：否则 PS5 继续拉、回环源只能去
    * 网盘回读这些已删的块。取消的语义就是彻底放弃。 */
@@ -1697,9 +1703,13 @@ inst_stream_begin_at(int task_id, const char *path, const char *name,
   unsigned char *ready = NULL;
   long long nblocks;
   int sfd = -1;
+  char iobuf[INST_PATH_MAX];
 
   if(err && cap) {
     err[0] = 0;
+  }
+  if(path && path[0]) {
+    path = storage_io(path, iobuf, sizeof(iobuf));
   }
   if(task_id <= 0 || !path || !path[0] || !name || !name[0] || total <= 0 ||
      file_total < total || base_off < 0 || base_off > file_total - total) {
@@ -1852,9 +1862,13 @@ inst_stream_begin_trim(int task_id, const char *dir, const char *name,
   long long nblocks;
   long long nsb;
   int nchunks;
+  char iobuf[INST_PATH_MAX];
 
   if(err && cap) {
     err[0] = 0;
+  }
+  if(dir && dir[0]) {
+    dir = storage_io(dir, iobuf, sizeof(iobuf));
   }
   if(task_id <= 0 || !dir || !dir[0] || !name || !name[0] || total <= 0 ||
      chunk_bytes <= 0 || chunk_bytes % INST_BLOCK != 0) {
@@ -2048,6 +2062,25 @@ inst_local_pull_diag(int task_id, char *out, size_t cap) {
   pthread_mutex_unlock(&g_lock);
 }
 
+/* 本机文件安装（inst_start_file）的 PS5 拉取是否已完成。调用方持有 g_lock。 */
+static int
+local_pull_finished_locked(time_t now) {
+  long long last = g_last_data > 0 ? g_last_data : g_last_req;
+  long long idle = (long long)now - last;
+  int full = g_local_bits ? (g_local_uniq >= g_total)
+                          : (g_total > 0 && g_served >= g_total);
+
+  /* 全部不同字节都发给 PS5 且 20 秒没有新数据即视为供数完成；PS5 若跳过
+   * 了某些字节区间，退到"180 秒无任何数据且未完成响应清零"。 */
+  if(full && idle >= 20) {
+    return 1;
+  }
+  if(idle >= 180 && g_open_resp == 0) {
+    return 1;
+  }
+  return 0;
+}
+
 int
 inst_local_pull_done(int task_id) {
   int r = 0;
@@ -2060,20 +2093,68 @@ inst_local_pull_done(int task_id) {
             g_state == INST_FAILED) {
     r = -1;
   } else if(g_state == INST_CALLED && g_has_rc && g_rc == 0 && g_requests > 0) {
-    long long last = g_last_data > 0 ? g_last_data : g_last_req;
-    long long idle = now - last;
-    int full = g_local_bits
-                 ? (g_local_uniq >= g_total)
-                 : (g_total > 0 && g_served >= g_total);
-
-    /* 全部不同字节都发给 PS5 且 20 秒没有新数据即视为供数完成；PS5 若跳过
-     * 了某些字节区间，退到"180 秒无任何数据且未完成响应清零"。 */
-    if(full && idle >= 20) {
-      r = 1;
-    } else if(idle >= 180 && g_open_resp == 0) {
+    if(local_pull_finished_locked(now)) {
       r = 1;
     }
   }
+  pthread_mutex_unlock(&g_lock);
+  return r;
+}
+
+/* 0.19.0 待机保活：当前是否有一次由本 payload 发起、还没结束的安装。调用方
+ * 持有 g_lock。USB 上已交给安装器的任务按“保活到装完”处理，就靠它。 */
+static int
+inst_active_locked(time_t now) {
+  if(g_state == INST_STARTING) {
+    return 1;
+  }
+  if(g_state != INST_CALLED || !g_has_rc || g_rc != 0) {
+    return 0;
+  }
+  if(g_stream_on) {
+    long long last;
+    long long idle;
+
+    if(g_stream_aborted) {
+      return 0;
+    }
+    if(!g_stream_finished) {
+      /* 边下边装：下载还没完，安装器随时会来拉数据。 */
+      return 1;
+    }
+    /* 下载已完成，PS5 还在拉最后的数据；关闭全部连接并静默 30 秒才算完。 */
+    last = g_last_data > 0 ? g_last_data : g_last_req;
+    idle = (long long)now - last;
+    return (idle >= 30 && g_open_resp == 0) ? 0 : 1;
+  }
+  /* 本机文件安装（下载后自动安装 / 压缩包最大 pkg）：PS5 还没来拉时最多等
+   * 180 秒（安装器可能排队），来拉之后按供数完成判定。 */
+  if(g_requests == 0) {
+    long long start = g_last_req > 0 ? (long long)g_last_req : (long long)now;
+
+    return ((long long)now - start) < 180 ? 1 : 0;
+  }
+  return local_pull_finished_locked(now) ? 0 : 1;
+}
+
+int
+inst_active(void) {
+  int r;
+  time_t now = time(NULL);
+
+  pthread_mutex_lock(&g_lock);
+  r = inst_active_locked(now);
+  pthread_mutex_unlock(&g_lock);
+  return r;
+}
+
+int
+inst_task_busy(int task_id) {
+  int r;
+  time_t now = time(NULL);
+
+  pthread_mutex_lock(&g_lock);
+  r = task_id > 0 && g_task_id == task_id && inst_active_locked(now);
   pthread_mutex_unlock(&g_lock);
   return r;
 }
@@ -2088,9 +2169,13 @@ inst_start_file(const char *path, const char *name, int task_id, char *err,
   pthread_t th;
   pthread_attr_t attr;
   int started;
+  char iobuf[INST_PATH_MAX];
 
   if(err && cap) {
     err[0] = 0;
+  }
+  if(path && path[0]) {
+    path = storage_io(path, iobuf, sizeof(iobuf));
   }
   if(!path || !path[0] || !name || !name[0]) {
     snprintf(err, cap, "缺少文件路径");

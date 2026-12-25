@@ -11,6 +11,8 @@
 
 #include <signal.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,10 +22,13 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "api.h"
 #include "asset.h"
+#include "boot.h"
 #include "websrv.h"
 
 #define REQUEST_BODY_MAX (4 * 1024 * 1024)
@@ -178,6 +183,52 @@ websrv_on_completed(void *cls, struct MHD_Connection *connection,
   *con_cls = NULL;
 }
 
+/* 0.19.0 监听自愈：从本机连一下自己的监听端口，判断 accept 用的 socket 是否
+ * 仍然有效。成功返回 0；失败（休眠唤醒/网络切换后旧 socket 失效）返回 -1。 */
+static int
+websrv_probe_self(unsigned short port) {
+  struct sockaddr_in addr;
+  struct pollfd pfd;
+  int fd;
+  int fl;
+  int rc;
+  int err = 0;
+  socklen_t elen = sizeof(err);
+
+  fd = socket(AF_INET, SOCK_STREAM, 0);
+  if(fd < 0) {
+    return -1;
+  }
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(port);
+  fl = fcntl(fd, F_GETFL, 0);
+  if(fl >= 0) {
+    (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+  }
+  rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
+  if(rc != 0) {
+    if(errno != EINPROGRESS) {
+      close(fd);
+      return -1;
+    }
+    pfd.fd = fd;
+    pfd.events = POLLOUT;
+    pfd.revents = 0;
+    if(poll(&pfd, 1, 400) <= 0) {
+      close(fd);
+      return -1;
+    }
+    if(getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) != 0 || err != 0) {
+      close(fd);
+      return -1;
+    }
+  }
+  close(fd);
+  return 0;
+}
+
 int
 websrv_listen(unsigned short port) {
   struct sockaddr_in server_addr;
@@ -186,6 +237,8 @@ websrv_listen(unsigned short port) {
   socklen_t addr_len;
   int connfd;
   int srvfd;
+  long long mono_prev;
+  long long wall_prev;
 
   signal(SIGPIPE, SIG_IGN);
 
@@ -224,6 +277,19 @@ websrv_listen(unsigned short port) {
 
   g_stop_requested = 0;
   g_listen_fd = srvfd;
+  {
+    struct timespec ts0;
+    struct timeval tv0;
+
+    mono_prev = 0;
+    wall_prev = 0;
+    if(clock_gettime(CLOCK_MONOTONIC, &ts0) == 0) {
+      mono_prev = (long long)ts0.tv_sec * 1000LL + ts0.tv_nsec / 1000000LL;
+    }
+    if(gettimeofday(&tv0, NULL) == 0) {
+      wall_prev = (long long)tv0.tv_sec * 1000LL + tv0.tv_usec / 1000LL;
+    }
+  }
 
   /* One polling thread, not one thread per connection.
    *
@@ -261,9 +327,67 @@ websrv_listen(unsigned short port) {
   }
 
   while(!g_stop_requested) {
+    struct pollfd pfd;
+    int pr;
+    {
+      /* 0.19.0 监听自愈：深度睡眠唤醒后，旧监听 socket 的 accept() 会持续
+       * 报错（163），新 socket 正常。poll 每 2 秒醒一次，顺手看墙钟有没有比
+       * 单调钟多走一截（主机睡过一觉），发现就主动退出让 main 重建监听。 */
+      struct timespec ts;
+      struct timeval tv;
+      long long mono = 0;
+      long long wall = 0;
+
+      if(clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        mono = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+      }
+      if(gettimeofday(&tv, NULL) == 0) {
+        wall = (long long)tv.tv_sec * 1000LL + tv.tv_usec / 1000LL;
+      }
+      if(wall - wall_prev > mono - mono_prev + 5000) {
+        boot_trace("监听端口 %u：检测到主机休眠过（墙钟 +%llds），重建监听",
+                   (unsigned)port, (wall - wall_prev) / 1000);
+        break;
+      }
+      mono_prev = mono;
+      wall_prev = wall;
+    }
+    pfd.fd = srvfd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    pr = poll(&pfd, 1, 2000);
+    if(pr < 0) {
+      if(errno == EINTR) {
+        continue;
+      }
+      if(!g_stop_requested) {
+        perror("poll");
+      }
+      break;
+    }
+    if(pr == 0) {
+      /* 空闲时自探一下监听：连不上说明 socket 已随休眠失效，立刻重建。 */
+      if(!g_stop_requested && websrv_probe_self(port) != 0) {
+        boot_trace("监听端口 %u：自探失败（疑似休眠/网络切换后失效），重建监听",
+                   (unsigned)port);
+        break;
+      }
+      continue;
+    }
+    if(!(pfd.revents & POLLIN)) {
+      if(!g_stop_requested) {
+        boot_trace("监听端口 %u：poll 报告异常 revents=0x%x，重建监听",
+                   (unsigned)port, (unsigned)pfd.revents);
+      }
+      break;
+    }
     addr_len = sizeof(client_addr);
     if((connfd = accept(srvfd, (struct sockaddr *)&client_addr, &addr_len)) < 0) {
-      if(!g_stop_requested) perror("accept");
+      if(!g_stop_requested) {
+        boot_trace("监听端口 %u：accept 失败 errno=%d，重建监听",
+                   (unsigned)port, errno);
+        perror("accept");
+      }
       break;
     }
     websrv_tune_connection_socket(connfd);

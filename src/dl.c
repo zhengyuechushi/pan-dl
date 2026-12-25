@@ -37,8 +37,10 @@
 #include "baidu.h"
 #include "httpc.h"
 #include "inst.h"
+#include "power.h"
 #include "quark.h"
 #include "rarstream.h"
+#include "storage.h"
 #include "wfmhelper.h"
 
 typedef struct {
@@ -106,6 +108,11 @@ typedef struct {
   /* 0.17.9：运行中的分卷成员被另一卷的密码提交恢复时置位；worker 落到
    * 暂停分支后看到它且密码已齐则直接回队列继续下载。仅内存。 */
   int arc_split_resume;
+  /* 0.19.0 待机守卫：standby_pause 表示本次暂停由待机触发（唤醒后自动恢复）；
+   * standby_reextract 表示待机打断了压缩包解压，恢复时自动允许覆盖半成品
+   * 从头重解。仅内存，不写 downloads.txt。 */
+  int standby_pause;
+  int standby_reextract;
 } dl_task;
 
 static dl_task g_task[DL_MAX];
@@ -141,6 +148,12 @@ static int g_inst_after = 0;
 static int g_stream_rar = 0;
 #endif
 static int g_next_id = 1;
+/* 0.19.0 待机保持：模式 0 关闭 / 1 自动（默认自动）、守卫静默标志，以及由
+ * 待机守卫暂停、等待唤醒后自动恢复的任务 id 名单（仅内存）。 */
+static int g_standby_mode = 1;
+static int g_standby_quiet;
+static int g_standby_ids[DL_MAX];
+static int g_standby_n;
 /* 0.17.8：正在解压一整个分卷组的任务 id（0=没有）。分卷组成员各自下载，
  * 全部下载完成的任务通过它选举唯一一个执行 helper 解压。 */
 static int g_arc_split_busy;
@@ -255,9 +268,11 @@ static int
 mkdirs(const char *path) {
   /* Sized for a download directory (300) plus a nested relative path (512). */
   char tmp[1024];
+  char io[1024];
   size_t i;
   size_t n;
 
+  path = storage_io(path, io, sizeof(io));
   n = strlen(path);
   if(n == 0 || n >= sizeof(tmp)) {
     return -1;
@@ -290,8 +305,9 @@ mkdirs(const char *path) {
 static long long
 disk_free(const char *dir) {
   struct statfs sfs;
+  char io[1024];
 
-  if(statfs(dir, &sfs) != 0) {
+  if(statfs(storage_io(dir, io, sizeof(io)), &sfs) != 0) {
     return -1;
   }
   return (long long)sfs.f_bavail * (long long)sfs.f_bsize;
@@ -300,7 +316,10 @@ disk_free(const char *dir) {
 static int
 path_join(char *out, size_t cap, const char *dir, const char *name,
           const char *suffix) {
-  int n = snprintf(out, cap, "%s/%s%s", dir, name, suffix ? suffix : "");
+  char io[1024];
+  int n = snprintf(out, cap, "%s/%s%s",
+                   storage_io(dir, io, sizeof(io)), name,
+                   suffix ? suffix : "");
 
   return (n < 0 || (size_t)n >= cap) ? -1 : 0;
 }
@@ -613,6 +632,9 @@ load_settings(void) {
       g_inst_after = atoi(line + 11) ? 1 : 0;
     } else if(!strncmp(line, "bd_conns=", 9)) {
       set_bd_conns_value(atoi(line + 9));
+    } else if(!strncmp(line, "standby=", 8)) {
+      /* 0.19.0 待机保持：0 关闭 / 1 自动。旧版本没有这一行，默认自动。 */
+      g_standby_mode = atoi(line + 8) ? 1 : 0;
 #if DL_STREAM_RAR_LEGACY
     } else if(!strncmp(line, "stream_rar=", 11)) {
       g_stream_rar = atoi(line + 11) ? 1 : 0;
@@ -643,9 +665,9 @@ save_settings(void) {
   }
   fprintf(f,
           "dir=%s\nlimit_drive=%d\nlimit_link=%d\nlimit_baidu=%d\n"
-          "stream=%d\ntrim=%d\ninst_after=%d\nbd_conns=%d\n",
+          "stream=%d\ntrim=%d\ninst_after=%d\nbd_conns=%d\nstandby=%d\n",
           g_dir, g_limit[0], g_limit[1], g_limit[2], g_stream_install,
-          g_trim_install, g_inst_after, g_bd_conns);
+          g_trim_install, g_inst_after, g_bd_conns, g_standby_mode);
 #if DL_STREAM_RAR_LEGACY
   fprintf(f, "stream_rar=%d\n", g_stream_rar);
 #endif
@@ -4395,8 +4417,10 @@ dl_attempt(dl_task *t) {
        * 预检已证明服务器支持 Range 且文件够大，这里先建空的分块目录。 */
       if(!had_part && dl_stream_trim_enabled() && dl_stream_enabled() &&
          !g_inst_after && inst_pkg_name(t->name)) {
-        snprintf(trim_dir, sizeof(trim_dir), "%s/.pandl-trim-%d", t->dir,
-                 t->id);
+        char iodir[300];
+
+        snprintf(trim_dir, sizeof(trim_dir), "%s/.pandl-trim-%d",
+                 storage_io(t->dir, iodir, sizeof(iodir)), t->id);
         use_trim = 1;
       }
       if(use_trim) {
@@ -4751,8 +4775,10 @@ drop_partials(const dl_task *t) {
    * 只能走网盘现取。 */
   if(t->state != DL_INSTALLED) {
     char td[1024];
+    char iodir[300];
 
-    if(snprintf(td, sizeof(td), "%s/.pandl-trim-%d", t->dir, t->id) > 0) {
+    if(snprintf(td, sizeof(td), "%s/.pandl-trim-%d",
+                storage_io(t->dir, iodir, sizeof(iodir)), t->id) > 0) {
       inst_trim_drop(td);
       dl_trim_release(t->id);
     }
@@ -5118,12 +5144,19 @@ dl_archive_after_finish_inner(dl_task *t) {
       return -2;
     }
     if(hrc == WFM_HLP_CANCELED) {
-      if(t->pause) {
+      if(t->standby_pause) {
+        /* 0.19.0：待机守卫打断了非安全盘（USB 等）上的解压。恢复时允许覆盖
+         * 本次解出的半成品并从头重解，不再弹「确认覆盖」。 */
+        t->standby_reextract = 1;
+        snprintf(t->err, sizeof(t->err),
+                 "待机中暂停（解压中断），唤醒后自动重新解压");
+      } else if(t->pause) {
         snprintf(t->err, sizeof(t->err),
                  "已暂停（解压中断，继续时重新解压）");
       }
       boot_trace("下载完成后安装（压缩包）%s：helper 解压已中断（%s）", t->name,
-                 t->pause ? "暂停" : "取消");
+                 t->standby_pause ? "待机暂停" :
+                 (t->pause ? "暂停" : "取消"));
       return -2;
     }
     if(hrc == WFM_HLP_ERROR &&
@@ -5298,6 +5331,8 @@ dl_worker(void *arg) {
      * pause that raced it lost). Report done, not paused: the file is complete.
      * 省空间边下边装完成没有安装包文件，记成独立的 DL_INSTALLED。 */
     t->state = t->notkept ? DL_INSTALLED : DL_DONE;
+    t->standby_pause = 0;
+    t->standby_reextract = 0;
     clear_archive_secret(t);
     done_id = t->id;
     done_notkept = t->notkept;
@@ -5309,6 +5344,7 @@ dl_worker(void *arg) {
   } else if(t->pause) {
     /* Paused: the .part stays so the user can continue later. */
     int resume = t->arc_split_resume;
+    int standby = t->standby_pause;
 
     t->state = DL_PAUSED;
     t->pause = 0;
@@ -5317,11 +5353,23 @@ dl_worker(void *arg) {
     if(resume && !t->need_pwd && !t->need_overwrite) {
       t->state = DL_QUEUED;
       t->err[0] = 0;
+      t->standby_pause = 0;
+      t->standby_reextract = 0;
+    } else if(standby) {
+      /* 待机守卫触发的暂停：文案交给守卫/解压分支，唤醒后自动恢复。 */
+      if(t->standby_reextract) {
+        snprintf(t->err, sizeof(t->err),
+                 "待机中暂停（解压中断），唤醒后自动重新解压");
+      } else {
+        snprintf(t->err, sizeof(t->err), "待机中暂停，唤醒后自动继续");
+      }
     } else if(!t->err[0]) {
       snprintf(t->err, sizeof(t->err), "已暂停");
     }
   } else if(t->cancel || rc == -2) {
     t->state = DL_CANCELED;
+    t->standby_pause = 0;
+    t->standby_reextract = 0;
     clear_archive_secret(t);
     if(!t->err[0]) {
       snprintf(t->err, sizeof(t->err), "已取消");
@@ -5332,6 +5380,8 @@ dl_worker(void *arg) {
     boot_trace("任务 #%d 已取消，.part / .part.map 已清理", t->id);
   } else {
     t->state = DL_FAILED;
+    t->standby_pause = 0;
+    t->standby_reextract = 0;
     clear_archive_secret(t);
     if(!t->err[0]) {
       snprintf(t->err, sizeof(t->err), "失败（%d 次尝试）", t->attempts);
@@ -5508,6 +5558,11 @@ pump_locked(void) {
     if(!t->id || t->state != DL_QUEUED) {
       continue;
     }
+    /* 0.19.0 待机守卫：静默期间不启动非安全盘（USB 等）的排队任务，等唤醒
+     * 并过了宽限期后再启动，避免刚暂停一个又起一个。 */
+    if(g_standby_quiet && !storage_is_safe(t->dir)) {
+      continue;
+    }
     slot = task_src(t) - 1;
     if(slot < 0 || slot >= DL_SRC_SLOTS) {
       continue;
@@ -5648,7 +5703,9 @@ dl_init(const char *data_dir) {
      * umask). Fix it on boot so an upgrade does not leave the download folder
      * the only thing under /data/homebrew that other tools cannot write into.
      * Only the default path is touched: a directory the user typed is theirs. */
-    chmod(g_dir, 0777);
+    char io[1024];
+
+    chmod(storage_io(g_dir, io, sizeof(io)), 0777);
   }
 
   pthread_mutex_lock(&g_lock);
@@ -5683,7 +5740,11 @@ dl_set_default_dir(const char *dir, char *err, size_t cap) {
    * (or made by mkdir under the umask) blocks an FTP client from writing into
    * it. Best effort - a mount that has no permissions to change answers
    * EPERM and the download still works. */
-  chmod(dir, 0777);
+  {
+    char io[1024];
+
+    chmod(storage_io(dir, io, sizeof(io)), 0777);
+  }
   pthread_mutex_lock(&g_lock);
   snprintf(g_dir, sizeof(g_dir), "%s", dir);
   save_settings();
@@ -5818,6 +5879,8 @@ dl_add_src(const char *url, const char *fid, const char *name, const char *dir,
     e->attempts = 0;
     e->done = 0;
     e->notkept = 0;
+    e->standby_pause = 0;
+    e->standby_reextract = 0;
     clear_archive_secret(e);
     e->err[0] = 0;
     e->src = src;
@@ -5895,6 +5958,175 @@ in_scope(const dl_task *t, int id, int src) {
   return src == DL_SRC_ALL || task_src(t) == src;
 }
 
+/* ---------------------------------------------------- 0.19.0 待机守卫 */
+
+int
+dl_standby_mode(void) {
+  int n;
+
+  pthread_mutex_lock(&g_lock);
+  n = g_standby_mode;
+  pthread_mutex_unlock(&g_lock);
+  return n;
+}
+
+int
+dl_set_standby_mode(int on) {
+  int before;
+
+  pthread_mutex_lock(&g_lock);
+  before = g_standby_mode;
+  g_standby_mode = on ? 1 : 0;
+  if(g_standby_mode != before) {
+    save_settings();
+  }
+  on = g_standby_mode;
+  pthread_mutex_unlock(&g_lock);
+  return on;
+}
+
+void
+dl_power_running(int *safe, int *unsafe) {
+  int s = 0;
+  int u = 0;
+  int i;
+
+  pthread_mutex_lock(&g_lock);
+  for(i = 0; i < g_count; i++) {
+    const dl_task *t = &g_task[i];
+
+    if(!t->id || t->state != DL_RUNNING) {
+      continue;
+    }
+    if(storage_is_safe(t->dir)) {
+      s++;
+    } else {
+      u++;
+    }
+  }
+  pthread_mutex_unlock(&g_lock);
+  if(safe) {
+    *safe = s;
+  }
+  if(unsafe) {
+    *unsafe = u;
+  }
+}
+
+void
+dl_standby_guard(int quiet) {
+  int i;
+  int n = 0;
+  int resumed = 0;
+  int was_quiet;
+
+  pthread_mutex_lock(&g_lock);
+  was_quiet = g_standby_quiet;
+  g_standby_quiet = quiet ? 1 : 0;
+  if(quiet) {
+    for(i = 0; i < g_count; i++) {
+      dl_task *t = &g_task[i];
+
+      if(!t->id || t->state != DL_RUNNING) {
+        continue;
+      }
+      if(storage_is_safe(t->dir)) {
+        continue;
+      }
+      /* 已经交给 Sony 安装器的任务（下载后自动安装 / 压缩包最大 pkg /
+       * 边下边装）按用户决定保活到装完，不暂停；安装结束后若任务仍在运行，
+       * 下一秒会被暂停。 */
+      if(inst_task_busy(t->id)) {
+        continue;
+      }
+      /* 用户正在取消（cancel 已置而 pause 未置）不要改成暂停，否则取消会被
+       * 误当成可恢复的暂停。 */
+      if(t->cancel && !t->pause && !t->standby_pause) {
+        continue;
+      }
+      if(!t->standby_pause) {
+        int j;
+        int listed = 0;
+
+        t->standby_pause = 1;
+        for(j = 0; j < g_standby_n; j++) {
+          if(g_standby_ids[j] == t->id) {
+            listed = 1;
+            break;
+          }
+        }
+        if(!listed && g_standby_n < DL_MAX) {
+          g_standby_ids[g_standby_n++] = t->id;
+        }
+        boot_trace("待机守卫：任务 #%d %s 在非安全盘（%s），待机前暂停并关闭文件",
+                   t->id, t->name, t->dir);
+      }
+      t->pause = 1;
+      t->cancel = 1;
+    }
+    pthread_mutex_unlock(&g_lock);
+    return;
+  }
+
+  /* 唤醒后：名单里由待机暂停的任务，等盘挂好逐个恢复。 */
+  for(i = 0; i < g_standby_n; i++) {
+    int id = g_standby_ids[i];
+    int j;
+    dl_task *t = NULL;
+
+    for(j = 0; j < g_count; j++) {
+      if(g_task[j].id == id) {
+        t = &g_task[j];
+        break;
+      }
+    }
+    if(!t) {
+      continue;
+    }
+    if(!t->standby_pause) {
+      /* 用户已手动暂停/继续/取消，不再自动恢复。 */
+      continue;
+    }
+    if(t->state == DL_RUNNING) {
+      /* 暂停请求还在路上（worker 还没落到 DL_PAUSED）：保留在名单里。 */
+      g_standby_ids[n++] = id;
+      continue;
+    }
+    if(t->state == DL_PAUSED) {
+      if(!storage_dir_ready(t->dir)) {
+        /* 盘还没回来（USB 重新挂载中）：下一轮再试。 */
+        g_standby_ids[n++] = id;
+        continue;
+      }
+      t->state = DL_QUEUED;
+      t->pause = 0;
+      t->cancel = 0;
+      t->standby_pause = 0;
+      if(t->standby_reextract) {
+        /* 待机打断过解压：半成品是本任务刚解出来的，恢复时允许覆盖重解。 */
+        t->overwrite = 1;
+        t->standby_reextract = 0;
+      }
+      t->err[0] = 0;
+      boot_trace("待机守卫：唤醒后自动继续任务 #%d %s（%s）", t->id, t->name,
+                 t->dir);
+      resumed++;
+      continue;
+    }
+    /* DONE / CANCELED / FAILED 等：清掉待机标记，不再恢复。 */
+    t->standby_pause = 0;
+    t->standby_reextract = 0;
+  }
+  g_standby_n = n;
+  if(resumed || (!was_quiet && !quiet)) {
+    pump_locked();
+  }
+  if(resumed) {
+    save_locked();
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
 int
 dl_pause(int id, int src) {
   int i;
@@ -5907,6 +6139,9 @@ dl_pause(int id, int src) {
     if(!in_scope(t, id, src)) {
       continue;
     }
+    /* 用户手动暂停/取消：清掉待机标记，唤醒后不要自动恢复。 */
+    t->standby_pause = 0;
+    t->standby_reextract = 0;
     if(t->state == DL_QUEUED) {
       t->state = DL_PAUSED;
       if(!t->err[0]) {
@@ -5949,6 +6184,8 @@ dl_resume(int id, int src) {
       t->pause = 0;
       t->cancel = 0;
       t->arc_split_resume = 0;
+      t->standby_pause = 0;
+      t->standby_reextract = 0;
       t->err[0] = 0;
       n++;
     }
@@ -5980,6 +6217,8 @@ dl_cancel(int id, int src) {
        t->state != DL_PAUSED) {
       continue;
     }
+    t->standby_pause = 0;
+    t->standby_reextract = 0;
     if(t->state == DL_RUNNING) {
       /* Only flag the worker. It still owns the .part descriptor and may be
        * between open() and the first write, so deleting here races it: the
@@ -6098,6 +6337,8 @@ dl_archive_secret(int id, const char *password, int overwrite, char *err,
             } else {
               e->cancel = 0;
               e->pause = 0;
+              e->standby_pause = 0;
+              e->standby_reextract = 0;
               if(e->state == DL_PAUSED || e->state == DL_QUEUED) {
                 e->state = DL_QUEUED;
               }
@@ -6111,6 +6352,8 @@ dl_archive_secret(int id, const char *password, int overwrite, char *err,
       t->err[0] = 0;
       t->pause = 0;
       t->cancel = 0;
+      t->standby_pause = 0;
+      t->standby_reextract = 0;
       t->state = DL_QUEUED;
       pump_locked();
       save_locked();
@@ -6143,6 +6386,8 @@ dl_retry(int id) {
     t->attempts = 0;
     t->done = 0;
     t->notkept = 0;
+    t->standby_pause = 0;
+    t->standby_reextract = 0;
     clear_archive_secret(t);
     t->err[0] = 0;
     n++;
@@ -6477,13 +6722,16 @@ dl_json(char *out, size_t cap) {
      app(out, cap, &used,
          ",\"limit_drive\":%d,\"limit_link\":%d,\"limit_baidu\":%d,"
          "\"bd_conns\":%d,\"stream\":%d,\"trim\":%d,\"inst_after\":%d,"
+         "\"standby\":%d,\"power_state\":%d,\"power_keep\":%d,"
+         "\"power_supported\":%d,"
 #if DL_STREAM_RAR_LEGACY
          "\"stream_rar\":%d,"
 #endif
          "\"running_drive\":%d,\"running_link\":%d,\"running_baidu\":%d,"
          "\"tasks\":[",
          g_limit[0], g_limit[1], g_limit[2], g_bd_conns, g_stream_install,
-         g_trim_install, g_inst_after,
+         g_trim_install, g_inst_after, g_standby_mode,
+         power_current_state(), power_keeping(), power_keep_supported(),
 #if DL_STREAM_RAR_LEGACY
          g_stream_rar,
 #endif

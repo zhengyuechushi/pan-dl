@@ -188,7 +188,22 @@ int dl_cancel(int id, int src);
 int dl_limit(int src);
 int dl_set_limit(int src, int n);
 
-/* 0.18.2 百度单文件分片连接数（settings.txt 的 bd_conns=，默认 8、范围 1–16）。
+/* 0.19.0 待机保持（settings.txt 的 standby=0/1，默认 1 自动）：
+ *   0 关闭：不请求保持；守卫仍会把非安全盘任务在待机前暂停、唤醒后恢复；
+ *   1 自动：有任务/安装时请求主机保持在 MAIN_ON_STANDBY，直到任务/安装结束。 */
+int dl_standby_mode(void);
+int dl_set_standby_mode(int on);
+
+/* 由电源线程每秒调用：quiet=1 待机/待机准备/刚唤醒宽限期，暂停非安全盘上
+ * 的 RUNNING 任务（已交给安装器的除外）并记入恢复名单；quiet=0 且盘已挂好时
+ * 自动恢复名单里由待机暂停的任务。只处理自己暂停的，不碰用户手动暂停的。 */
+void dl_standby_guard(int quiet);
+
+/* 当前 RUNNING 任务数：*safe 安全盘（/data、M.2 原始挂载），*unsafe 非安全盘
+ * （USB 等）。任一非 0 时电源线程会请求保活并阻止自动待机。 */
+void dl_power_running(int *safe, int *unsafe);
+
+/* 0.19.0 百度单文件分片连接数（settings.txt 的 bd_conns=，默认 8、范围 1–16）。
  * 只影响百度任务的 dl_segmented 工作线程数；夸克与直链仍固定 SEG_CONNS(8)。 */
 int dl_bd_conns(void);
 int dl_set_bd_conns(int n);

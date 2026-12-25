@@ -34,6 +34,7 @@
 #include "inst.h"
 #include "launcher.h"
 #include "notify.h"
+#include "power.h"
 #include "websrv.h"
 
 /* The process list renders PROCESS_NAME (build.h keeps it next to APP_NAME).
@@ -271,6 +272,11 @@ main(int argc, char **argv) {
   boot_trace("api_init 开始");
   api_init();
   boot_trace("api_init 完成");
+  /* 0.19.0 待机保持：电源状态/保活线程与待机守卫在服务起来前就开始跑，
+   * 这样队列里恢复的任务在第一个待机到来时已经受守卫保护。 */
+  if(power_start() != 0) {
+    boot_trace("待机保活线程未启动");
+  }
 
   while(1) {
     /* 8520 is not a preference, it is the address every bookmark already has.
@@ -335,9 +341,10 @@ main(int argc, char **argv) {
     if(websrv_stop_requested()) {
       break;
     }
-    /* websrv_listen returned on its own (accept error). Retry like the
-     * reference payload does instead of dying silently. */
-    sleep(3);
+    /* websrv_listen returned on its own (accept error or a listener that the
+     * console's rest mode broke). Rebind promptly: a page opened right after
+     * waking up should not have to wait out a long backoff. */
+    sleep(1);
   }
 
   printf("exiting on request\n");
@@ -345,6 +352,7 @@ main(int argc, char **argv) {
   boot_trace("收到退出请求");
   /* Let running downloads see the flag and flush their progress: a restart then
    * continues from the .part instead of starting the file again. */
+  power_stop();
   dl_shutdown();
   inst_shutdown();
   return 0;

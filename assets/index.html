@@ -227,6 +227,22 @@
         </div>
       </div>
 
+      <!-- 0.19.0 待机保持：自动 = 有任务/安装时请求主机保持在待机准备态。 -->
+      <div class="card" id="standbyCard">
+        <h2>待机</h2>
+        <div class="opt-item">
+          <div class="row opt-row">
+            <span class="k">待机时保持任务</span>
+            <span class="v"><select id="standbySel" class="small">
+              <option value="1" selected>自动（有任务时保持）</option>
+              <option value="0">关闭</option>
+            </select></span>
+          </div>
+          <p class="note opt-note" id="standbyState">正在读取设置…</p>
+        </div>
+        <p class="note" id="standbyInfo">—</p>
+      </div>
+
       <div class="card">
         <h2>网络自检</h2>
         <label class="field">另外测一个地址（可留空）</label>
@@ -537,7 +553,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.18.2';
+  var PAGE_V = '0.19.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1197,6 +1213,12 @@
         }
         trimNote(trimOn);
       }
+      var standbyOn = (data.standby === undefined) ? 1 : (data.standby ? 1 : 0);
+      if (el('standbySel').value !== String(standbyOn)) {
+        el('standbySel').value = String(standbyOn);
+      }
+      standbyNote(!!standbyOn);
+      text('standbyInfo', powerInfoText(data));
       if (pwdEditing && document.activeElement &&
           document.activeElement.tagName === 'INPUT') {
         return;
@@ -1395,6 +1417,45 @@
       ? '已开启：.pkg 自动安装；压缩包解压需wfm-7zip-helper.elf'
       : '关闭中：.pkg 与压缩包均不自动安装');
   }
+
+  /* 待机保持（0.19.0）：standby=1 自动 / 0 关闭，存 settings.txt，从
+   * /api/dl/list 回填；电源状态与是否正在保持也由同一份响应带回来。 */
+  function standbyNote(on) {
+    text('standbyState', on
+      ? '已开启：有任务时保持主机在线'
+      : '关闭中：待机时按系统默认休眠');
+  }
+  function powerInfoText(data) {
+    var st = data.power_state;
+    var stText = st === 1000 ? '运行中（1000）'
+      : st === 500 ? '待机准备（500）'
+      : st === 300 ? '休眠中（300）'
+      : ('状态 ' + st);
+    if (data.power_supported === 0) {
+      return '固件不支持保持接口（0xffffffb2），按关闭处理';
+    }
+    var s = '电源' + stText;
+    if (data.power_keep) {
+      s += ' · 保持已生效';
+    } else if (st === 500 || st === 300) {
+      s += ' · 未请求保持';
+    }
+    if (st === 500 || st === 300) {
+      s += '；USB 任务已暂停，唤醒后续传';
+    }
+    return s;
+  }
+  el('standbySel').onchange = function () {
+    var on = el('standbySel').value === '1' ? 1 : 0;
+    standbyNote(!!on);
+    json('POST', '/api/settings', 'standby=' + on, function (err, d) {
+      if (err) { text('standbyState', '没保存：' + err.message); pollQueue(); return; }
+      var v = d && d.standby ? 1 : 0;
+      el('standbySel').value = String(v);
+      standbyNote(!!v);
+      pollQueue();
+    });
+  };
   el('instAfterOn').onchange = function () {
     var on = el('instAfterOn').checked ? 1 : 0;
     syncInstExclusion();

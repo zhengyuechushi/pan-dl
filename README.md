@@ -4,16 +4,16 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.18.2**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.18.2.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
+- 当前版本：**0.19.0**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.19.0.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.18.2.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.18.2 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.19.0.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.19.0 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -41,6 +41,10 @@
 - **并发上限各来源独立**（夸克/直链默认 2 个，百度默认 1 个）：网盘排 40 个文件时，直链那边照样能立刻开下自己的 2 个。
 - **百度单文件连接数可调**（0.18.2）：百度下载队列「并发」旁新增「连接数量」，默认 **8**、范围 **1–16**，
   存在 `settings.txt` 的 `bd_conns=`；只影响百度任务的分片连接数，夸克/直链仍固定 8。
+- **待机保持**（0.19.0）：状态页新增「待机」卡片，默认**自动**（有下载任务或安装进行时保持主机在线，
+  可在页面关闭）。按电源键待机时，M.2 与 `/data` 上的任务继续下载；USB 上的任务会先暂停并关闭文件，
+  唤醒后自动续传（正在解压的半成品自动重新解压）；已交给安装器的 USB 任务不暂停，保活到安装拉取结束。
+  需要 PS5 设置里打开「保持网络连接」；固件不支持保持接口时自动按关闭处理。
 
 **下载引擎**：
 
@@ -103,8 +107,8 @@
   等）保留在源码中备用，详见 CHANGELOG 0.18.0。
 
 **设置**：默认保存目录（默认 `/data/homebrew/Pandownload`，旧 `Quarkdownload` 目录与旧目录
-`/data/homebrew` 的队列在升级时自动迁移）、三个来源各自的并发数、百度单文件连接数（`bd_conns=`），
-都写进 `settings.txt`，重启保留。
+`/data/homebrew` 的队列在升级时自动迁移）、三个来源各自的并发数、百度单文件连接数（`bd_conns=`）、
+待机保持（`standby=`，默认 1 自动、0 关闭），都写进 `settings.txt`，重启保留。
 
 ## 页面与接口
 
@@ -124,7 +128,7 @@
 | POST | `/api/dl/resume?id=` | 继续（从断点） |
 | POST | `/api/dl/retry?id=` | 终态任务重新排队（会换新直链） |
 | POST | `/api/dl/clear?src=` | 清掉已结束任务；`drive` / `link` 只清一半 |
-| GET/POST | `/api/settings` | 目录、并发与百度连接数。POST 的 `dir` / `limit` / `bd_conns` 都可选，`limit` 用 `src=drive\|link\|baidu` 指明哪一份 |
+| GET/POST | `/api/settings` | 目录、并发、百度连接数与待机保持。POST 的 `dir` / `limit` / `bd_conns` / `standby` 都可选，`limit` 用 `src=drive\|link\|baidu` 指明哪一份；队列 JSON 另带 `standby` / `power_state` / `power_keep` / `power_supported` |
 | GET | `/api/fs/list?path=` | 列目录（最多 200 条，`truncated` 标记截断） |
 | GET | `/api/quark/qr` `status` `list` `probe` | 扫码取图、会话状态、目录列表、原始 JSON |
 | POST | `/api/quark/login` `logout` `add` | 粘贴 Cookie 登录、退出、把勾选项入队 |
@@ -148,6 +152,8 @@ pan-dl/
 │   ├── httpc.c             HTTP 客户端（Range / 重定向 / chunked）
 │   ├── json.c  cookie.c    极简 JSON 与 cookie jar
 │   ├── asset.c             内存资源表（页面从内存出，不碰文件系统）
+│   ├── power.c             待机保活线程（电源状态、PowerTick、保持续期）与唤醒守卫
+│   ├── storage.c           存储分类与 M.2 映射（/mnt/ext1 读写走 /mnt/original_m2）
 │   ├── launcher.c          主屏幕条目注册（后台线程）
 │   ├── boot.c  build.h     boot.log（按加载分段、只留最近 4 次）与程序名/进程名
 │   └── notify.c  kern.c  shell.c   platform 层
@@ -211,6 +217,7 @@ CI 会比对，不一致直接失败。
 | Baidu is a third source / Baidu scan login is its own path | 百度槽位、扫码认票据、按路径取直链 |
 | Links are minted lazily | 队列里没有预签直链 |
 | Page behaviour / Direct-link pane layout | 页面交互与按钮位置（stub DOM） |
+| Standby keep | 三个 SysAbi 符号、默认自动、待机守卫与 USB 暂停恢复、安装保活、M.2 映射、唤醒监听自愈 |
 | Queue is one list, two views | 两页分视图、并发按来源分预算、`?src=` 清一半 |
 | Endpoints and clean exit | 真实 HTTP 全链路：诊断、页面、超长路径 404、无 CORS、干净退出 |
 | Download engine and TLS | 明文 / TLS / 坏证书三个本地服务器：续传、chunked、逐字节一致 |
@@ -226,7 +233,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.18.2 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.19.0 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

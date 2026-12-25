@@ -29,6 +29,13 @@ int inst_start_file(const char *path, const char *name, int task_id, char *err,
 int inst_local_pull_done(int task_id);
 void inst_local_pull_diag(int task_id, char *out, size_t cap);
 
+/* 0.19.0 待机保活：当前是否有一次还活着的安装（由本 payload 发起、PS5 还在
+ * 拉取或安装器尚未返回）。USB 上已交给安装器的任务据此保活到装完。 */
+int inst_active(void);
+/* 指定任务的安装是否还活着（流式安装/本机安装的 task_id 匹配）。待机守卫
+ * 据此跳过暂停：已交给安装器的任务不打断。 */
+int inst_task_busy(int task_id);
+
 /* 当前安装测试状态的 JSON（/api/install/status）。返回 0 或 -1（缓冲不够）。 */
 int inst_json(char *out, size_t cap);
 

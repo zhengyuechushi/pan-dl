@@ -23,7 +23,7 @@ endif
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 endif
 
-APP_VERSION := 0.18.2
+APP_VERSION := 0.19.0
 # 主屏幕条目的 titleId，必须与 assets/param.json 的 titleId 逐字一致。
 TITLE_ID    := QDLK85200
 BUILD_ID    ?= dev
@@ -52,7 +52,7 @@ SRCS      := src/main.c src/websrv.c src/api.c src/kern.c src/asset.c src/notify
              src/net.c src/httpc.c src/dl.c src/json.c src/cookie.c src/quark.c \
              src/baidu.c src/bdqrb.c \
              src/boot.c src/shell.c src/launcher.c src/inst.c src/rarstream.c \
-             src/wfmhelper.c src/arcsplit.c
+             src/wfmhelper.c src/arcsplit.c src/power.c src/storage.c
 # libarchive 3.7.9（BSD-2-Clause）裁剪：只启用 RAR4/RAR5 + none filter，
 # 不带 zlib/lzma/bz2/iconv，CRC32/BLAKE2/PPMd 均用其内置纯 C 实现。
 LA_DIR    := third_party/libarchive

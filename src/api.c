@@ -43,6 +43,7 @@
 #include "notify.h"
 #include "quark.h"
 #include "shell.h"
+#include "storage.h"
 #include "websrv.h"
 
 /* PROCESS_NAME comes from build.h: the page reports it back as "进程名" and the
@@ -1018,7 +1019,8 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
   char trimv[8];
   char instafterv[8];
   char connsv[8];
-  char reply[700];
+  char standbyv[8];
+  char reply[800];
   char safe[400];
   char err[220];
 
@@ -1069,20 +1071,25 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
       dl_set_inst_after(atoi(instafterv) ? 1 : 0);
       touched = 1;
     }
+    if(form_field(body, size, "standby", standbyv, sizeof(standbyv)) &&
+       standbyv[0]) {
+      dl_set_standby_mode(atoi(standbyv) ? 1 : 0);
+      touched = 1;
+    }
     if(!touched) {
       return send_json(conn, MHD_HTTP_BAD_REQUEST,
-                       "{\"ok\":false,\"error\":\"缺少 dir、limit、bd_conns、stream、trim 或 inst_after 字段\"}");
+                       "{\"ok\":false,\"error\":\"缺少 dir、limit、bd_conns、stream、trim、inst_after 或 standby 字段\"}");
     }
   }
   json_escape(safe, sizeof(safe), dl_default_dir());
   snprintf(reply, sizeof(reply),
            "{\"ok\":true,\"dir\":\"%s\",\"limit_drive\":%d,\"limit_link\":%d,"
            "\"limit_baidu\":%d,\"bd_conns\":%d,\"stream\":%d,\"trim\":%d,"
-           "\"inst_after\":%d,\"tasks\":%d,\"running\":%d}",
+           "\"inst_after\":%d,\"standby\":%d,\"tasks\":%d,\"running\":%d}",
            safe, dl_limit(DL_SRC_DRIVE), dl_limit(DL_SRC_LINK),
            dl_limit(DL_SRC_BAIDU), dl_bd_conns(), dl_stream_enabled(),
            dl_stream_trim_enabled(), dl_inst_after_enabled(),
-           dl_count(), dl_running(DL_SRC_ALL));
+           dl_standby_mode(), dl_count(), dl_running(DL_SRC_ALL));
   return send_json(conn, MHD_HTTP_OK, reply);
 }
 
@@ -1097,11 +1104,16 @@ api_fs_list(struct MHD_Connection *conn) {
   size_t used = 0;
   int entries = 0;
   int truncated = 0;
+  char io[340];
+  const char *io_path;
   DIR *dir;
   struct dirent *de;
 
   snprintf(path, sizeof(path), "%s", (arg && *arg == '/') ? arg : dl_default_dir());
-  dir = opendir(path);
+  /* 0.19.0 M.2 原始挂载映射：读写走 /mnt/original_m2，返回给页面的 path 仍
+   * 是用户看到的 /mnt/ext1。 */
+  io_path = storage_io(path, io, sizeof(io));
+  dir = opendir(io_path);
   json_escape(safe, sizeof(safe), path);
   if(!dir) {
     snprintf(body, sizeof(body),
@@ -1124,7 +1136,7 @@ api_fs_list(struct MHD_Connection *conn) {
       truncated = 1;
       break;
     }
-    snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
+    snprintf(full, sizeof(full), "%s/%s", io_path, de->d_name);
     is_dir = (stat(full, &st) == 0) ? S_ISDIR(st.st_mode) : 0;
     json_escape(name, sizeof(name), de->d_name);
     used += (size_t)snprintf(body + used, sizeof(body) - used,

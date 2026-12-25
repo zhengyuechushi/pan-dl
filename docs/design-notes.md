@@ -10,6 +10,7 @@
 | HTTP 请求处理 | 一条 MHD 内部轮询线程，**串行** | 工具链链接的 ELF 没有 `PT_TLS` 段，`__thread` 会静默退化成普通全局变量（共享且无告警）。串行化让所有 `static` 工作缓冲真正私有，也避免每连接一个线程时的栈大小不可控。请求都是短请求，串行不构成瓶颈 |
 | 下载 | 每个任务一条 detached 线程，栈 512 KB | 一次尝试的栈帧约 30 KB（`http_result` 带 cookie jar、请求头副本、HTTP 客户端缓冲）。`pthread_attr_setstacksize` 显式给值，不赌平台默认 |
 | 图标注册 | 一条 detached 线程，先 `usleep(1.5s)` | 安装器是系统调用，真机可能几十秒不返回。放在 `websrv_listen()` 之前会拖死整个 payload（0.12.0 事故） |
+| 待机保活 | 一条 detached 线程，栈 256 KB，1 秒一轮 | 电源状态查询、PowerTick、RequestToKeepMainOnStandby 都是系统调用；常驻轮询不能占下载线程，也不能在 HTTP 串行线程里睡。启动时先同步试一次保持接口，把「固件不支持」提前到日志里 |
 
 ## 锁与落盘
 
@@ -68,6 +69,33 @@
 - 口诀：**这次一行没加 = ELF 没加载；有「main 进入」没「监听端口」= 早期崩；
   有「监听端口」没「通知已发出」= 被阻塞在两者之间。**
 - 下载的每个文件记 开始/完成/卡住/重试，失败时附 CDN 原话和 URL 实际长度。
+
+## 待机与保活（0.19.0，红线）
+
+- **只能调三个真机验证过的 SysAbi 符号**：`sceSystemStateMgrGetCurrentState`（状态在返回值里，
+  也兼容出参）、`sceSystemServicePowerTick`（重置自动待机计时，约每 30 秒一次）、
+  `sceSystemStateMgrRequestToKeepMainOnStandby(name)`（请求保持在 500，会过期，需每 5 秒用
+  `pan-dl A` / `pan-dl B` 两个名字轮换续）。**不要猜别的接口**：`ExtendShutdownTimer` 实测
+  返回成功但会卡死。固件返回 `0xffffffb2` 表示不支持，按关闭处理。
+- **非安全盘绝不允许开着文件进深度睡眠**：USB（`/mnt/usbN`）等盘上只要有打开的文件，主机进
+  300 深度睡眠后唤醒会卡死。做法是把「静默期」（状态 500/300，或唤醒后 15 秒宽限）作为守卫信号：
+  静默期队列不放行非安全盘任务；运行中的非安全盘任务先记 `standby_pause` 再暂停（保留
+  `.part` / `.part.map`、由 worker 关掉 fd），唤醒后只恢复自己暂停且目录可访问的任务。
+  若待机打断了压缩包解压，记 `standby_reextract`，唤醒后带覆盖标记重新解压。
+- **安全盘**：`/data` 始终安全；M.2（`/mnt/ext1` 视图）只在 `/mnt/original_m2` 这个目录存在
+  （即映射可用）时算安全；其它一律按不安全处理。判断集中在 `src/storage.c`。
+- **M.2 读写必须走原始挂载**：`/mnt/ext1` 是显示视图，真实 IO 用 `/mnt/original_m2` 下的同路径。
+  下载、解压、安装、`/api/fs/list` 都经 `storage_io()` 映射；落盘与页面仍用视图路径，不要
+  在队列/任务结构里改成原始路径。新增任何直接碰文件系统的入口都要先过 `storage_io()` 和
+  `storage_is_safe()`。
+- **USB 上已交给安装器的任务不暂停**：`inst_task_busy(id)` 为真（安装仍在进行）时跳过待机暂停，
+  由 `inst_active()` 让保活线程继续 PowerTick / 保持在线，直到安装器把数据拉完
+  （流式安装要等 finished 且空闲 30 秒、本机安装要等已被拉取完或启动 180 秒内视为在拉取）。
+  这条与待机模式开关无关：只要安装进行中就要保活。
+- **监听自愈**：`websrv_listen` 每 2 秒 `poll` 一次，发现墙钟跳变、poll 异常、accept 失败或
+  `websrv_probe_self(port)` 连不上 `127.0.0.1:port` 就返回，主循环重建监听。不要改回阻塞
+  `accept`；休眠/网络切换后端口会在但不再响应请求。
+- 真机前提：PS5 设置里打开「保持网络连接」，否则主机仍会在后台切断网络。
 
 ## 安全边界（明确写下来，别猜）
 
