@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.22.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.22.1**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -75,6 +75,7 @@
 | 0.20.0 | **单卷存储模式压缩包自动边下边装**（本地构建，未推送）：「下载完成后自动安装」预检分流——单卷、未加密、非固实、存储模式（m0）的 RAR/ZIP 走偏移映射边下边装并保留原压缩包；压缩模式（RAR5 m1–m5 / ZIP Deflate）、加密、分卷仍完整下载后由 wfm-7zip-helper 解压；移除压缩模式 Path B 与旧 `stream_rar` 开关残留 |
 | 0.21.0 | **重捋省空间逻辑**（本地构建，未推送）：省空间成为删/留原文件与单卷存储模式压缩包是否边下边装的总开关——未勾选省空间时 `.pkg` 与单卷存储模式压缩包先完整下载再安装并保留原文件（存储包改为偏移映射直装内嵌 pkg，不解压）；勾选省空间时存储包边下边装、安装数据拉完后删除原压缩包，`.pkg` 与压缩包解出的最大 pkg 同样安装后删除；修复存储模式边下边装勾选省空间后压缩包不删的问题 |
 | 0.22.0 | **安装方式改为自动选择 / 先下后装两种**（本地构建，未推送）：两个复选框互斥、可都不勾；都不勾时不自动安装并隐藏「省空间」。自动选择：`.pkg` 与单卷存储模式压缩包边下边装；先下后装：二者先完整下载再安装；其它压缩包两种模式都是下载 → 解压 → 删原压缩包 → 安装最大 pkg。是否删除原文件（pkg/存储压缩包/最大 pkg）只由省空间决定；后端强制互斥并在两项都不选时清掉省空间 |
+| 0.22.1 | **夸克登录后显示账号名**：`/1/clouddrive/member` 只有会员与容量、不含昵称，改从 `pan.quark.cn/account/info` 取 `data.nickname`；旧会话首次加载状态时回填一次 |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
 
@@ -1053,3 +1054,20 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   不依赖「省空间」开关也会删除已安装的最大 pkg；其它小 pkg 与其它类型解压文件保持原样。
 - **RAR 条目按目标相对路径匹配**：`rar_stream_run` / `rar_extract_local` 解压全部条目时按
   `pkg_rel` 区分最大 pkg 与其它文件；`zip_stream_run` 按预检条目表从文件头顺序拉取并落盘。
+
+## 0.22.1：夸克登录后显示账号名
+
+- **现象**：扫码或粘贴 cookie 登录夸克后，页面状态只显示「已登录 · 共 …，已用 …」，不显示账号昵称；
+  百度登录后昵称正常。
+- **原因**：`quark_whoami()` 从 `/1/clouddrive/member` 返回里找 `data.nickname` / `data.nick_name` /
+  `data.user_name` / `nickname`，但该接口是会员与容量文档，真实返回中没有昵称字段；夸克的昵称在账号
+  接口 `pan.quark.cn/account/info` 的 `data.nickname` 里（扫码换会话用的同一个接口）。
+- **修复（`src/quark.c`）**：`quark_whoami()` 先按原逻辑取容量/会员；若 member 里仍没有昵称，调用
+  `account_nickname()`（由 `quark_refresh_nickname()` 封装）请求 `https://pan.quark.cn/account/info?fr=pc&platform=pc`（带会话 cookie），
+  从 `data.nickname`（兼容 `data.nick_name` / `data.user_name` / `nickname` / `data.member.nickname`）
+  取账号名。取昵称失败不影响登录校验与容量显示。
+- **旧会话回填（`src/api.c`）**：`/api/quark/status` 读到 `valid && !nickname[0]` 的旧磁盘会话时调用
+  一次 `quark_refresh_nickname()` 并 `quark_save()`，升级后刷新页面即可显示账号名，无需重新登录。
+- **测试与 CI**：CI 版本断言升到 0.22.1，新增昵称取自 `/account/info` 与状态接口回填旧会话的静态断言；
+  页面测试无需改动（页面本就显示 `d.nickname`）。
+- 版本号升至 0.22.1（Makefile / `assets/index.html` `PAGE_V` / README / 本文档）。

@@ -46,3 +46,17 @@
 
 `/api/quark/probe?path=...` 就是为此存在的：任意路径，原样返回。
 猜错的时候，看到的是真实字节，而不是「你的网盘是空的」。
+
+## 账号昵称：不在 member，在 account/info
+
+`/1/clouddrive/member` 是会员与容量文档（`member_type`、`total_capacity`、`use_capacity` 等），
+**不返回任何昵称字段**；在它里面找 `nickname` 只会一直为空（页面表现为只显示「已登录」）。
+当前账号昵称取自与扫码换会话同一个账号接口：
+
+```
+GET https://pan.quark.cn/account/info?fr=pc&platform=pc   （带会话 Cookie）
+-> data.nickname
+```
+
+`quark_whoami()` 仍以 member 的返回判断会话是否有效并读容量；昵称在 member 缺失时再从
+`/account/info` 取，失败只是不显示名字，不影响登录状态与下载。

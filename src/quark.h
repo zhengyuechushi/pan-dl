@@ -100,6 +100,9 @@ int quark_qr_poll(const char *token, quark_session *s, char *err, size_t errcap)
 
 /* Asks the service who we are. Fills nickname and quota when it can. */
 int quark_whoami(quark_session *s, char *err, size_t cap);
+/* Refreshes only the account nickname from pan.quark.cn/account/info (the
+ * member endpoint carries no nickname). Returns 0 when a name was stored. */
+int quark_refresh_nickname(quark_session *s);
 
 /* Calls an arbitrary API path and copies the raw body out, truncated. This is
  * the debugging surface: path "/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid=0"

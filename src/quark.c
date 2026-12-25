@@ -937,6 +937,66 @@ first_str(const json_value *root, const char *const *names, int n) {
   return NULL;
 }
 
+/* Reads the account name from the account endpoint. /1/clouddrive/member is a
+ * membership and capacity document and carries no nickname at all (checked
+ * against live answers and every other client), so asking it for one can only
+ * ever come back empty. The /account/info endpoint is the same one the scan
+ * flow already uses, and once there is a cookie it answers with
+ * data.nickname. The name is display data: a failed call is silent and never
+ * fails the whoami that the login flow depends on. */
+static int
+account_nickname(const quark_session *s, char *out, size_t cap) {
+  static const char *const names[] = {"data.nickname", "data.nick_name",
+                                      "data.user_name", "nickname",
+                                      "data.member.nickname"};
+  static http_result meta;
+  char *body = NULL;
+  char err[200];
+  char perr[120];
+  json_value *root;
+  const char *nick;
+  int rc = -1;
+
+  if(!out || cap == 0 || !s || !s->cookie[0]) {
+    return -1;
+  }
+  out[0] = 0;
+  if(fetch(QUARK_ORIGIN "/account/info?fr=pc&platform=pc", s->cookie,
+           "application/json, text/plain, */*", &body, &meta, err,
+           sizeof(err))) {
+    return -1;
+  }
+  root = json_parse(body, perr, sizeof(perr));
+  free(body);
+  if(!root) {
+    return -1;
+  }
+  nick = first_str(root, names, (int)(sizeof(names) / sizeof(names[0])));
+  if(nick) {
+    snprintf(out, cap, "%s", nick);
+    rc = 0;
+  }
+  json_free(root);
+  return rc;
+}
+
+/* Fills s->nickname from the account endpoint, leaving the rest of the
+ * session untouched. Used by whoami as a fallback and by /api/quark/status to
+ * backfill sessions saved before the name was read from the right place. */
+int
+quark_refresh_nickname(quark_session *s) {
+  char name[64];
+
+  if(!s || !s->valid) {
+    return -1;
+  }
+  if(account_nickname(s, name, sizeof(name))) {
+    return -1;
+  }
+  snprintf(s->nickname, sizeof(s->nickname), "%s", name);
+  return 0;
+}
+
 int
 quark_whoami(quark_session *s, char *err, size_t cap) {
   static const char *const names[] = {"data.nickname", "data.nick_name",
@@ -968,6 +1028,8 @@ quark_whoami(quark_session *s, char *err, size_t cap) {
   nick = first_str(root, names, (int)(sizeof(names) / sizeof(names[0])));
   if(nick) {
     snprintf(s->nickname, sizeof(s->nickname), "%s", nick);
+  } else {
+    (void)quark_refresh_nickname(s);
   }
   s->total_bytes = first_int(root, totals, (int)(sizeof(totals) / sizeof(totals[0])));
   s->used_bytes = first_int(root, useds, (int)(sizeof(useds) / sizeof(useds[0])));

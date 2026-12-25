@@ -1431,6 +1431,15 @@ api_quark_status(struct MHD_Connection *conn) {
   char json[1100];
 
   session_load(&s);
+  /* Sessions saved before the nickname was read from /account/info (or whose
+   * one-off fetch happened while the network was down) sit on disk with an
+   * empty name and would keep showing only "已登录". Fill it once, on the
+   * page's single status load; failure leaves the stored session alone. */
+  if(s.valid && !s.nickname[0]) {
+    if(quark_refresh_nickname(&s) == 0) {
+      quark_save(&s);
+    }
+  }
   json_escape(enick, sizeof(enick), s.nickname);
   json_escape(eerr, sizeof(eerr), quark_last_error());
   snprintf(json, sizeof(json),
