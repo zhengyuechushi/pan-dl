@@ -4739,13 +4739,16 @@ drop_partials(const dl_task *t) {
   prune_empty_parents(t);
 }
 
-/* "下载后再装"（非边下边装）完成后的省空间清理监视：
+/* "下载后再装"（非边下边装）完成后的安装监视：
  * inst_start_file 返回 0 只表示 PS5 接受了安装任务，pkg 还在通过回环源被拉取。
- * 另起一个轻量线程等 PS5 把数据拉完（连接全关且静默），再在省空间开启时删掉
- * 原 .pkg 并把任务标成"已安装"。被拒、中止、超时或已被别的安装顶替一律保留。 */
+ * 另起一个轻量线程等 PS5 把数据拉完（连接全关且静默）：省空间开启时删掉
+ * 原 .pkg 并把任务标成"已安装"（压缩包自动安装的最大 pkg 同样只在省空间开启时删）；
+ * 省空间未开启则保留安装包。被拒、中止、超时或已被别的安装顶替一律保留。 */
 struct post_watch_arg {
   int task_id;
-  int remove_after; /* 1：压缩包解压任务，拉取完成即删最大 pkg（其它解压文件保留） */
+  /* 1：压缩包解压出的最大 pkg（仅用于日志标签）。删包只由「省空间」开关决定：
+   * 未勾选省空间时，安装数据拉取完成后保留安装包。 */
+  int arc_pkg;
   char full[1024];
   char name[512];
   long long size;
@@ -4791,8 +4794,9 @@ post_inst_watch_thread(void *arg) {
   char diag[360];
 
   inst_local_pull_diag(w->task_id, diag, sizeof(diag));
-  boot_trace("省空间：开始监视下载后再装 %s，目标文件 %s：%s", w->name,
-             w->full, diag);
+  boot_trace("%s：开始监视安装拉取 %s，目标文件 %s：%s",
+             w->arc_pkg ? "下载完成后安装（压缩包）" : "下载完成后再装",
+             w->name, w->full, diag);
 
   for(i = 0; i < 2400; i++) { /* 最多等 2 小时，每 3 秒查一次 */
     int st = inst_local_pull_done(w->task_id);
@@ -4805,27 +4809,34 @@ post_inst_watch_thread(void *arg) {
       return NULL;
     }
     if(st > 0) {
-      if(w->remove_after || dl_stream_trim_enabled()) {
+      /* 删包只受「省空间」开关控制：未勾选时，压缩包流程与普通下载后安装
+       * 都保留安装包（压缩包流程的最大 pkg 不再无条件删除）。 */
+      if(dl_stream_trim_enabled()) {
         if(trim_remove_downloaded_pkg(w->task_id, w->name, w->full, w->size)) {
           boot_trace("%s：已删除安装包 %s（%lld 字节，已复查磁盘不存在）",
-                     w->remove_after ? "下载完成后安装（压缩包）：最大 pkg 安装完成"
-                                     : "省空间",
+                     w->arc_pkg ? "下载完成后安装（压缩包）：最大 pkg 安装完成"
+                                : "省空间",
                      w->full, w->size);
         } else {
           boot_trace("%s：%s 已确认供数完成，但删除 %s 未生效（文件被移动/"
                      "重下或仍在被写入）",
-                     w->remove_after ? "下载完成后安装（压缩包）" : "省空间",
+                     w->arc_pkg ? "下载完成后安装（压缩包）" : "省空间",
                      w->name, w->full);
         }
+      } else if(w->arc_pkg) {
+        boot_trace("下载完成后安装（压缩包）: %s 安装完成，未开启省空间，最大 pkg 保留",
+                   w->name);
       } else {
         boot_trace("下载完成后再装: %s 已完成安装数据拉取，安装包保留", w->name);
       }
       free(w);
       return NULL;
     }
-    if(i > 0 && i % 7 == 0) { /* 约每 21 秒打一次未删原因 */
+    if(i > 0 && i % 7 == 0) { /* 约每 21 秒打一次等待原因 */
       inst_local_pull_diag(w->task_id, diag, sizeof(diag));
-      boot_trace("省空间：仍在等安装拉取完成，暂不删包 %s：%s", w->name, diag);
+      boot_trace("安装后监视：仍在等安装拉取完成%s %s：%s",
+                 dl_stream_trim_enabled() ? "，暂不删包" : "，安装包保留",
+                 w->name, diag);
     }
     sleep(3);
   }
@@ -4836,7 +4847,7 @@ post_inst_watch_thread(void *arg) {
 
 static void
 post_inst_watch_start(int task_id, const char *full, const char *name,
-                      int remove_after) {
+                      int arc_pkg) {
   struct post_watch_arg *w;
   struct stat st;
   pthread_t th;
@@ -4847,7 +4858,7 @@ post_inst_watch_start(int task_id, const char *full, const char *name,
     return;
   }
   w->task_id = task_id;
-  w->remove_after = remove_after ? 1 : 0;
+  w->arc_pkg = arc_pkg ? 1 : 0;
   snprintf(w->full, sizeof(w->full), "%s", full ? full : "");
   snprintf(w->name, sizeof(w->name), "%s", name ? name : "");
   if(stat(w->full, &st) == 0) {
