@@ -62,6 +62,19 @@
   .opt-item:last-child { border-bottom: 0; }
   .opt-item .row.opt-row { border-bottom: 0; padding-bottom: 6px; }
   .opt-item .opt-note { margin: 0 0 4px 0; padding: 0 10px; font-size: 12.5px; line-height: 1.55; }
+  /* 0.22.0：自动选择 / 先下后装并排在同一行、各占一半；勾选一项时另一项
+   * 变暗（仍可点击切换，勾另一个会自动取消当前项） */
+  .inst-mode-row { display: flex; gap: 10px; margin: 4px 0 8px; }
+  .inst-mode-opt {
+    flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 11px 12px; border: 1px solid #2a323d; border-radius: 10px;
+    background: #1a2028; cursor: pointer; user-select: none; transition: opacity .15s;
+  }
+  .inst-mode-opt:hover { background: #1f2630; }
+  .inst-mode-opt input[type=checkbox] { width: 24px; height: 24px; min-width: 24px; }
+  @media (pointer: coarse), (max-width: 640px) {
+    .inst-mode-opt input[type=checkbox] { width: 32px; height: 32px; min-width: 32px; }
+  }
   @media (pointer: coarse), (max-width: 640px) {
     .row.opt-row { padding: 16px 12px; }
     .row.opt-row input[type=checkbox] { width: 36px; height: 36px; min-width: 36px; }
@@ -205,14 +218,16 @@
       <div class="card" id="instOptCard">
         <h2>安装方式（测试）</h2>
         <div class="opt-item">
-          <label class="row opt-row" for="streamOn">
-            <span class="k">自动选择</span>
-            <span class="v"><input type="checkbox" id="streamOn"></span>
-          </label>
-          <label class="row opt-row" for="instAfterOn">
-            <span class="k">先下后装</span>
-            <span class="v"><input type="checkbox" id="instAfterOn"></span>
-          </label>
+          <div class="inst-mode-row">
+            <label class="inst-mode-opt" for="streamOn" id="streamOpt">
+              <span class="k">自动选择</span>
+              <input type="checkbox" id="streamOn">
+            </label>
+            <label class="inst-mode-opt" for="instAfterOn" id="instAfterOpt">
+              <span class="k">先下后装</span>
+              <input type="checkbox" id="instAfterOn">
+            </label>
+          </div>
           <p class="note opt-note" id="instModeState">正在读取设置…</p>
         </div>
         <div class="opt-item" id="trimItem" style="display:none">
@@ -1408,6 +1423,9 @@
       : (a
         ? '已开启：pkg 和单卷存储压缩包先下后装，其它压缩包解压后安装最大pkg'
         : '未选中：不自动安装，文件只下载不安装'));
+    /* 勾选一项时另一项变暗（仍可点击切换，点击即互斥取消当前项）。 */
+    el('streamOpt').style.opacity = (a && !s) ? '.45' : '';
+    el('instAfterOpt').style.opacity = (s && !a) ? '.45' : '';
     el('trimItem').style.display = (s || a) ? '' : 'none';
     if (!trimArmed) {
       trimNote(!!el('trimOn').checked);

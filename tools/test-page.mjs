@@ -1079,6 +1079,9 @@ pollInstallSettings();
 check('默认两个安装方式都未勾选时隐藏省空间',
       streamBox.checked === false && instAfterBox.checked === false &&
       trimItem.style.display === 'none');
+check('两个安装方式都未勾选时两项亮度一致（未变暗）',
+      nodeFor('streamOpt').style.opacity === '' &&
+      nodeFor('instAfterOpt').style.opacity === '');
 
 /* 0.22.0：勾选自动选择 → 发 stream=1，互斥取消先下后装，省空间行显示出来。 */
 streamBox.checked = true;
@@ -1090,6 +1093,10 @@ drain();
 check('自动选择保存为 stream=1 且后端清掉 inst_after',
       settingsState.stream === 1 && settingsState.inst_after === 0 &&
       streamBox.checked === true && instAfterBox.checked === false);
+check('勾选自动选择时先下后装变暗（仍可点击）',
+      nodeFor('instAfterOpt').style.opacity === '.45' &&
+      nodeFor('streamOpt').style.opacity === '' &&
+      instAfterBox.disabled === false);
 check('自动选择提示说明 pkg/存储压缩包边下边装且其它压缩包解压安装',
       nodeFor('instModeState').textContent ===
         '已开启：pkg 和单卷存储压缩包边下边装，其它压缩包解压后安装最大pkg',
@@ -1105,6 +1112,10 @@ drain();
 check('先下后装保存为 inst_after=1 且后端清掉 stream',
       settingsState.inst_after === 1 && settingsState.stream === 0 &&
       instAfterBox.checked === true && streamBox.checked === false);
+check('勾选先下后装时自动选择变暗（仍可点击）',
+      nodeFor('streamOpt').style.opacity === '.45' &&
+      nodeFor('instAfterOpt').style.opacity === '' &&
+      streamBox.disabled === false);
 check('先下后装提示说明 pkg/存储压缩包先下后装且其它压缩包解压安装',
       nodeFor('instModeState').textContent ===
         '已开启：pkg 和单卷存储压缩包先下后装，其它压缩包解压后安装最大pkg',
@@ -1121,6 +1132,9 @@ check('两个都不勾选时省空间隐藏并清空勾选',
       settingsState.stream === 0 && settingsState.inst_after === 0 &&
       settingsState.trim === 0 && trimItem.style.display === 'none' &&
       trimBox.checked === false);
+check('两个都不勾选时两项亮度恢复一致',
+      nodeFor('streamOpt').style.opacity === '' &&
+      nodeFor('instAfterOpt').style.opacity === '');
 check('两项都不选时共用提示为不自动安装、只下载不安装',
       nodeFor('instModeState').textContent ===
         '未选中：不自动安装，文件只下载不安装',
@@ -1164,6 +1178,15 @@ pollInstallSettings();
         cardHtml.indexOf('id="instModeState"') === cardHtml.lastIndexOf('id="instModeState"') &&
         cardHtml.indexOf('streamState') < 0 && cardHtml.indexOf('instAfterState') < 0 &&
         cardHtml.indexOf('streamRar') < 0);
+  /* 0.22.0：自动选择与先下后装并排在同一行（.inst-mode-row），提示在其下方 */
+  const rowAt = cardHtml.indexOf('class="inst-mode-row"');
+  const rowEnd = rowAt >= 0 ? cardHtml.indexOf('</div>', cardHtml.indexOf('id="instAfterOn"')) : -1;
+  check('自动选择与先下后装并排在同一行且提示在行下方',
+        rowAt >= 0 && rowEnd > rowAt &&
+        rowAt < cardHtml.indexOf('id="streamOpt"') &&
+        cardHtml.indexOf('id="streamOpt"') < cardHtml.indexOf('id="instAfterOpt"') &&
+        cardHtml.indexOf('id="instAfterOn"') < rowEnd &&
+        rowEnd < cardHtml.indexOf('id="instModeState"'));
   /* 省空间整行放在一个可隐藏的容器里（0.22.0） */
   check('省空间开关带可隐藏容器且默认 display:none',
         /id="trimItem"[^>]*style="display:none"/.test(cardHtml) &&

@@ -726,7 +726,9 @@ baidu add: 勾选 1 项（目录 1 个），展开 6 个文件，目标 /data/ho
   整行包在 `#trimItem` 中，未选安装方式时 `display:none`；勾选互斥改成直接取消另一项并立刻 POST
   `stream=` / `inst_after=`（勾一个、另一个取消），返回后按响应回填并更新提示；
   `renderInstNotes()` 统一提示文案（≤45 字）；省空间的 6 秒二次确认不变。
-  「自动选择」「先下后装」合在同一个条目、共用一条提示 `#instModeState`（替代原 `streamState` /
+  「自动选择」「先下后装」并排在同一行（`.inst-mode-row` 内各占一半的 `.inst-mode-opt` 卡片，
+  勾选一项时另一项 `style.opacity = '.45'` 变暗但仍可点击切换），合在同一个条目、共用下方的
+  一条提示 `#instModeState`（替代原 `streamState` /
   `instAfterState`）：都不勾「未选中：不自动安装，文件只下载不安装」，自动选择「已开启：pkg 和单卷
   存储压缩包边下边装，其它压缩包解压后安装最大pkg」，先下后装「已开启：pkg 和单卷存储压缩包先下后装，
   其它压缩包解压后安装最大pkg」；省空间开启提示改为「已开启：安装后删除原文件（pkg/单卷存储压缩包/

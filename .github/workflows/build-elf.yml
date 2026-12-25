@@ -638,6 +638,12 @@ jobs:
           assert '下载完成后自动安装' not in page and \
                  '边下边装：.pkg安装包' not in page, \
               'old install mode labels are still on the page'
+          assert 'class="inst-mode-row"' in page and \
+                 'id="streamOpt"' in page and \
+                 'id="instAfterOpt"' in page and \
+                 "el('streamOpt').style.opacity" in page and \
+                 "el('instAfterOpt').style.opacity" in page, \
+              'install mode row layout or dim state is missing'
           assert 'if(store_direct) {' in dl and 'if(store_stream) {' in dl, \
               'store-mode preflight branches are missing'
           assert 'dl_store_direct_install' in dl and \
