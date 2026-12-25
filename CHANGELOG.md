@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.19.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.20.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -72,6 +72,7 @@
 | 0.18.1 | 「下载完成后自动安装」的压缩包流程：最大 pkg 安装完成后的删留改由「省空间」开关决定（未勾选保留最大 pkg，勾选且安装数据拉取完成后删除；撤销 0.17.3 起不依赖省空间开关即删的设定） |
 | 0.18.2 | 百度下载队列「并发」旁新增「连接数量」：单文件分片连接数默认 8、可调 1–16（`settings.txt` 的 `bd_conns=`），用于按线路实测调整百度限速下的连接数 |
 | 0.19.0 | **待机保持**（本地构建，未推送）：默认自动，有下载/安装时保持主机在线；待机前暂停 USB 等非安全盘任务并关文件、唤醒后续传（解压半成品自动重解）；M.2 走 `/mnt/original_m2` 原始挂载继续下；已交给安装器的 USB 任务保活到装完；唤醒后监听自愈；页面「待机」卡片与 `standby=` 设置 |
+| 0.20.0 | **单卷存储模式压缩包自动边下边装**（本地构建，未推送）：「下载完成后自动安装」预检分流——单卷、未加密、非固实、存储模式（m0）的 RAR/ZIP 走偏移映射边下边装并保留原压缩包；压缩模式（RAR5 m1–m5 / ZIP Deflate）、加密、分卷仍完整下载后由 wfm-7zip-helper 解压；移除压缩模式 Path B 与旧 `stream_rar` 开关残留 |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
 
@@ -691,6 +692,35 @@ baidu add: 勾选 1 项（目录 1 个），展开 6 个文件，目标 /data/ho
 - 历史版本的 ELF 不进仓库（`.gitignore` 已排除 `deliverables-stage*/`），需要时从 GitHub Actions
   对应 run 的 artifacts 重新下载。
 
+
+## 0.20.0：单卷存储模式压缩包自动边下边装（只保留 Path A）（本地构建，未推送）
+
+- **背景结论**：实测网络上的 pkg 压缩包基本是 RAR5 压缩模式（m1–m5，如 1.78 GB 包用 2 GB
+  字典、23 GB 分卷包用 512 MB 字典），存储模式（m0）很少。压缩模式的顺序流式解压（Path B）
+  在 PS5 上不成立：安装器启动先读包尾约 55 MiB 元数据，而压缩流必须从头解压到末尾才能提供，
+  安装与下载几乎不重叠；0.17.2 真机 1.66 GiB ZIP 就 120 秒超时（`0x80431068`）转本地安装。
+  因此 0.20.0 只恢复**存储模式 Path A**，删除压缩模式 Path B 的接入。
+- **触发方式**：不新增开关。开启「下载完成后自动安装」后，`dl_archive_after_attempt()` 在原有
+  下载前预检（最大 pkg、加密、分卷、字典、磁盘）通过后，若判定为单卷、未加密、非固实、
+  `method == 0`、`pack_size == pkg_size`、pkg 连续存放（`data_off + pkg_size <= 压缩包大小`）、
+  总大小 ≥ 64 MiB，则改走 `dl_archive_store_stream()`（原 `dl_rar_attempt` 的 Path A）：
+  `dl_segmented()` 分片下载压缩包，经 `inst_stream_begin_at()` 的 `base_off` 把 pkg 坐标映射到
+  压缩包内偏移，回环源随机供数（尾部 3 片优先，下载仍支持 `.part.map` 断点续传）。
+- **完成与兜底**：下载完成保留原压缩包（不落盘解压产物，磁盘只需放得下压缩包；预检空间按
+  「剩余压缩包 + 32 MiB」核对）。若安装器已接管（`inst_stream_owned` 为真），清 `archive_after`
+  直接结束，不调 helper；若未接管或安装器中途放弃，保留 `archive_after=1`，由 worker 走
+  0.19.0 的标准 `wfm-7zip-helper` 解压流程安装最大 pkg，已下载的压缩包不重下。
+- **删除 Path B 接入与旧残留**：删除 `dl_rar_attempt`（原 Path B 压缩流入口）、
+  `dl_stream_rar_enabled()` / `dl_set_stream_rar()`、`DL_STREAM_RAR_LEGACY` 与 `stream_rar`
+  设置/JSON 残留；`dl.c` 不再调用 `rar_stream_run()` / `zip_stream_run()`（`rarstream.c` 中的
+  流式解压实现与 `tools/test-rarstream.c` 单测保留但不再接入下载流程）。压缩/加密/分卷压缩包
+  完整下载后由 helper 解压的 0.19.0 流程不变；内置解压回退与下载前预检全部保留。
+- **页面提示**：开启「下载完成后自动安装」的提示改为「单卷存储模式压缩包直接边下边装；
+  压缩模式/加密/分卷压缩包需wfm-7zip-helper.elf解压」；`PAGE_V` 升至 0.20.0。
+- **测试与 CI**：页面测试更新提示断言；CI 新增 0.20.0 断言（`dl_archive_store_stream`、
+  `inst_stream_begin_at`、预检存储模式条件、`dl.c` 无 `rar_stream_run(`/`zip_stream_run(`、
+  无 `stream_rar`/`dl_stream_rar_enabled`、兜底日志、版本号与页面版本）。
+- 版本号升至 0.20.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文档）。
 
 ## 0.19.0：待机保持（默认自动；M.2 直连；USB 任务待机暂停 / 安装保活到装完）（本地构建，未推送）
 

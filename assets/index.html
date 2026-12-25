@@ -553,7 +553,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.19.0';
+  var PAGE_V = '0.20.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1414,7 +1414,7 @@
       return;
     }
     text('instAfterState', on
-      ? '已开启：.pkg 自动安装；压缩包解压需wfm-7zip-helper.elf'
+      ? '已开启：.pkg 自动安装；单卷存储模式压缩包直接边下边装；压缩模式/加密/分卷压缩包需wfm-7zip-helper.elf解压'
       : '关闭中：.pkg 与压缩包均不自动安装');
   }
 

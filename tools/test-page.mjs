@@ -1150,7 +1150,8 @@ pollInstallSettings();
 
 instAfterBox.checked = true;
 instAfterBox.onchange();
-check('开启下载完成后自动安装的提示注明解压需 wfm-7zip-helper.elf',
+check('开启下载完成后自动安装的提示注明单卷存储模式边下边装且解压需 wfm-7zip-helper.elf',
+      /单卷存储模式.*边下边装/.test(nodeFor('instAfterState').textContent) &&
       /wfm-7zip-helper\.elf/.test(nodeFor('instAfterState').textContent),
       nodeFor('instAfterState').textContent);
 drain();

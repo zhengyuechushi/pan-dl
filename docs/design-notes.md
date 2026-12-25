@@ -70,6 +70,23 @@
   有「监听端口」没「通知已发出」= 被阻塞在两者之间。**
 - 下载的每个文件记 开始/完成/卡住/重试，失败时附 CDN 原话和 URL 实际长度。
 
+## 压缩包边下边装（0.20.0，红线）
+
+- **只有存储模式（Path A）能边下边装**：单卷、未加密、非固实、`method == 0`、`pack_size ==
+  pkg_size` 的 RAR/ZIP，由「下载完成后自动安装」的预检自动分流到 `dl_archive_store_stream()`，
+  靠 `dl_segmented()` 分片下载 + `inst_stream_begin_at()` 偏移映射供数。写入磁盘的是原压缩包，
+  不产生解压中间文件；下载完成后保留原包给安装器读。
+- **不要再接入压缩模式 Path B**（`rar_stream_run` / `zip_stream_run` 顺序流式解压）：PS5 安装器
+  先读包尾元数据，压缩流必须从头解到末尾，安装与下载几乎不重叠；且内置 libarchive 在 Pan-DL
+  主进程里吃字典内存、不支持断点续传、多连接还要额外压缩缓存。压缩模式（RAR m1–m5 / ZIP
+  Deflate）、加密、分卷、pkg 跨卷一律走「完整下载 → `wfm-7zip-helper` 解压 → 安装」。
+- **安装器未接管 / 中断的兜底**：Path A 下载完成后若 `inst_stream_owned()` 为假，保留
+  `archive_after=1`，worker 走标准 helper 解压流程（压缩包已完整落盘，不重下）。不要删掉这条
+  兜底，否则安装器忙或超时时任务会停在“已完成”却没有安装。
+- **不设独立开关**：页面/设置里不要再加 `stream_rar` 之类开关；旧 `stream_rar` 设置已删。
+- 存储模式 Path A 的预检与普通压缩包共用 `dl_archive_after_attempt()`；改预检时不要跳过加密、
+  分卷、pkg 跨卷、字典上限与磁盘检查。
+
 ## 待机与保活（0.19.0，红线）
 
 - **只能调三个真机验证过的 SysAbi 符号**：`sceSystemStateMgrGetCurrentState`（状态在返回值里，

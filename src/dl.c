@@ -136,17 +136,11 @@ static int g_stream_install = 1;
  * 下载数据写成分块、PS5 读完即删，磁盘占用从约 2 倍包体降到约 1 倍。 */
 static int g_trim_install = 0;
 static int g_inst_after = 0;
-/* 0.18.0 起「边下边装：单个压缩包」功能下线：页面开关、/api/settings 的
- * stream_rar 参数与 settings.txt 的 stream_rar 读写都已移除，下载流程也不
- * 再进入该分支。相关实现（dl_rar_attempt 及 rarstream.c 的流式解压/扫描、
- * dl_segmented 的 map_* 参数、inst_stream_begin_at 的 base_off 映射）保留
- * 备用；日后恢复时把 DL_STREAM_RAR_LEGACY 改为 1，并恢复 api.c 参数与
- * assets/index.html 的开关即可。 */
-#define DL_STREAM_RAR_LEGACY 0
-#if DL_STREAM_RAR_LEGACY
-/* 0.17.0/0.17.1 边下边装：单个压缩包（.rar / .zip），默认关，settings.txt stream_rar=0/1 */
-static int g_stream_rar = 0;
-#endif
+/* 0.20.0：单卷压缩包的边下边装只保留「存储模式」Path A（偏移映射，零解压），
+ * 仅在「下载完成后自动安装」开启时由预检自动分流（不另设开关）。压缩模式
+ * （RAR m1–m5 / ZIP Deflate）不再走顺序流式解压（Path B 已删除）：PS5 先读
+ * 包尾元数据，压缩流要解到末尾才拿得到，安装与下载几乎不重叠，还要在本进程
+ * 承担大字典解压内存与不可续传的风险；这类包一律完整下载后交给 helper。 */
 static int g_next_id = 1;
 /* 0.19.0 待机保持：模式 0 关闭 / 1 自动（默认自动）、守卫静默标志，以及由
  * 待机守卫暂停、等待唤醒后自动恢复的任务 id 名单（仅内存）。 */
@@ -199,9 +193,6 @@ static int dl_segmented(dl_task *t, int fd, long long disk, long long total,
                         int conns, int trim, const char *tdir,
                         const char *map_name, long long map_base,
                         long long map_pkg);
-static int dl_rar_attempt(dl_task *t, int fd, long long have, long long total,
-                          int can_range, const char *hdrs, const char *ua,
-                          const char *part, const char *final);
 static int dl_archive_after_attempt(dl_task *t, int fd, long long have,
                                     long long total, int can_range,
                                     const char *hdrs, const char *ua,
@@ -635,10 +626,6 @@ load_settings(void) {
     } else if(!strncmp(line, "standby=", 8)) {
       /* 0.19.0 待机保持：0 关闭 / 1 自动。旧版本没有这一行，默认自动。 */
       g_standby_mode = atoi(line + 8) ? 1 : 0;
-#if DL_STREAM_RAR_LEGACY
-    } else if(!strncmp(line, "stream_rar=", 11)) {
-      g_stream_rar = atoi(line + 11) ? 1 : 0;
-#endif
     }
   }
   fclose(f);
@@ -668,9 +655,6 @@ save_settings(void) {
           "stream=%d\ntrim=%d\ninst_after=%d\nbd_conns=%d\nstandby=%d\n",
           g_dir, g_limit[0], g_limit[1], g_limit[2], g_stream_install,
           g_trim_install, g_inst_after, g_bd_conns, g_standby_mode);
-#if DL_STREAM_RAR_LEGACY
-  fprintf(f, "stream_rar=%d\n", g_stream_rar);
-#endif
   if(fclose(f) == 0) {
     rename(tmp, path);
   }
@@ -2842,370 +2826,102 @@ zip_http_range_read(void *vctx, long long off, size_t len, unsigned char *dst) {
   return 1;
 }
 
+/* 0.20.0 单卷存储模式压缩包（RAR/ZIP method=0、未加密、非固实、pkg 完整连续）
+ * 的边下边装：沿用 0.17.x 的 Path A——dl_segmented 分片下载压缩包，回环源用
+ * base_off/offset 映射把 pkg 坐标平移到压缩包内 pkg 数据起点（尾部 3 片优先
+ * 下载，PS5 一开始要读的包尾元数据直接命中分片），不经过任何解压器。
+ * 完成的压缩包保留在原处（t->notkept=0）；若安装器没有接管或中途放弃
+ * （inst_stream_owned=0），保留 t->archive_after=1，由 worker 走标准 helper
+ * 解压流程兜底，已下载的压缩包不重下。
+ * 返回 0：下载完成（安装已由流式安装接管，或转 helper 解压）；
+ * 其余 0 done / -1 retry / -2 paused-or-cancelled / -3 permanent（与 dl_attempt 一致）。 */
 static int
-dl_rar_attempt(dl_task *t, int fd, long long have, long long total, int can_range,
-               const char *hdrs, const char *ua, const char *part,
-               const char *final) {
-  const size_t WINSZ = (size_t)(4 * 1024 * 1024);
-  rar_pkg_info info;
-  unsigned char *buf = NULL;
-  long long win_off = 0;
-  int scan_rc = RAR_SCAN_NO;
-  int jumps = 0;
-  int rar_fmt = 0;
-  int is_zip = zip_name_is_zip(t->name);
+dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
+                        const char *part, const char *final,
+                        const rar_pkg_info *info, int is_zip) {
   int conns = task_src(t) == DL_SRC_BAIDU ? dl_bd_conns() : SEG_CONNS;
-  char reason[160];
-  char out_dir[1024];
-  char *oslash;
+  int bd_refreshes = 0;
+  int seg;
+  int frc;
 
-  memset(&info, 0, sizeof(info));
-  reason[0] = 0;
-  snprintf(out_dir, sizeof(out_dir), "%s", final);
-  oslash = strrchr(out_dir, '/');
-  if(oslash && oslash != out_dir) {
-    *oslash = 0;
-  }
-
-  if(is_zip) {
-    zip_http_rd zrd;
-
-    if(!can_range) {
-      boot_trace("边下边装（单个压缩包）%s：服务端不支持 Range，ZIP 按普通下载",
-                 t->name);
-      return 1;
-    }
-    memset(&zrd, 0, sizeof(zrd));
-    zrd.url = t->url;
-    zrd.hdrs = (hdrs && hdrs[0]) ? hdrs : NULL;
-    zrd.ua = ua;
-    zrd.cancel = &t->cancel;
-    scan_rc = zip_scan_pkg(zip_http_range_read, &zrd, total, &info, reason,
-                           sizeof(reason));
-    if(t->pause || t->cancel) {
-      close(fd);
-      if(t->pause) {
-        snprintf(t->err, sizeof(t->err), "已暂停");
-      }
-      return -2;
-    }
-    if(scan_rc != RAR_SCAN_FOUND) {
-      if(zrd.net_fail) {
-        snprintf(t->err, sizeof(t->err), "预读 ZIP 目录失败（网络错误）");
-        close(fd);
-        return -1;
-      }
-      boot_trace("边下边装（单个压缩包）%s：ZIP 预扫描未接管（%s），按普通 ZIP 下载",
-                 t->name, reason[0] ? reason : "未找到安装包");
-      return 1;
-    }
-    goto scan_done;
-  }
-
-  buf = (unsigned char *)malloc(WINSZ);
-  if(!buf) {
-    return 1;
-  }
-
-  for(jumps = 0; jumps < 16; jumps++) {
-    http_req req;
-    http_result res;
-    rar_win_sink sink;
-    long long win_end = win_off + (long long)WINSZ - 1;
-    long long next_off = win_off;
-
-    if(win_end >= total || win_end < win_off) {
-      win_end = total - 1;
-    }
-    if(win_end < win_off || (!can_range && win_off > 0)) {
-      scan_rc = RAR_SCAN_NO;
-      snprintf(reason, sizeof(reason), "窗口超出范围");
+  boot_trace("下载完成后安装（压缩包·存储）%s：%s 内嵌 %s 为存储模式（解压 %lld "
+             "字节、压缩数据 %lld 字节、m0，数据偏移 %lld），走偏移映射边下边装，"
+             "完成后保留原压缩包",
+             t->name, is_zip ? "ZIP" : (info->format == 5 ? "RAR5" : "RAR4"),
+             info->pkg_name, info->pkg_size, info->pack_size, info->data_off);
+  for(;;) {
+    seg = dl_segmented(t, fd, have, total, conns, 0, NULL, info->pkg_name,
+                       info->data_off, info->pkg_size);
+    if(seg != -4 || task_src(t) != DL_SRC_BAIDU || t->cancel ||
+       bd_refreshes >= BD_SEG_REFRESH) {
       break;
     }
+    {
+      char again_err[300];
+      int dlna = 0;
+      int classic = 0;
 
-    memset(&req, 0, sizeof(req));
-    memset(&res, 0, sizeof(res));
-    sink.buf = buf;
-    sink.cap = (size_t)(win_end - win_off + 1);
-    sink.got = 0;
-    req.url = t->url;
-    req.extra_headers = (hdrs && hdrs[0]) ? hdrs : NULL;
-    req.user_agent = ua;
-    req.range_from = can_range ? win_off : 0;
-    req.range_end = can_range ? win_end : 0;
-    req.write = rar_win_write;
-    req.write_ctx = &sink;
-    req.abort = &t->cancel;
-    req.timeout_ms = 15000;
-    req.read_ms = 20000;
-    http_perform(&req, &res);
-
-    if(t->cancel && !t->pause) {
-      free(buf);
-      close(fd);
-      return -2;
+      bd_refreshes++;
+      if(bd_mint_link(t, &dlna, &classic, again_err, sizeof(again_err)) == 0) {
+        t->err[0] = 0;
+        have = total;
+        boot_trace("百度 %s：压缩包分片被 403/412 拒绝，换新直链续传（第 %d 次）",
+                   t->name, bd_refreshes);
+        continue;
+      }
+      snprintf(t->err, sizeof(t->err), "换直链失败：%.80s", again_err);
+      seg = -4;
+      break;
     }
-    if(sink.got == 0) {
-      snprintf(t->err, sizeof(t->err), "%.120s",
-               res.err[0] ? res.err : "读取 RAR 头失败");
-      free(buf);
+  }
+  if(seg == 0) {
+    int owned;
+
+    if(fsync(fd) != 0) {
+      inst_stream_abort(t->id, "落盘失败");
       close(fd);
+      snprintf(t->err, sizeof(t->err), "落盘失败: %.100s", strerror(errno));
       return -1;
     }
-    if(res.status != 200 && res.status != 206) {
-      snprintf(t->err, sizeof(t->err), "预读 RAR 头 HTTP %d", res.status);
-      free(buf);
-      close(fd);
-      return -1;
+    inst_stream_done(t->id);
+    close(fd);
+    t->total = total;
+    t->done = total;
+    frc = finish_file(t, part, final);
+    if(frc != 0) {
+      return frc;
     }
-
-    if(rar_fmt == 0 && win_off == 0 && sink.got >= 8) {
-      if(memcmp(buf, "Rar!\x1a\x07\x01\x00", 8) == 0) {
-        rar_fmt = 5;
-      } else if(memcmp(buf, "Rar!\x1a\x07\x00", 7) == 0) {
-        rar_fmt = 4;
-      }
-    }
-    scan_rc = rar_scan_at(buf, sink.got, win_off, total, &info, &next_off,
-                          reason, sizeof(reason), rar_fmt);
-    if(scan_rc == RAR_SCAN_FOUND) {
-      break;
-    }
-    if(scan_rc == RAR_SCAN_NO) {
-      break;
-    }
-    /* MORE：next_off 是下一个块边界绝对偏移，严格前进 */
-    if(next_off <= win_off || next_off >= total) {
-      scan_rc = RAR_SCAN_NO;
-      snprintf(reason, sizeof(reason), "压缩包内没有找到完整 .pkg/.fpkg");
-      break;
-    }
-    win_off = next_off;
-  }
-  free(buf);
-  buf = NULL;
-
-  if(scan_rc != RAR_SCAN_FOUND) {
-    boot_trace("边下边装（单个压缩包）%s：预扫描未接管（%s），按普通压缩包下载",
-               t->name, reason[0] ? reason : "未找到安装包");
-    return 1;
-  }
-
-scan_done:
-
-  boot_trace("边下边装（单个压缩包）%s：%s 内嵌 %s（解压 %lld 字节，压缩数据 "
-             "%lld 字节，m%d%s%s，数据偏移 %lld）",
-             t->name,
-             is_zip ? "ZIP" : (info.format == 5 ? "RAR5" : "RAR4"), info.pkg_name,
-             info.pkg_size, info.pack_size,
-             info.method, info.solid ? " 固实" : "", info.encrypted ? " 加密" : "",
-             info.data_off);
-
-  if(info.encrypted) {
-    boot_trace("边下边装（单个压缩包）%s：内嵌安装包加密，退回普通 .rar 下载",
-               t->name);
-    return 1;
-  }
-
-  /* Path A：存储模式（m0 未压缩）+ 支持 Range → 分片下载 RAR，回环源按 base_off
-   * 平移随机供数。内嵌 pkg 头尾都能 32 MiB 分片直达，避开 BGFT 120 秒尾块超时。 */
-  if(info.method == 0 && !info.solid && info.pack_size == info.pkg_size &&
-     can_range && info.pkg_size > 0 && info.data_off >= 0 &&
-     info.pkg_size <= total - info.data_off) {
-    int bd_refreshes = 0;
-    int seg;
-
-    boot_trace("边下边装（单个压缩包）%s：存储模式，走 %s 偏移映射分片供数，"
-               "完成后保留原压缩包", t->name, is_zip ? "ZIP" : "RAR");
-    for(;;) {
-      seg = dl_segmented(t, fd, have, total, conns, 0, NULL, info.pkg_name,
-                         info.data_off, info.pkg_size);
-      if(seg != -4 || task_src(t) != DL_SRC_BAIDU || t->cancel ||
-         bd_refreshes >= BD_SEG_REFRESH) {
-        break;
-      }
-      {
-        char again_err[300];
-        int dlna = 0;
-        int classic = 0;
-
-        bd_refreshes++;
-        if(bd_mint_link(t, &dlna, &classic, again_err, sizeof(again_err)) == 0) {
-          t->err[0] = 0;
-          have = total;
-          boot_trace("百度 %s：RAR 分片被 403/412 拒绝，换新直链续传（第 %d 次）",
-                     t->name, bd_refreshes);
-          continue;
-        }
-        snprintf(t->err, sizeof(t->err), "换直链失败：%.80s", again_err);
-        seg = -4;
-        break;
-      }
-    }
-    if(seg == 0) {
-      int frc;
-
-      if(fsync(fd) != 0) {
-        inst_stream_abort(t->id, "落盘失败");
-        close(fd);
-        snprintf(t->err, sizeof(t->err), "落盘失败: %.100s", strerror(errno));
-        return -1;
-      }
-      inst_stream_done(t->id);
-      close(fd);
-      t->total = total;
-      t->done = total;
-      frc = finish_file(t, part, final);
-      if(frc != 0) {
-        return frc;
-      }
+    owned = inst_stream_owned(t->id);
+    if(owned) {
+      /* 安装器已接管并由回环源读压缩包内的 pkg：不再由 worker 调 helper
+       * 解压（原压缩包要保留给安装器继续读）。 */
+      t->archive_after = 0;
+      t->arc_needs_helper = 0;
+      t->arc_pkg_rel[0] = 0;
+      t->arc_pkg_size = 0;
       t->notkept = 0;
       t->err[0] = 0;
-      boot_trace("边下边装（单个压缩包·存储）%s：%s 已下完并保留，内嵌 %s 由流式"
-                 "安装继续拉取（接管=%d）", t->name, is_zip ? "ZIP" : "RAR",
-                 info.pkg_name, inst_stream_owned(t->id));
+      boot_trace("下载完成后安装（压缩包·存储）%s：%s 已下完并保留，内嵌 %s 由"
+                 "边下边装继续安装（接管=1）",
+                 t->name, is_zip ? "ZIP" : "RAR", info->pkg_name);
       return 0;
     }
-    inst_stream_abort(t->id, t->pause ? "下载已暂停" : "下载中断");
-    close(fd);
-    if(t->pause || t->cancel || seg == -2) {
-      return -2;
-    }
-    if(seg == -3) {
-      return -3;
-    }
-    return -1;
+    /* 安装器未启动或被 PS5 放弃（如忙/超时）：压缩包已完整落盘，保留
+     * archive_after 让 worker 走 wfm-7zip-helper 解压并安装最大 pkg。 */
+    boot_trace("下载完成后安装（压缩包·存储）%s：%s 已完整下载但边下边装未接管"
+               "或已中断（接管=0），转 wfm-7zip-helper 解压后安装",
+               t->name, is_zip ? "ZIP" : "RAR");
+    return 0;
   }
-
-  /* Path B：压缩模式（RAR m1–m5 / ZIP m8），或 RAR 不支持 Range → 顺序流式解压。
-   * 解压出的 pkg 保存到压缩包本应所在的目录（t->dir + t->name 的相对目录部分），
-   * 不再放到根下载目录，避免留下空目录；返回前顺带清理空掉的相对父目录。 */
-  {
-    rar_stream_req sreq;
-    char rerr[220];
-    long long free_b = disk_free(out_dir);
-    long long pkg_bytes = info.pkg_size > 0 ? info.pkg_size : 0;
-    int use_multi = (can_range && info.pack_size > 0) ? 1 : 0;
-    long long need_disk = pkg_bytes + (use_multi ? info.pack_size : 0);
-    int rc;
-
-    /* 多连接压缩缓存与解压输出短暂共存，峰值磁盘需 pkg + pack_bytes；
-     * 若只够放下解压出的 pkg，自动退回单连接流，不直接判空间不足。 */
-    if(free_b >= 0 && use_multi && free_b < need_disk && free_b >= pkg_bytes) {
-      use_multi = 0;
-      need_disk = pkg_bytes;
-      boot_trace("边下边装（单个压缩包）%s：剩余空间 %lld MiB 不够同时放压缩缓存，"
-                 "退回单连接压缩流", t->name, free_b >> 20);
-    }
-    if(free_b >= 0 && pkg_bytes > 0 && free_b < need_disk) {
-      snprintf(t->err, sizeof(t->err), "空间不足：解压内嵌安装包%s需约 %lld MiB",
-               use_multi ? "及压缩缓存" : "", need_disk >> 20);
-      close(fd);
-      return -3;
-    }
-    memset(&sreq, 0, sizeof(sreq));
-    sreq.url = t->url;
-    sreq.extra_headers = (hdrs && hdrs[0]) ? hdrs : NULL;
-    sreq.user_agent = ua;
-    sreq.out_dir = out_dir;
-    sreq.method = info.method;
-    sreq.rar_total = total;
-    sreq.has_crc = info.has_crc;
-    sreq.expected_crc = info.crc32;
-    sreq.start_off = is_zip ? info.data_off : 0;
-    sreq.pack_bytes = is_zip ? info.pack_size : 0;
-    sreq.pkg_size = info.pkg_size;
-    sreq.pkg_name = info.pkg_name;
-    sreq.net_done = &t->done;
-    sreq.cancel = &t->cancel;
-    sreq.pause = &t->pause;
-    sreq.task_id = t->id;
-    sreq.read_ms = 30000;
-    sreq.net_conns = use_multi ? conns : 1;
-    sreq.net_fetch_off = is_zip ? info.data_off : 0;
-    sreq.net_fetch_bytes = is_zip ? info.pack_size : total;
-    rerr[0] = 0;
-
-    boot_trace("边下边装（单个压缩包）%s：%s，走顺序流式解压供数（m%d，%d 连接拉流，"
-               "%s 本体不保留）", t->name,
-               can_range ? "压缩模式" : "服务端不支持 Range", info.method,
-               sreq.net_conns, is_zip ? "ZIP" : "RAR");
-    rc = is_zip ? zip_stream_run(&sreq, rerr, sizeof(rerr)) :
-                  rar_stream_run(&sreq, rerr, sizeof(rerr));
-
-    if(rc == RAR_RUN_OK) {
-      char mpath[1024];
-      char full_pkg[1100];
-      struct stat st;
-      int owned = inst_stream_owned(t->id);
-
-      unlink(part);
-      map_path(mpath, sizeof(mpath), t);
-      if(mpath[0]) {
-        unlink(mpath);
-      }
-      t->total = total;
-      t->done = total;
-      t->notkept = 1;
-      close(fd);
-      prune_empty_parents(t);
-
-      if(owned) {
-        snprintf(t->err, sizeof(t->err), "已保留解压出的安装包（原 %s 未保留）",
-                 is_zip ? "ZIP" : "RAR");
-        return 0;
-      }
-
-      /* 解压完成时流式安装已被 PS5 放弃（典型为 BGFT 等尾块 120 秒超时
-       * 0x80431068，g_stream_aborted=1 使 inst_stream_owned 返回 0）。
-       * 完整 PKG 已在盘上，不能谎报“已完成安装”然后丢包不管：交给
-       * dl_worker 立刻用 inst_start_file 从本地磁盘重新发起安装。 */
-      {
-        int n = snprintf(full_pkg, sizeof(full_pkg), "%s/%s", out_dir,
-                         info.pkg_name);
-        if(n > 0 && (size_t)n < sizeof(t->fallback_pkg) &&
-           stat(full_pkg, &st) == 0 && (long long)st.st_size == info.pkg_size) {
-          snprintf(t->fallback_pkg, sizeof(t->fallback_pkg), "%s", full_pkg);
-          snprintf(t->err, sizeof(t->err),
-                   "PS5 边下边装超时已放弃，正在自动改为本地安装解压出的安装包");
-          boot_trace("边下边装（单个压缩包）%s：流式安装已被 PS5 放弃（超时/中断），"
-                     "已解压完整的 %s 自动转本地安装", t->name, full_pkg);
-        } else {
-          snprintf(t->err, sizeof(t->err),
-                   "原 %s 未保留，解压出的安装包已保存在同目录",
-                   is_zip ? "ZIP" : "RAR");
-        }
-      }
-      return 0;
-    }
-    if(rc == RAR_RUN_BEGIN) {
-      boot_trace("边下边装（单个压缩包）%s：安装器未接管（%s），退回普通压缩包下载",
-                 t->name, rerr);
-      t->err[0] = 0;
-      return 1; /* fd 未动，have 仍是原来的普通下载进度 */
-    }
-
-    close(fd);
-    if(rc == RAR_RUN_PAUSED || (t->pause && (rc == RAR_RUN_CANCELED || rc < 0))) {
-      if(have == 0) {
-        unlink(part); /* 清掉普通路径预建的 0 字节 .part */
-      }
-      prune_empty_parents(t);
-      snprintf(t->err, sizeof(t->err), "已暂停（压缩流不支持断点，继续重下）");
-      return -2;
-    }
-    if(rc == RAR_RUN_CANCELED || t->cancel) {
-      prune_empty_parents(t);
-      return -2;
-    }
-    snprintf(t->err, sizeof(t->err), "%.120s",
-             rerr[0] ? rerr : "压缩包流式解压失败");
-    boot_trace("边下边装（单个压缩包）%s：失败 rc=%d（%s）", t->name, rc, rerr);
-    if(rc == RAR_RUN_IO || rc == RAR_RUN_FORMAT) {
-      return -3;
-    }
-    return -1;
+  inst_stream_abort(t->id, t->pause ? "下载已暂停" : "下载中断");
+  close(fd);
+  if(t->pause || t->cancel || seg == -2) {
+    return -2;
   }
+  if(seg == -3) {
+    return -3;
+  }
+  return -1;
 }
 
 /* 0.17.6：内存中的密码/确认状态清零。用 volatile 写避免被优化掉。 */
@@ -3727,13 +3443,13 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
   int net_fail = 0;
   int helper_only = 0;
   int helper_ok = 0;
+  int store_stream = 0;
   char herr[220];
   zip_http_rd rd;
   zip_arc_entry *entries = NULL;
   int entry_count = 0;
   int i;
 
-  (void)final;
   memset(&info, 0, sizeof(info));
   reason[0] = 0;
   herr[0] = 0;
@@ -4064,62 +3780,112 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
     t->arc_pkg_size = info.pkg_size;
   }
 
-  /* 下载前一次性核对磁盘峰值：先完整下载再全量解压期间，原压缩包与全部解压
-   * 产物同时存在（解压完才删原包）。解压总大小按全部非目录条目累计（ZIP 取
-   * 预检条目表，RAR 取全包扫描累计），至少按最大 pkg 计。helper 路径会解出
-   * 加密条目，因此加密/非常规压缩方法的条目也计入。 */
+  /* 0.20.0：单卷、存储模式（m0、未加密、非固实、pkg 完整连续存放）且总大小
+   * 达到分片下限时，直接走 Path A 偏移映射边下边装（不调用解压器，原压缩包
+   * 保留）。压缩模式（RAR m1–m5 / ZIP Deflate）、加密、分卷、pkg 跨卷等一律
+   * 保持门下的「完整下载 → wfm-7zip-helper 解压 → 安装」，不再做顺序流式
+   * 解压（Path B）。 */
+  if(!helper_only && !t->arc_split && can_range && total >= SEG_MIN_BYTES &&
+     !info.encrypted && !info.unsupported && !info.solid &&
+     info.method == 0 && info.pack_size == info.pkg_size &&
+     info.pkg_size > 0 && info.pkg_rel[0] != 0 && info.data_off >= 0 &&
+     info.pkg_size <= total - info.data_off) {
+    store_stream = 1;
+  }
+
+  /* 下载前一次性核对磁盘峰值。非存储流式路径：先完整下载再全量解压期间，
+   * 原压缩包与全部解压产物同时存在（解压完才删原包）；解压总大小按全部非目录
+   * 条目累计（ZIP 取预检条目表，RAR 取全包扫描累计），至少按最大 pkg 计。
+   * helper 路径会解出加密条目，因此加密/非常规压缩方法的条目也计入。
+   * 存储流式路径不落盘解压产物，只需放得下剩余压缩包 + 32 MiB 余量。 */
   {
     long long all_unp = 0;
     long long free_b;
     long long remain;
     long long need;
 
-    if(is_zip) {
-      for(i = 0; i < entry_count; i++) {
-        const zip_arc_entry *e = &entries[i];
-
-        if(e->is_dir || e->file_size <= 0) {
-          continue;
+    if(store_stream) {
+      free(entries);
+      entries = NULL;
+      remain = total > have ? total - have : 0;
+      need = remain + (32LL << 20);
+      free_b = disk_free(t->dir);
+      if(free_b >= 0 && need > free_b) {
+        close(fd);
+        if(have == 0) {
+          unlink(part);
         }
-        if(!helper_ok && (e->encrypted || e->unsupported)) {
-          continue;
-        }
-        if(all_unp > (long long)0x7fffffffffffffffLL - e->file_size) {
-          all_unp = (long long)0x7fffffffffffffffLL;
-          break;
-        }
-        all_unp += e->file_size;
+        prune_empty_parents(t);
+        snprintf(t->err, sizeof(t->err),
+                 "空间不足：下载并保留原压缩包约需 %lld MiB", need >> 20);
+        boot_trace("下载完成后安装（压缩包·存储）%s：空间不足，约需 %lld MiB"
+                   "（剩余压缩包 %lld + 余量 32），可用 %lld MiB，任务失败",
+                   t->name, need >> 20, remain >> 20, free_b >> 20);
+        return -3;
       }
+      boot_trace("下载完成后安装（压缩包·存储）%s：存储模式走偏移映射边下边装，"
+                 "不落盘解压产物（预计峰值 %lld MiB = 剩余压缩包 %lld + 余量 32）",
+                 t->name, need >> 20, remain >> 20);
     } else {
-      all_unp = info.all_unp_size;
-    }
-    free(entries);
-    entries = NULL;
-    if(all_unp < info.pkg_size) {
-      all_unp = info.pkg_size;
-    }
-    remain = total > have ? total - have : 0;
-    need = remain + all_unp + (32LL << 20);
-    free_b = disk_free(t->dir);
-    if(free_b >= 0 && need > free_b) {
-      close(fd);
-      if(have == 0) {
-        unlink(part);
+      if(is_zip) {
+        for(i = 0; i < entry_count; i++) {
+          const zip_arc_entry *e = &entries[i];
+
+          if(e->is_dir || e->file_size <= 0) {
+            continue;
+          }
+          if(!helper_ok && (e->encrypted || e->unsupported)) {
+            continue;
+          }
+          if(all_unp > (long long)0x7fffffffffffffffLL - e->file_size) {
+            all_unp = (long long)0x7fffffffffffffffLL;
+            break;
+          }
+          all_unp += e->file_size;
+        }
+      } else {
+        all_unp = info.all_unp_size;
       }
-      prune_empty_parents(t);
-      snprintf(t->err, sizeof(t->err),
-               "空间不足：先完整下载再全量解压约需 %lld MiB", need >> 20);
-      boot_trace("下载完成后安装（压缩包）%s：空间不足，峰值约需 %lld MiB"
-                 "（剩余压缩包 %lld + 全部解压产物 %lld + 余量 32），"
-                 "可用 %lld MiB，任务失败（未开始下载）",
-                 t->name, need >> 20, remain >> 20, all_unp >> 20,
-                 free_b >> 20);
-      return -3;
+      free(entries);
+      entries = NULL;
+      if(all_unp < info.pkg_size) {
+        all_unp = info.pkg_size;
+      }
+      remain = total > have ? total - have : 0;
+      need = remain + all_unp + (32LL << 20);
+      free_b = disk_free(t->dir);
+      if(free_b >= 0 && need > free_b) {
+        close(fd);
+        if(have == 0) {
+          unlink(part);
+        }
+        prune_empty_parents(t);
+        snprintf(t->err, sizeof(t->err),
+                 "空间不足：先完整下载再全量解压约需 %lld MiB", need >> 20);
+        boot_trace("下载完成后安装（压缩包）%s：空间不足，峰值约需 %lld MiB"
+                   "（剩余压缩包 %lld + 全部解压产物 %lld + 余量 32），"
+                   "可用 %lld MiB，任务失败（未开始下载）",
+                   t->name, need >> 20, remain >> 20, all_unp >> 20,
+                   free_b >> 20);
+        return -3;
+      }
+      boot_trace("下载完成后安装（压缩包）%s：%s，完整下载后由 wfm-7zip-helper "
+                 "解压安装（预计峰值 %lld MiB = 压缩包 %lld + 全部解压产物 %lld "
+                 "+ 余量 32，普通下载支持断点续传）",
+                 t->name,
+                 info.method == 0 ? "存储模式但未满足边下边装条件" :
+                                    "压缩模式（不走流式解压）",
+                 need >> 20, remain >> 20, all_unp >> 20);
     }
-    boot_trace("下载完成后安装（压缩包）%s：一律先完整下载再全量解压（预计"
-               "峰值 %lld MiB = 压缩包 %lld + 全部解压产物 %lld + 余量 32，"
-               "普通下载支持断点续传）",
-               t->name, need >> 20, remain >> 20, all_unp >> 20);
+  }
+  if(store_stream) {
+    int src = dl_archive_store_stream(t, fd, have, total, part, final, &info,
+                                      is_zip);
+
+    if(src != 1) {
+      return src;
+    }
+    /* 返回 1：未接管（fd/have 未变），继续下面普通下载 + helper。 */
   }
   t->err[0] = 0;
   return 1;
@@ -4383,19 +4149,6 @@ dl_attempt(dl_task *t) {
         return arc_rc;
       }
       /* 返回 1：改为普通下载，完成后由 worker 本地解压并安装。 */
-    }
-    /* 0.17.0/0.17.1 单个压缩包边下边装（.rar / .zip）：0.18.0 起功能下线，
-     * dl_stream_rar_enabled() 恒返回 0，本分支不再进入；实现保留备用。 */
-    if(dl_stream_rar_enabled() && !g_inst_after && !t->cancel &&
-       total >= SEG_MIN_BYTES &&
-       (rar_name_is_rar(t->name) || zip_name_is_zip(t->name))) {
-      int rrc = dl_rar_attempt(t, fd, have, total, prc == 0, hdrs, ua, part,
-                               final);
-
-      if(rrc != 1) {
-        return rrc;
-      }
-      /* rrc == 1：fd 与 have 未变，继续下面普通 .rar 下载流程。 */
     }
     /* All three sources use the segmented engine: 8 connections for quark and
      * pasted links; baidu uses the configurable bd_conns (default 8, 1–16).
@@ -6647,41 +6400,6 @@ dl_set_inst_after(int on) {
 }
 
 int
-dl_stream_rar_enabled(void) {
-#if DL_STREAM_RAR_LEGACY
-  int on;
-
-  pthread_mutex_lock(&g_lock);
-  on = g_stream_rar;
-  pthread_mutex_unlock(&g_lock);
-  return on;
-#else
-  /* 0.18.0 起该功能下线：始终关闭，相关实现保留备用。 */
-  return 0;
-#endif
-}
-
-int
-dl_set_stream_rar(int on) {
-#if DL_STREAM_RAR_LEGACY
-  int before;
-
-  pthread_mutex_lock(&g_lock);
-  before = g_stream_rar;
-  g_stream_rar = on ? 1 : 0;
-  if(g_stream_rar != before) {
-    save_settings();
-  }
-  on = g_stream_rar;
-  pthread_mutex_unlock(&g_lock);
-  return on;
-#else
-  (void)on;
-  return 0;
-#endif
-}
-
-int
 dl_count(void) {
   int i;
   int n = 0;
@@ -6724,17 +6442,11 @@ dl_json(char *out, size_t cap) {
          "\"bd_conns\":%d,\"stream\":%d,\"trim\":%d,\"inst_after\":%d,"
          "\"standby\":%d,\"power_state\":%d,\"power_keep\":%d,"
          "\"power_supported\":%d,"
-#if DL_STREAM_RAR_LEGACY
-         "\"stream_rar\":%d,"
-#endif
          "\"running_drive\":%d,\"running_link\":%d,\"running_baidu\":%d,"
          "\"tasks\":[",
          g_limit[0], g_limit[1], g_limit[2], g_bd_conns, g_stream_install,
          g_trim_install, g_inst_after, g_standby_mode,
          power_current_state(), power_keeping(), power_keep_supported(),
-#if DL_STREAM_RAR_LEGACY
-         g_stream_rar,
-#endif
          g_running[0], g_running[1], g_running[2]) < 0) {
     return -1;
   }

@@ -9,16 +9,11 @@
  * （shift 14，WinRAR 7 大文件常用），4096 MiB（shift 15）仍拒绝。 */
 #define RAR5_MAX_DICT_SHIFT 14
 
-/* 单个非分卷压缩包（.rar / .zip）内第一个 .pkg/.fpkg 边下边装（0.17.0 起测试）。
- *
- * 两条路径：
- * - Path A（存储模式 RAR method=0 / ZIP method=0）：pkg 字节在压缩包里原样连续
- *   存放，由 dl.c 用 HTTP Range 分片下载 + inst_stream_begin_at 的 base_off
- *   偏移映射随机供数，完成后保留原压缩包；
- * - Path B（压缩模式 RAR method>0 / ZIP method=8 Deflate）：顺序解压供数，由
- *   rar_stream_run（RAR，内嵌 libarchive）或 zip_stream_run（ZIP，内嵌 miniz
- *   tinfl）起网络线程推入 16 MiB 有界环形缓冲，边解压边写临时文件并通知
- *   inst_stream_mark，完成后保留解压出的 .pkg、不保留压缩包本体。 */
+/* 单个非分卷压缩包（.rar / .zip）内 .pkg/.fpkg 的预检与可选边下边装。
+ * 0.20.0 起 dl.c 只使用存储模式 Path A（RAR/ZIP method=0、未加密、非固实：
+ * 分片下载 + inst_stream_begin_at 偏移映射随机供数，保留原压缩包）。
+ * 压缩模式 Path B（rar_stream_run / zip_stream_run 顺序流式解压）已不再接入
+ * 下载流程（仅保留库实现与 tools/test-rarstream.c 单测）。 */
 
 #define RAR_SCAN_FOUND 1 /* 找到第一个 .pkg/.fpkg 条目，info 已填好 */
 #define RAR_SCAN_MORE 0  /* 这段字节还不够，按 *next_off 继续拉窗口 */
