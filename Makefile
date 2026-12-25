@@ -23,7 +23,7 @@ endif
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 endif
 
-APP_VERSION := 0.20.0
+APP_VERSION := 0.19.0
 # 主屏幕条目的 titleId，必须与 assets/param.json 的 titleId 逐字一致。
 TITLE_ID    := QDLK85200
 BUILD_ID    ?= dev
@@ -51,10 +51,29 @@ LINUX_BIN := quark-dl-linux
 SRCS      := src/main.c src/websrv.c src/api.c src/kern.c src/asset.c src/notify.c \
              src/net.c src/httpc.c src/dl.c src/json.c src/cookie.c src/quark.c \
              src/baidu.c src/bdqrb.c \
-             src/boot.c src/shell.c src/launcher.c src/inst.c \
+             src/boot.c src/shell.c src/launcher.c src/inst.c src/rarstream.c \
              src/wfmhelper.c src/arcsplit.c src/power.c src/storage.c
-# 0.20.0 起解压全部交给 wfm-7zip-helper.elf，不再内嵌 libarchive/miniz。
-HEADERS   := $(wildcard src/*.h)
+# libarchive 3.7.9（BSD-2-Clause）裁剪：只启用 RAR4/RAR5 + none filter，
+# 不带 zlib/lzma/bz2/iconv，CRC32/BLAKE2/PPMd 均用其内置纯 C 实现。
+LA_DIR    := third_party/libarchive
+LA_SRCS   := $(addprefix $(LA_DIR)/, archive_read.c archive_read_support_filter_none.c \
+             archive_read_support_format_rar.c archive_read_support_format_rar5.c \
+             archive_string.c archive_string_sprintf.c archive_rb.c archive_util.c \
+             archive_random.c \
+             archive_virtual.c archive_check_magic.c archive_entry.c \
+             archive_entry_stat.c archive_entry_strmode.c archive_entry_xattr.c \
+             archive_entry_sparse.c archive_acl.c archive_cryptor.c \
+             archive_blake2s_ref.c archive_blake2sp_ref.c archive_ppmd7.c)
+LA_FLAGS  := -I$(LA_DIR) -DPLATFORM_CONFIG_H='"la_config.h"'
+SRCS      += $(LA_SRCS)
+# miniz（MIT）只取 tinfl 解压器给 ZIP Deflate 流式供数用；关闭无关 API 减体积。
+MZ_DIR    := third_party/miniz
+MZ_SRCS   := $(MZ_DIR)/miniz_tinfl.c
+MZ_FLAGS  := -I$(MZ_DIR) -DMINIZ_NO_STDIO -DMINIZ_NO_TIME \
+             -DMINIZ_NO_ARCHIVE_APIS -DMINIZ_NO_ZLIB_APIS
+SRCS      += $(MZ_SRCS)
+HEADERS   := $(wildcard src/*.h) $(wildcard $(LA_DIR)/*.h) $(LA_DIR)/la_config.h \
+             $(wildcard $(MZ_DIR)/*.h)
 
 # icon0.png 和 param.json 由 launcher.c 用 .incbin 直接嵌进 ELF：前者同时是
 # 主屏幕图标和页面 favicon，后者是条目描述。两者都不能当普通页面发布，所以
@@ -66,7 +85,7 @@ GEN_SRCS := $(patsubst assets/%,gen/%, $(ASSETS:=.c)) gen/ca_bundle.c
 CFLAGS := -Oz -flto=thin -fno-asynchronous-unwind-tables -fno-unwind-tables \
           -Wall -Werror -ffunction-sections -fdata-sections -Isrc \
           -DAPP_VERSION=\"$(APP_VERSION)\" -DBUILD_ID=\"$(BUILD_ID)\" \
-          -DTITLE_ID=\"$(TITLE_ID)\"
+          -DTITLE_ID=\"$(TITLE_ID)\" $(LA_FLAGS) $(MZ_FLAGS)
 CFLAGS += `$(PKG_CONFIG) libmicrohttpd --cflags`
 CFLAGS += $(TLS_CFLAGS)
 LDFLAGS := -Wl,--gc-sections
@@ -80,7 +99,7 @@ LDADD   += -L$(PS5_PAYLOAD_SDK)/target/lib -lSceSystemService -lSceAppInstUtil
 
 LINUX_CFLAGS := -O1 -g -Wall -Werror -Wno-format-truncation -Isrc \
                 -DAPP_VERSION=\"$(APP_VERSION)\" -DBUILD_ID=\"$(BUILD_ID)\" \
-                -DTITLE_ID=\"$(TITLE_ID)\"
+                -DTITLE_ID=\"$(TITLE_ID)\" $(LA_FLAGS) $(MZ_FLAGS)
 LINUX_CFLAGS += `$(HOST_PKG_CONFIG) libmicrohttpd --cflags`
 LINUX_CFLAGS += $(TLS_CFLAGS)
 LINUX_LDADD  := `$(HOST_PKG_CONFIG) libmicrohttpd --libs` -pthread $(TLS_LIBS)

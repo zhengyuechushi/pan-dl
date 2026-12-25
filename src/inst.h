@@ -54,6 +54,14 @@ int inst_json(char *out, size_t cap);
 int inst_stream_begin(int task_id, const char *path, const char *name,
                       long long total, const unsigned char *bits,
                       const long long *part, int n, char *err, size_t cap);
+/* 存储（无压缩）单个 RAR 内 pkg 的偏移映射：回环源对 PS5 暴露的仍是
+ * [0, total)（total 为 pkg 字节数），底层 pread 实际读
+ * base_off + pkg 偏移（指向装着 RAR 的 .part 文件，盘上大小为 file_total）。
+ * 就绪位图同样按 pkg 坐标标记，由调用方按映射区间逐个 inst_stream_mark。 */
+int inst_stream_begin_at(int task_id, const char *path, const char *name,
+                         long long total, long long file_total,
+                         long long base_off, const unsigned char *bits,
+                         const long long *part, int n, char *err, size_t cap);
 void inst_stream_seed(int task_id, const unsigned char *bits,
                       const long long *part, int n);
 void inst_stream_mark(int task_id, long long old_pos, long long new_pos);

@@ -40,7 +40,7 @@ int wfm_helper_probe(void);
  * ps5-payloads、autoloader 等常见目录），把找到的 ELF 原始字节流发送到
  * 127.0.0.1:9021（ELF loader，无长度头，发送完 shutdown(SHUT_WR)），再最多等
  * 5 秒 PING 就绪。已连上但无 PONG 时直接失败，绝不替换现有进程。返回 0 就绪，
- * -1 失败，err 填可读原因（0.20.0 起解压只走 helper，调用方据此暂停任务）。 */
+ * -1 失败，err 填可读原因（调用方据此回退内置解压）。 */
 int wfm_helper_ensure(char *err, size_t cap);
 
 /* 最近一次 wfm_helper_ensure 自动启动时实际选中的 helper ELF 路径；

@@ -224,6 +224,12 @@ int dl_set_stream_trim(int on);
 int dl_inst_after_enabled(void);
 int dl_set_inst_after(int on);
 
+/* 边下边装：单个压缩包（0.17.0 起 .rar，0.17.1 起 .zip）：0.18.0 起功能下线，
+ * 页面开关、设置参数与 settings.txt 读写均已移除；dl_stream_rar_enabled() 恒返回
+ * 0，dl_set_stream_rar() 不再改变状态，相关实现保留备用（见 dl.c 的
+ * DL_STREAM_RAR_LEGACY）。 */
+int dl_stream_rar_enabled(void);
+int dl_set_stream_rar(int on);
 /* 回环源回读已释放的块时调用：按 Range 从网盘现取 [off, off+len) 放进 buf。
  * 成功返回 0、*got 为字节数；失败返回 -1，err 填原因。由 inst.c 在回环
  * 读线程里调用；取数参数（当前直链与请求头）由分片下载开始时快照保存。 */
