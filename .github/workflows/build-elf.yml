@@ -436,7 +436,8 @@ jobs:
       # 现在只有一张分片位图说得清"哪些片是真的"，位图落在 .part 旁边。
       # 0.13.8 按用户要求把夸克/直链恢复成 0.12.8 的下载几何：32 MiB 片、8 条
       # 连接（4 MiB 那轮只用于找"0 片完成"的成因）；位图保留，否则 0.12.8 的
-      # 续传会重新退化成假完成/重新下载。0.13.12 起百度也用这套引擎，连接数 4。
+      # 续传会重新退化成假完成/重新下载。0.13.12 起百度也用这套引擎；
+      # 0.18.2 起百度单文件连接数默认 8、页面可调 1–16（bd_conns）。
       - name: Resume does not restart and does not finish a hollow file
         run: |
           set -e
@@ -445,6 +446,7 @@ jobs:
           dl  = io.open('src/dl.c', encoding='utf-8').read()
           dlh = io.open('src/dl.h', encoding='utf-8').read()
           bd  = io.open('src/baidu.c', encoding='utf-8').read()
+          api = io.open('src/api.c', encoding='utf-8').read()
           # 续传点来自位图，不来自长度，也不来自前缀。
           assert 'seg_prefix' not in dl, 'the contiguous-prefix rule is back'
           assert 'PanDLMAP 2' in dl and 'map_save(' in dl and 'map_load(' in dl, \
@@ -461,16 +463,23 @@ jobs:
           assert 'SEG_BYTES (32LL * 1024 * 1024)' in dlh, \
               'the 0.12.8 32 MiB range geometry was not restored'
           assert 'SEG_CONNS 8' in dlh, 'the 0.12.8 eight-connection cap is gone'
-          assert 'SEG_CONNS_BD 4' in dlh, \
-              'baidu does not have its four-connection cap'
+          assert 'SEG_CONNS_BD 8' in dlh, \
+              'the baidu default connection count is not 8'
+          assert 'DL_CONNS_MAX 16' in dlh, \
+              'the per-file connection cap is not 16'
           assert 'total >= SEG_MIN_BYTES && prc == 0' in dl, \
               'the segmented path is no longer entered for big files'
           assert 'prc == 0 && task_src(t) != DL_SRC_BAIDU' not in dl, \
               'baidu is still excluded from the segmented engine'
-          assert 'task_src(t) == DL_SRC_BAIDU ? SEG_CONNS_BD : SEG_CONNS' in dl, \
-              'baidu is not given its own four-connection count'
+          assert 'task_src(t) == DL_SRC_BAIDU ? dl_bd_conns() : SEG_CONNS' in dl, \
+              'baidu is not given its own configurable connection count'
+          assert 'int dl_set_bd_conns(int n)' in dlh, \
+              'the baidu connection count setter is missing'
+          assert 'bd_conns=' in dl and '\\\"bd_conns\\\":%d' in dl, \
+              'bd_conns is not persisted and reported'
+          assert 'bd_conns' in api, 'the settings endpoint does not accept bd_conns'
           # 0.13.12: 百度分片被 403/412 拒绝 -> 换新直链重入（位图保留已完成分片）；
-          # 四次连接仍被拒 -> 收拢连续前缀降回单连接，不让任务就此失败。
+          # 整个连接池仍被拒 -> 收拢连续前缀降回单连接，不让任务就此失败。
           assert 'bd_mint_link(' in dl, 'baidu links are not re-minted in one place'
           assert 'BD_SEG_REFRESH' in dl, 'baidu range refusals have no refresh budget'
           assert 'seg_collapse_prefix(' in dl, \
@@ -853,6 +862,19 @@ jobs:
           grep -q '"limit_link":4' dl-list.json
           grep -q '^limit_drive=3$' .smoke-data/settings.txt
           grep -q '^limit_link=4$' .smoke-data/settings.txt
+
+          # 0.18.2: 百度单文件分片连接数 1–16（默认 8），可改、写盘、越界钳制。
+          echo "--- baidu per-file connection count ---"
+          curl -fsS "$base/api/settings" | tee settings-def.json
+          echo
+          grep -q '"bd_conns":8' settings-def.json
+          curl -fsS -X POST --data 'bd_conns=12' "$base/api/settings" | tee set-conns.json
+          echo
+          grep -q '"bd_conns":12' set-conns.json
+          grep -q '^bd_conns=12$' .smoke-data/settings.txt
+          curl -fsS -X POST --data 'bd_conns=99' "$base/api/settings" | tee set-conns-max.json
+          echo
+          grep -q '"bd_conns":16' set-conns-max.json
 
           echo "--- a settings post that changes nothing is refused ---"
           code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST --data 'x=1' "$base/api/settings")

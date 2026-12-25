@@ -1017,6 +1017,7 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
   char streamv[8];
   char trimv[8];
   char instafterv[8];
+  char connsv[8];
   char reply[700];
   char safe[400];
   char err[220];
@@ -1049,6 +1050,11 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
       dl_set_limit(which, atoi(limit));
       touched = 1;
     }
+    if(form_field(body, size, "bd_conns", connsv, sizeof(connsv)) &&
+       connsv[0]) {
+      dl_set_bd_conns(atoi(connsv));
+      touched = 1;
+    }
     if(form_field(body, size, "stream", streamv, sizeof(streamv)) &&
        streamv[0]) {
       dl_set_stream(atoi(streamv) ? 1 : 0);
@@ -1065,16 +1071,16 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
     }
     if(!touched) {
       return send_json(conn, MHD_HTTP_BAD_REQUEST,
-                       "{\"ok\":false,\"error\":\"缺少 dir、limit、stream、trim 或 inst_after 字段\"}");
+                       "{\"ok\":false,\"error\":\"缺少 dir、limit、bd_conns、stream、trim 或 inst_after 字段\"}");
     }
   }
   json_escape(safe, sizeof(safe), dl_default_dir());
   snprintf(reply, sizeof(reply),
            "{\"ok\":true,\"dir\":\"%s\",\"limit_drive\":%d,\"limit_link\":%d,"
-           "\"limit_baidu\":%d,\"stream\":%d,\"trim\":%d,\"inst_after\":%d,\"tasks\":%d,"
-           "\"running\":%d}",
+           "\"limit_baidu\":%d,\"bd_conns\":%d,\"stream\":%d,\"trim\":%d,"
+           "\"inst_after\":%d,\"tasks\":%d,\"running\":%d}",
            safe, dl_limit(DL_SRC_DRIVE), dl_limit(DL_SRC_LINK),
-           dl_limit(DL_SRC_BAIDU), dl_stream_enabled(),
+           dl_limit(DL_SRC_BAIDU), dl_bd_conns(), dl_stream_enabled(),
            dl_stream_trim_enabled(), dl_inst_after_enabled(),
            dl_count(), dl_running(DL_SRC_ALL));
   return send_json(conn, MHD_HTTP_OK, reply);

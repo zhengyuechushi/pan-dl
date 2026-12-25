@@ -417,8 +417,8 @@
           <button id="pauseAll3" class="small">全部暂停</button>
           <button id="cancelAll3" class="small danger">全部取消</button>
           <span class="muted" id="bulkState3"></span>
-          <!-- 百度源默认 1 个并发：每个线程 4 条分片连接，叠两个文件就是 8 条连接打同一个
-               账号，这是风控雷达上的标准特征。这里能改，但默认值保守。 -->
+          <!-- 百度源默认 1 个并发；每个任务默认 8 条分片连接（0.18.2 起可调 1–16）。
+               叠两个文件就是 16 条连接打同一个账号，这是风控雷达上的标准特征，默认值保守。 -->
           <span class="muted">并发</span>
           <select id="limitSel3" class="small">
             <option value="1">1</option>
@@ -427,6 +427,26 @@
             <option value="4">4</option>
           </select>
           <span class="muted" id="limitState3"></span>
+          <span class="muted">连接数量</span>
+          <select id="connSel3" class="small">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8" selected>8</option>
+            <option value="9">9</option>
+            <option value="10">10</option>
+            <option value="11">11</option>
+            <option value="12">12</option>
+            <option value="13">13</option>
+            <option value="14">14</option>
+            <option value="15">15</option>
+            <option value="16">16</option>
+          </select>
+          <span class="muted" id="connState3"></span>
         </div>
         <p class="note" id="q3Info"></p>
         <div id="tasks3"></div>
@@ -517,7 +537,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.18.1';
+  var PAGE_V = '0.18.2';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1155,6 +1175,10 @@
       if (limBaidu && el('limitSel3').value !== String(limBaidu)) {
         el('limitSel3').value = String(limBaidu);
       }
+      var bdConns = data.bd_conns || 0;
+      if (bdConns && el('connSel3').value !== String(bdConns)) {
+        el('connSel3').value = String(bdConns);
+      }
       var instAfterOn = !!data.inst_after;
       if (el('instAfterOn').checked !== instAfterOn) {
         el('instAfterOn').checked = instAfterOn;
@@ -1204,10 +1228,10 @@
        * 不会出现「别的页面在跑，这里干等」那种看起来像卡死的情况。 */
       text('q2Info', '本页 ' + link.length + ' 个任务，' + running + ' 个下载中，并发上限 ' +
         limLink + ' 个（本页单独设置）');
-      /* 百度的并发默认是 1：每个任务 4 条分片连接，叠两个文件就是 8 条连接打同一个账号，
-       * 这是风控最敏感的特征，所以这里把话说清楚。 */
+      /* 百度的并发默认是 1；每个任务默认 8 条分片连接（0.18.2 起可调 1–16）。
+       * 叠两个文件就是 16 条连接打同一个账号，这是风控最敏感的特征，所以这里把话说清楚。 */
       text('q3Info', '本页 ' + baidu.length + ' 个任务，并发上限 ' + limBaidu +
-        ' 个（百度源建议保持 1，开大更容易被判成第三方客户端）');
+        ' 个，每任务连接 ' + (bdConns || 8) + ' 条（百度源建议并发保持 1，连接越多越容易触发风控）');
     });
   }
 
@@ -2336,6 +2360,14 @@
     json('POST', '/api/settings', 'src=baidu&limit=' + n, function (err, d) {
       if (err) { text('limitState3', '并发没保存：' + err.message); return; }
       text('limitState3', '并发数已设为 ' + d.limit_baidu);
+      pollQueue();
+    });
+  };
+  el('connSel3').onchange = function () {
+    var n = parseInt(el('connSel3').value, 10) || 8;
+    json('POST', '/api/settings', 'bd_conns=' + n, function (err, d) {
+      if (err) { text('connState3', '连接数量没保存：' + err.message); return; }
+      text('connState3', '连接数量已设为 ' + d.bd_conns);
       pollQueue();
     });
   };

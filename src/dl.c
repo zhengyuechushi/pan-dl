@@ -120,6 +120,8 @@ static int g_count;
 static int g_running[DL_SRC_SLOTS];
 static int g_limit[DL_SRC_SLOTS] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT,
                                     DL_DEFAULT_LIMIT_BD};
+/* 0.18.2 百度单文件分片连接数（settings.txt 的 bd_conns=，默认 8、范围 1–16）。 */
+static int g_bd_conns = SEG_CONNS_BD;
 /* 0.14.1 边下边装：默认开启，只对分片下载的 .pkg / .fpkg 生效。关掉后
  * 回到“下载完成后触发安装”的 0.14.0 行为；普通文件无论开关都不受影响。 */
 static int g_stream_install = 1;
@@ -171,7 +173,7 @@ static char g_hdr_bd[QUARK_COOKIE_MAX + 96];
 static int g_bd_classic;
 
 /* How many fresh baidu links one dl_attempt mints when a segmented range is
- * refused with 403/412 before giving up on four connections for this attempt.
+ * refused with 403/412 before giving up on the multi-connection pool for this attempt.
  * The worker still has its own 6-attempt budget on top. */
 #define BD_SEG_REFRESH 3
 
@@ -557,6 +559,19 @@ set_limit_value(int slot, int n) {
   g_limit[slot] = n;
 }
 
+/* 0.18.2 百度单文件连接数：与并发上限一样只做 1–16 的钳制，不在这里加锁或存盘
+ * （load_settings 在队列可用前调用，dl_set_bd_conns 持有 g_lock 时调用）。 */
+static void
+set_bd_conns_value(int n) {
+  if(n < 1) {
+    n = 1;
+  }
+  if(n > DL_CONNS_MAX) {
+    n = DL_CONNS_MAX;
+  }
+  g_bd_conns = n;
+}
+
 static void
 load_settings(void) {
   char path[400];
@@ -596,6 +611,8 @@ load_settings(void) {
       g_trim_install = atoi(line + 5) ? 1 : 0;
     } else if(!strncmp(line, "inst_after=", 11)) {
       g_inst_after = atoi(line + 11) ? 1 : 0;
+    } else if(!strncmp(line, "bd_conns=", 9)) {
+      set_bd_conns_value(atoi(line + 9));
 #if DL_STREAM_RAR_LEGACY
     } else if(!strncmp(line, "stream_rar=", 11)) {
       g_stream_rar = atoi(line + 11) ? 1 : 0;
@@ -626,9 +643,9 @@ save_settings(void) {
   }
   fprintf(f,
           "dir=%s\nlimit_drive=%d\nlimit_link=%d\nlimit_baidu=%d\n"
-          "stream=%d\ntrim=%d\ninst_after=%d\n",
+          "stream=%d\ntrim=%d\ninst_after=%d\nbd_conns=%d\n",
           g_dir, g_limit[0], g_limit[1], g_limit[2], g_stream_install,
-          g_trim_install, g_inst_after);
+          g_trim_install, g_inst_after, g_bd_conns);
 #if DL_STREAM_RAR_LEGACY
   fprintf(f, "stream_rar=%d\n", g_stream_rar);
 #endif
@@ -1258,7 +1275,7 @@ seg_fetch(seg_range *r) {
   return 0;
 }
 
-/* A fixed pool of `conns` workers (8 for quark/links, 4 for baidu). Each worker
+/* A fixed pool of `conns` workers (8 for quark/links; baidu uses bd_conns). Each
  * claims the next unfinished range from the shared queue, fetches it, records
  * it in the map and claims again. The thread count is constant for a file of
  * any size. The previous shape spawned one thread per range and joined them
@@ -1841,8 +1858,11 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns,
   long long trim_rel = 0;
   long long trim_served = 0;
 
-  if(conns < 1 || conns > SEG_CONNS) {
-    conns = SEG_CONNS;
+  if(conns < 1) {
+    conns = 1;
+  }
+  if(conns > DL_CONNS_MAX) {
+    conns = DL_CONNS_MAX;
   }
 
   if(n <= 0) {
@@ -2481,7 +2501,7 @@ finish_file(dl_task *t, const char *part, const char *final) {
 
 /* Collapses a segmented .part to the bytes contiguous from offset 0: whole
  * ranges from the start, plus how far the first unfinished one got. Used when
- * Baidu refuses four connections outright and the download falls back to the
+ * Baidu refuses the whole range pool outright and the download falls back to the
  * single-connection path, which resumes from a byte offset rather than a map.
  * Returns the new length (also the offset that path resumes from), or -1. */
 static long long
@@ -2812,7 +2832,7 @@ dl_rar_attempt(dl_task *t, int fd, long long have, long long total, int can_rang
   int jumps = 0;
   int rar_fmt = 0;
   int is_zip = zip_name_is_zip(t->name);
-  int conns = task_src(t) == DL_SRC_BAIDU ? SEG_CONNS_BD : SEG_CONNS;
+  int conns = task_src(t) == DL_SRC_BAIDU ? dl_bd_conns() : SEG_CONNS;
   char reason[160];
   char out_dir[1024];
   char *oslash;
@@ -4356,14 +4376,15 @@ dl_attempt(dl_task *t) {
       /* rrc == 1：fd 与 have 未变，继续下面普通 .rar 下载流程。 */
     }
     /* All three sources use the segmented engine: 8 connections for quark and
-     * pasted links, 4 for baidu. Baidu's CDN plays by Range as the probe just
-     * proved and four ranges share one signed link; when the CDN refuses a
-     * range with 403/412 the attempt mints a fresh link and resumes from the
-     * saved map, and when four connections are refused outright the contiguous
-     * prefix is kept and the single-connection path below finishes the file.
+     * pasted links; baidu uses the configurable bd_conns (default 8, 1–16).
+     * Baidu's CDN plays by Range as the probe just proved and the ranges share
+     * one signed link; when the CDN refuses a range with 403/412 the attempt
+     * mints a fresh link and resumes from the saved map, and when the whole
+     * pool is refused outright the contiguous prefix is kept and the
+     * single-connection path below finishes the file.
      * A file under SEG_MIN_BYTES still goes straight to single connection. */
     if(total >= SEG_MIN_BYTES && prc == 0) {
-      int conns = task_src(t) == DL_SRC_BAIDU ? SEG_CONNS_BD : SEG_CONNS;
+      int conns = task_src(t) == DL_SRC_BAIDU ? dl_bd_conns() : SEG_CONNS;
       int bd_refreshes = 0;
       int seg;
       int use_trim = 0;
@@ -4515,8 +4536,8 @@ dl_attempt(dl_task *t) {
         have = prefix;
         t->done = prefix;
         t->err[0] = 0;
-        boot_trace("百度 %s：4 连接仍被拒，降回单连接，从 %lld 字节续传", t->name,
-                   prefix);
+        boot_trace("百度 %s：分片连接仍被拒，降回单连接，从 %lld 字节续传",
+                   t->name, prefix);
       } else {
         /* A segmented failure: -2/-3 fall through to the worker's state
          * machine; -1 means "retry the whole file". */
@@ -6281,6 +6302,31 @@ dl_set_limit(int src, int n) {
 }
 
 int
+dl_bd_conns(void) {
+  int n;
+
+  pthread_mutex_lock(&g_lock);
+  n = g_bd_conns;
+  pthread_mutex_unlock(&g_lock);
+  return n;
+}
+
+int
+dl_set_bd_conns(int n) {
+  int before;
+
+  pthread_mutex_lock(&g_lock);
+  before = g_bd_conns;
+  set_bd_conns_value(n);
+  if(g_bd_conns != before) {
+    save_settings();
+  }
+  n = g_bd_conns;
+  pthread_mutex_unlock(&g_lock);
+  return n;
+}
+
+int
 dl_stream_enabled(void) {
   int on;
 
@@ -6430,14 +6476,14 @@ dl_json(char *out, size_t cap) {
      jstr(out, cap, &used, g_dir) < 0 ||
      app(out, cap, &used,
          ",\"limit_drive\":%d,\"limit_link\":%d,\"limit_baidu\":%d,"
-         "\"stream\":%d,\"trim\":%d,\"inst_after\":%d,"
+         "\"bd_conns\":%d,\"stream\":%d,\"trim\":%d,\"inst_after\":%d,"
 #if DL_STREAM_RAR_LEGACY
          "\"stream_rar\":%d,"
 #endif
          "\"running_drive\":%d,\"running_link\":%d,\"running_baidu\":%d,"
          "\"tasks\":[",
-         g_limit[0], g_limit[1], g_limit[2], g_stream_install, g_trim_install,
-         g_inst_after,
+         g_limit[0], g_limit[1], g_limit[2], g_bd_conns, g_stream_install,
+         g_trim_install, g_inst_after,
 #if DL_STREAM_RAR_LEGACY
          g_stream_rar,
 #endif

@@ -849,7 +849,7 @@ check('改百度页的目录，另外两页跟着走',
 
 console.log('\n百度页的队列只放百度任务');
 DEFAULTS['/api/dl/list'] = () => ({
-  ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1,
+  ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1, bd_conns: 8,
   tasks: [
     { id: 40, state: 'running', src: 'baidu', done: 1, total: 2, attempts: 0,
       speed: 1, name: '影片.mp4', dir: '/d', exists: null },
@@ -867,6 +867,37 @@ check('百度任务没有跑进网盘列表', !/影片\.mp4/.test(allText(nodeFo
       allText(nodeFor('tasks')));
 check('百度页并发选择器读到 limit_baidu',
       nodeFor('limitSel3').value === '1', nodeFor('limitSel3').value);
+check('百度页连接数量选择器读到 bd_conns（默认 8）',
+      nodeFor('connSel3').value === '8', nodeFor('connSel3').value);
+
+/* 0.18.2：百度下载队列的并发旁新增「连接数量」1–16，默认 8，修改发 bd_conns。 */
+const connHtml = html.match(/<select id="connSel3"[\s\S]*?<\/select>/);
+const connOpts = connHtml
+  ? [...connHtml[0].matchAll(/<option value="(\d+)"/g)].map((m) => Number(m[1]))
+  : [];
+check('百度队列的「连接数量」紧跟在并发旁、选项 1–16 且默认选中 8',
+      /<span class="muted">连接数量<\/span>\s*<select id="connSel3"/.test(html) &&
+      /id="limitSel3"[\s\S]*?id="connSel3"/.test(html) &&
+      connOpts.length === 16 && connOpts[0] === 1 && connOpts[15] === 16 &&
+      /<option value="8" selected>/.test(connHtml ? connHtml[0] : ''),
+      connHtml ? connHtml[0].slice(0, 100) : 'no connSel3');
+
+requests.length = 0;
+DEFAULTS['/api/settings'] = () => ({
+  ok: true, dir: '/data/homebrew/Pandownload', limit_drive: 2, limit_link: 2,
+  limit_baidu: 1, bd_conns: 12, tasks: 0, running: 0,
+});
+const connSel = nodeFor('connSel3');
+connSel.value = '12';
+if (connSel.onchange) connSel.onchange();
+const connReq = requests.find((r) => r.url.split('?')[0] === '/api/settings' &&
+                              /(^|&)bd_conns=12(&|$)/.test(r.body || ''));
+check('改百度连接数量发 bd_conns=12 到 /api/settings', !!connReq, connReq && connReq.body);
+check('改连接数量不连带并发或目录参数',
+      !!connReq && !/(^|&)(limit|dir)=/.test(connReq.body), connReq && connReq.body);
+drain();
+check('改连接数量后原处回显', /连接数量已设为 12/.test(nodeFor('connState3').textContent),
+      nodeFor('connState3').textContent);
 check('百度页的批量按钮可用', nodeFor('pauseAll3').disabled !== true);
 requests.length = 0;
 nodeFor('pauseAll3').onclick();

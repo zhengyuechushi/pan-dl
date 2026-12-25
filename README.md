@@ -4,16 +4,16 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.18.1**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.18.1.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
+- 当前版本：**0.18.2**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.18.2.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.18.1.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.18.1 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.18.2.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.18.2 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -38,7 +38,9 @@
 - **全部暂停 / 全部继续 / 全部取消**：一颗按钮随状态切换（本页没有在动的任务时变「继续」），
   「全部取消」要连点两下确认（会删 `.part`）；两者都只作用于本页那一半；
 - **队列只有一份，页面按来源分开**：夸克网盘、百度网盘、直链下载各管各的（`src` 三种取值）；
-- **并发上限各来源独立**（默认各 2 个）：网盘排 40 个文件时，直链那边照样能立刻开下自己的 2 个。
+- **并发上限各来源独立**（夸克/直链默认 2 个，百度默认 1 个）：网盘排 40 个文件时，直链那边照样能立刻开下自己的 2 个。
+- **百度单文件连接数可调**（0.18.2）：百度下载队列「并发」旁新增「连接数量」，默认 **8**、范围 **1–16**，
+  存在 `settings.txt` 的 `bd_conns=`；只影响百度任务的分片连接数，夸克/直链仍固定 8。
 
 **下载引擎**：
 
@@ -49,9 +51,10 @@
   `pthread_create` 失败（报「无法创建分片线程」），32 MiB 分片只是把这个上限推迟到约 16 GB；固定线程池彻底去掉这个限制。
   续传仍靠 `<名字>.part.map` 位图（每片一位 + 未完成片的片内偏移）：暂停后继续只补没写完的部分，
   正常下完或取消时连同 `.part` 一起删除。保留位图是因为 0.12.8 原文的续传本身会退化成假完成/重新下载。
-- **百度网盘**：大文件（≥ 64 MiB）与夸克/直链共用分片引擎，**固定 4 个 worker 连接**、32 MiB 分片、
-  `.part.map` 位图续传；分片遇 CDN 403/412 自动换新直链续传（最多 3 次），4 连接仍被拒时保留连续前缀
-  降回单连接继续下完；小文件仍走单连接。开始前按路径换新直链，只有黑名单码（31119/31329）才判永久失败，
+- **百度网盘**：大文件（≥ 64 MiB）与夸克/直链共用分片引擎，**单文件连接数默认 8、页面可调 1–16**
+  （百度下载队列「连接数量」，`settings.txt` 的 `bd_conns=`）、32 MiB 分片、`.part.map` 位图续传；
+  分片遇 CDN 403/412 自动换新直链续传（最多 3 次），整个连接池仍被拒时保留连续前缀降回单连接继续下完；
+  小文件仍走单连接。开始前按路径换新直链，只有黑名单码（31119/31329）才判永久失败，
   其余自动换链重试（最多 6 次）；失败的响应体与 `error_code` 记进日志；
   若 `filemetas` 直链在某个网络上反复被 CDN 以 `31362 sign error` 拒绝（PC 上实测过），
   自动回退到 Cookie 鉴权的经典 PCS 入口（`method=download` → 跟随 302 到 `*.baidupcs.com` 边缘），
@@ -100,7 +103,8 @@
   等）保留在源码中备用，详见 CHANGELOG 0.18.0。
 
 **设置**：默认保存目录（默认 `/data/homebrew/Pandownload`，旧 `Quarkdownload` 目录与旧目录
-`/data/homebrew` 的队列在升级时自动迁移）、三个来源各自的并发数，都写进 `settings.txt`，重启保留。
+`/data/homebrew` 的队列在升级时自动迁移）、三个来源各自的并发数、百度单文件连接数（`bd_conns=`），
+都写进 `settings.txt`，重启保留。
 
 ## 页面与接口
 
@@ -120,7 +124,7 @@
 | POST | `/api/dl/resume?id=` | 继续（从断点） |
 | POST | `/api/dl/retry?id=` | 终态任务重新排队（会换新直链） |
 | POST | `/api/dl/clear?src=` | 清掉已结束任务；`drive` / `link` 只清一半 |
-| GET/POST | `/api/settings` | 目录与并发。POST 的 `dir` / `limit` 都可选，`limit` 用 `src=drive\|link\|baidu` 指明哪一份 |
+| GET/POST | `/api/settings` | 目录、并发与百度连接数。POST 的 `dir` / `limit` / `bd_conns` 都可选，`limit` 用 `src=drive\|link\|baidu` 指明哪一份 |
 | GET | `/api/fs/list?path=` | 列目录（最多 200 条，`truncated` 标记截断） |
 | GET | `/api/quark/qr` `status` `list` `probe` | 扫码取图、会话状态、目录列表、原始 JSON |
 | POST | `/api/quark/login` `logout` `add` | 粘贴 Cookie 登录、退出、把勾选项入队 |
@@ -200,7 +204,7 @@ CI 会比对，不一致直接失败。
 | Default download directory | 默认目录、旧值迁移、页面 placeholder 一致 |
 | Download directory is checked by writing into it | 探针文件判断，不用 `access(W_OK)` |
 | Pause and cancel are distinct | 暂停保留 `.part`、取消删除 |
-| Big files download over parallel ranges | 32 MiB × 8 连接分段；百度大文件同引擎 4 连接 + 换链/单连接降级 |
+| Big files download over parallel ranges | 32 MiB × 8 连接分段；百度大文件同引擎，连接数默认 8 可调 1–16 + 换链/单连接降级 |
 | Pause and continue | 32 MiB 分片 + 位图记片内偏移；暂停不截断、续传不重下 |
 | Cancel cleans partial files | 运行中/已暂停/刚入队即取消：`.part` 与 `.part.map` 都删净 |
 | Boot log keeps the newest loads | 日志按加载分段、只留最近 4 次、每行可读时间 |
@@ -222,7 +226,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.18.1 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.18.2 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

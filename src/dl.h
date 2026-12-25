@@ -49,17 +49,21 @@
  *
  * 0.13.12 puts Baidu on the same engine with 4 connections: the probe already
  * proved its CDN honours Range, and one connection only reaches ~8 MB/s on a
- * 100 Mbit line while two files running at once reach the line's ceiling. Four
- * ranges share one signed link; when the CDN refuses a range with 403/412 the
- * attempt mints a fresh link and resumes from the map, and if four connections
- * are refused outright the contiguous prefix is collapsed and the download
- * falls back to the single-connection path instead of failing. */
+ * 100 Mbit line while two files running at once reach the line's ceiling.
+ * 0.18.2 起百度的单文件连接数改为页面可调（settings.txt 的 bd_conns=，
+ * 默认 8、范围 1–16）：Baidu's speed cap is often per connection, so the
+ * number of ranges sharing one signed link is now a user knob. When the CDN
+ * refuses a range with 403/412 the attempt mints a fresh link and resumes from
+ * the map, and if the whole pool is refused outright the contiguous prefix is
+ * collapsed and the download falls back to the single-connection path instead
+ * of failing. */
 #define SEG_BYTES (32LL * 1024 * 1024)  /* bytes per range */
-#define SEG_CONNS 8                     /* parallel connections per file */
-#define SEG_CONNS_BD 4                  /* baidu: enough to hit a 100 Mbit cap */
+#define SEG_CONNS 8                     /* quark / direct: connections per file */
+#define SEG_CONNS_BD 8                  /* baidu 默认单文件连接数（可调 1–16） */
+#define DL_CONNS_MAX 16                 /* 单文件分片连接上限（页面 1–16） */
 #define SEG_MIN_BYTES (2 * SEG_BYTES)   /* split only above this */
 
-/* One baidu file at a time. Two files at sixteen ranges each is 32 concurrent
+/* One baidu file at a time. Two files at eight ranges each is 16 concurrent
  * requests to a single account, which is the pattern that gets an account
  * flagged; the speed that buys is not worth the account. */
 #define DL_DEFAULT_LIMIT_BD 1
@@ -183,6 +187,11 @@ int dl_cancel(int id, int src);
  * later. dl_set_limit clamps to [1, 8] and persists the choice. */
 int dl_limit(int src);
 int dl_set_limit(int src, int n);
+
+/* 0.18.2 百度单文件分片连接数（settings.txt 的 bd_conns=，默认 8、范围 1–16）。
+ * 只影响百度任务的 dl_segmented 工作线程数；夸克与直链仍固定 SEG_CONNS(8)。 */
+int dl_bd_conns(void);
+int dl_set_bd_conns(int n);
 
 /* 0.14.1 边下边装开关（默认开，写入 settings.txt 的 stream=0/1）。只影响
  * ≥ SEG_MIN_BYTES 且支持 Range 的 .pkg/.fpkg：下载开始时起本机回环源并调
