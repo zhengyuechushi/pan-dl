@@ -627,6 +627,14 @@ jobs:
                  '<span class="k">先下后装</span>' in page and \
                  'id="trimItem"' in page, \
               'install mode panel labels are missing'
+          assert 'id="instModeState"' in page and \
+                 'id="streamState"' not in page and \
+                 'id="instAfterState"' not in page and \
+                 '未选中：不自动安装，文件只下载不安装' in page and \
+                 '已开启：pkg 和单卷存储压缩包边下边装，其它压缩包解压后安装最大pkg' in page and \
+                 '已开启：pkg 和单卷存储压缩包先下后装，其它压缩包解压后安装最大pkg' in page and \
+                 '已开启：安装后删除原文件（pkg/单卷存储压缩包/包内最大pkg）' in page, \
+              'install mode shared hint or trim hint is missing'
           assert '下载完成后自动安装' not in page and \
                  '边下边装：.pkg安装包' not in page, \
               'old install mode labels are still on the page'

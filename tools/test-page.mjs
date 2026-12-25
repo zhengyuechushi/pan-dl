@@ -1091,10 +1091,9 @@ check('自动选择保存为 stream=1 且后端清掉 inst_after',
       settingsState.stream === 1 && settingsState.inst_after === 0 &&
       streamBox.checked === true && instAfterBox.checked === false);
 check('自动选择提示说明 pkg/存储压缩包边下边装且其它压缩包解压安装',
-      /边下边装/.test(nodeFor('streamState').textContent) &&
-      /单卷存储压缩包/.test(nodeFor('streamState').textContent) &&
-      /其它压缩包.*解压.*安装.*最大 pkg/.test(nodeFor('streamState').textContent),
-      nodeFor('streamState').textContent);
+      nodeFor('instModeState').textContent ===
+        '已开启：pkg 和单卷存储压缩包边下边装，其它压缩包解压后安装最大pkg',
+      nodeFor('instModeState').textContent);
 
 /* 勾选先下后装 → 发 inst_after=1，自动选择自动取消。 */
 instAfterBox.checked = true;
@@ -1107,10 +1106,9 @@ check('先下后装保存为 inst_after=1 且后端清掉 stream',
       settingsState.inst_after === 1 && settingsState.stream === 0 &&
       instAfterBox.checked === true && streamBox.checked === false);
 check('先下后装提示说明 pkg/存储压缩包先下后装且其它压缩包解压安装',
-      /先下后装/.test(nodeFor('instAfterState').textContent) &&
-      /单卷存储压缩包/.test(nodeFor('instAfterState').textContent) &&
-      /其它压缩包.*解压.*安装.*最大 pkg/.test(nodeFor('instAfterState').textContent),
-      nodeFor('instAfterState').textContent);
+      nodeFor('instModeState').textContent ===
+        '已开启：pkg 和单卷存储压缩包先下后装，其它压缩包解压后安装最大pkg',
+      nodeFor('instModeState').textContent);
 
 /* 两个都不勾选：不自动安装，省空间隐藏且后端一并清掉上次勾的省空间。 */
 settingsState.trim = 1;
@@ -1123,11 +1121,10 @@ check('两个都不勾选时省空间隐藏并清空勾选',
       settingsState.stream === 0 && settingsState.inst_after === 0 &&
       settingsState.trim === 0 && trimItem.style.display === 'none' &&
       trimBox.checked === false);
-check('两项都不选时提示不自动安装',
-      /不自动安装/.test(nodeFor('streamState').textContent) &&
-      /不自动安装/.test(nodeFor('instAfterState').textContent),
-      nodeFor('streamState').textContent + ' | ' +
-      nodeFor('instAfterState').textContent);
+check('两项都不选时共用提示为不自动安装、只下载不安装',
+      nodeFor('instModeState').textContent ===
+        '未选中：不自动安装，文件只下载不安装',
+      nodeFor('instModeState').textContent);
 
 /* 后端偶尔仍返回旧配置两项同时为 1：页面按先下后装显示（与后端归一一致）。 */
 settingsState.stream = 1;
@@ -1155,15 +1152,17 @@ pollInstallSettings();
         htmlSrc.indexOf('边下边装：.pkg安装包') < 0 &&
         iAutoLabel > 0 && iAfterLabel > iAutoLabel && iTrimLabel > iAfterLabel);
 
-  /* 每个提示语紧跟在对应开关下面、且在下一个开关之前，不再统一堆在卡片底部 */
+  /* 两个安装方式（自动选择 / 先下后装）合为一个 .opt-item、共用一条提示
+   * #instModeState；省空间在自己的行下方有单独提示，不再统一堆在卡片底部。 */
   const cardStart = htmlSrc.indexOf('id="instOptCard"');
   const cardEnd = htmlSrc.indexOf('<h2>网络自检</h2>');
   const cardHtml = cardStart >= 0 && cardEnd > cardStart ? htmlSrc.slice(cardStart, cardEnd) : '';
-  const ids = ['streamOn', 'streamState', 'instAfterOn', 'instAfterState',
-               'trimOn', 'trimState'];
+  const ids = ['streamOn', 'instAfterOn', 'instModeState', 'trimOn', 'trimState'];
   const pos = ids.map((id) => cardHtml.indexOf(`id="${id}"`));
-  check('安装方式面板每项提示紧跟对应开关正下方',
+  check('安装方式面板两项共用一条提示且紧跟两项正下方、省空间提示紧跟其开关',
         cardHtml.length > 0 && pos.every((p, i) => p >= 0 && (i === 0 || p > pos[i - 1])) &&
+        cardHtml.indexOf('id="instModeState"') === cardHtml.lastIndexOf('id="instModeState"') &&
+        cardHtml.indexOf('streamState') < 0 && cardHtml.indexOf('instAfterState') < 0 &&
         cardHtml.indexOf('streamRar') < 0);
   /* 省空间整行放在一个可隐藏的容器里（0.22.0） */
   check('省空间开关带可隐藏容器且默认 display:none',
@@ -1176,15 +1175,15 @@ streamBox.checked = true;
 streamBox.onchange();
 drain();
 check('开启自动选择的提示注明单卷存储压缩包边下边装',
-      /单卷存储压缩包边下边装/.test(nodeFor('streamState').textContent),
-      nodeFor('streamState').textContent);
+      /单卷存储压缩包边下边装/.test(nodeFor('instModeState').textContent),
+      nodeFor('instModeState').textContent);
 check('开启自动选择后省空间行显示', trimItem.style.display !== 'none');
 streamBox.checked = false;
 streamBox.onchange();
 drain();
 check('取消自动选择后提示恢复为不自动安装',
-      /不自动安装/.test(nodeFor('streamState').textContent),
-      nodeFor('streamState').textContent);
+      /不自动安装/.test(nodeFor('instModeState').textContent),
+      nodeFor('instModeState').textContent);
 instAfterBox.checked = true;
 instAfterBox.onchange();
 drain();
@@ -1204,10 +1203,9 @@ const trimReq = requests.find((r) => r.url.split('?')[0] === '/api/settings' && 
 check('6 秒内第二次勾选才发送 trim=1', !!trimReq);
 drain();
 check('确认后省空间勾选生效', settingsState.trim === 1 && trimBox.checked === true);
-check('省空间开启提示说明安装后删除原文件（.pkg/单卷存储压缩包/最大 pkg）',
-      /安装后删除原文件/.test(nodeFor('trimState').textContent) &&
-      /压缩包/.test(nodeFor('trimState').textContent) &&
-      /最大 pkg/.test(nodeFor('trimState').textContent),
+check('省空间开启提示说明安装后删除原文件（pkg/单卷存储压缩包/包内最大pkg）',
+      nodeFor('trimState').textContent ===
+        '已开启：安装后删除原文件（pkg/单卷存储压缩包/包内最大pkg）',
       nodeFor('trimState').textContent);
 
 requests.length = 0;
@@ -1217,10 +1215,10 @@ const trimOffReq = requests.find((r) => /(^|&)trim=0(&|$)/.test(r.body || ''));
 check('取消勾选省空间无需二次确认直接发 trim=0', !!trimOffReq);
 drain();
 
-check('安装方式各开关提示语简短（≤ 45 字）',
-      ['instAfterState', 'streamState', 'trimState']
+check('安装方式面板提示语简短（≤ 45 字）',
+      ['instModeState', 'trimState']
         .every((id) => nodeFor(id).textContent.length > 0 && nodeFor(id).textContent.length <= 45),
-      ['instAfterState', 'streamState', 'trimState']
+      ['instModeState', 'trimState']
         .map((id) => nodeFor(id).textContent).join(' | '));
 
 const tBefore = timers.length;

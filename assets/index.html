@@ -209,14 +209,11 @@
             <span class="k">自动选择</span>
             <span class="v"><input type="checkbox" id="streamOn"></span>
           </label>
-          <p class="note opt-note" id="streamState">正在读取设置…</p>
-        </div>
-        <div class="opt-item">
           <label class="row opt-row" for="instAfterOn">
             <span class="k">先下后装</span>
             <span class="v"><input type="checkbox" id="instAfterOn"></span>
           </label>
-          <p class="note opt-note" id="instAfterState">正在读取设置…</p>
+          <p class="note opt-note" id="instModeState">正在读取设置…</p>
         </div>
         <div class="opt-item" id="trimItem" style="display:none">
           <label class="row opt-row" for="trimOn">
@@ -1400,16 +1397,17 @@
   var trimArmed = 0;
   var trimArmTimer = null;
 
+  /* 0.22.0：「自动选择」「先下后装」两项共用一条提示（#instModeState）；
+   * 两者都不勾选时提示只下载不安装，并隐藏「省空间」行。 */
   function renderInstNotes() {
     var s = !!el('streamOn').checked;
     var a = !!el('instAfterOn').checked;
 
-    text('streamState', s
-      ? '已开启：.pkg 和单卷存储压缩包边下边装，其它压缩包解压后安装最大 pkg'
-      : (a ? '未选中：当前为先下后装' : '未选中：不自动安装，文件只下载不安装'));
-    text('instAfterState', a
-      ? '已开启：.pkg 和单卷存储压缩包先下后装，其它压缩包解压后安装最大 pkg'
-      : (s ? '未选中：当前为自动选择' : '未选中：不自动安装，文件只下载不安装'));
+    text('instModeState', s
+      ? '已开启：pkg 和单卷存储压缩包边下边装，其它压缩包解压后安装最大pkg'
+      : (a
+        ? '已开启：pkg 和单卷存储压缩包先下后装，其它压缩包解压后安装最大pkg'
+        : '未选中：不自动安装，文件只下载不安装'));
     el('trimItem').style.display = (s || a) ? '' : 'none';
     if (!trimArmed) {
       trimNote(!!el('trimOn').checked);
@@ -1495,7 +1493,7 @@
    * 选并提示，6 秒内再勾一次才发设置；超时或取消勾选直接生效不确认。 */
   function trimNote(on) {
     text('trimState', on
-      ? '已开启：安装后删除原文件（.pkg/单卷存储压缩包/最大 pkg）'
+      ? '已开启：安装后删除原文件（pkg/单卷存储压缩包/包内最大pkg）'
       : '关闭中：原文件保留（其它压缩包解压后仍删原包）');
   }
   el('trimOn').onchange = function () {
