@@ -59,6 +59,7 @@ LA_DIR    := third_party/libarchive
 LA_SRCS   := $(addprefix $(LA_DIR)/, archive_read.c archive_read_support_filter_none.c \
              archive_read_support_format_rar.c archive_read_support_format_rar5.c \
              archive_string.c archive_string_sprintf.c archive_rb.c archive_util.c \
+             archive_random.c \
              archive_virtual.c archive_check_magic.c archive_entry.c \
              archive_entry_stat.c archive_entry_strmode.c archive_entry_xattr.c \
              archive_entry_sparse.c archive_acl.c archive_cryptor.c \

@@ -66,6 +66,11 @@
 #endif
 #define HAVE_LOCALTIME_R 1
 #define HAVE_GMTIME_R 1
+/* archive_random.c（libarchive 的 __archive_mkstemp 路径引用）需要这两项：
+ * HAVE_FCNTL 才会包含 <fcntl.h> 取 open/O_RDONLY；HAVE_PTHREAD_H 给 RC4
+ * 熵池加锁。Windows 主机单测不走该分支。 */
+#define HAVE_FCNTL 1
+#define HAVE_PTHREAD_H 1
 #define HAVE_LSTAT 1
 #define HAVE_FSTAT 1
 #define HAVE_STAT 1
