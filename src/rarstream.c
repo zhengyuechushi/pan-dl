@@ -2935,12 +2935,10 @@ rar_stream_run(const rar_stream_req *req, char *err, size_t errcap) {
   int target_done = 0;
   int extracted = 0;
   char target_name[256];
-  char detail[256];
 
   if(err && errcap) {
     err[0] = 0;
   }
-  detail[0] = 0;
   target_name[0] = 0;
   memset(&s, 0, sizeof(s));
   pthread_mutex_init(&s.lock, NULL);
