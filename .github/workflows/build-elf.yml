@@ -1019,8 +1019,8 @@ jobs:
           # 0.19.0: 待机保持默认自动（standby=1），可关、写盘；电源/保活状态随 JSON 上报。
           echo "--- standby keep (default auto) ---"
           grep -q '"standby":1' settings-def.json
-          grep -q '"power_state":' settings-def.json
-          grep -q '"power_supported":' settings-def.json
+          # 0.19.0: power fields live on /api/dl/list (the queue JSON), not on
+          # /api/settings; they are asserted again on dl-list-standby.json below.
           curl -fsS -X POST --data 'standby=0' "$base/api/settings" | tee set-standby-off.json
           echo
           grep -q '"standby":0' set-standby-off.json
@@ -1033,6 +1033,7 @@ jobs:
           echo
           grep -q '"power_keep":' dl-list-standby.json
           grep -q '"power_state":' dl-list-standby.json
+          grep -q '"power_supported":' dl-list-standby.json
 
           echo "--- a settings post that changes nothing is refused ---"
           code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST --data 'x=1' "$base/api/settings")

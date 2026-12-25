@@ -189,8 +189,8 @@
 ### A. 设置与默认自动
 
 1. 状态页出现「待机」卡片，下拉默认 **自动（有任务时保持）**；
-2. `GET /api/settings` 应有 `"standby":1`、`"power_state":1000`、`"power_keep":0`、
-   `"power_supported":1`；`settings.txt` 末尾有 `standby=1`；
+2. `GET /api/settings` 应有 `"standby":1`；`GET /api/dl/list` 应有 `"power_state":1000`、
+   `"power_keep":0`、`"power_supported":1`；`settings.txt` 末尾有 `standby=1`；
 3. 切到「关闭」→ 页面提示变为「关闭中…」，`settings.txt` 变 `standby=0`，接口返回 `"standby":0`；
    再切回自动，重启后仍保持所选值；
 4. `boot.log` 启动处有 `待机保活：初始化 电源状态=1000 RequestToKeepMainOnStandby=0 (0x00000000)`。
