@@ -141,6 +141,7 @@ static int g_bd_conns = SEG_CONNS_BD;
 static int g_stream_install = 1;   /* 自动选择（默认）：pkg/存储包边下边装 */
 static int g_trim_install = 0;     /* 省空间：安装后删原文件（默认关） */
 static int g_inst_after = 0;       /* 先下后装：pkg/存储包完整下载后再装 */
+static int g_next_id = 1;
 
 /* 两个安装方式都没选时不自动安装（压缩包也不解压）。 */
 static int
