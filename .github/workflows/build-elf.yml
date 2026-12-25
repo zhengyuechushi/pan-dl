@@ -320,7 +320,10 @@ jobs:
           ! grep -q 'access(dir, W_OK)' src/dl.c
           grep -q 'dir_writable(dir, &why)' src/dl.c
           grep -q 'O_WRONLY | O_CREAT | O_EXCL' src/dl.c
-          grep -q 'chmod(dir, 0777)' src/dl.c
+          # 0.19.0 M.2 direct: chmod goes through storage_io() so /mnt/ext1
+          # maps to the same file as /mnt/original_m2
+          grep -q 'chmod(storage_io(dir, io, sizeof(io)), 0777)' src/dl.c
+          grep -q 'chmod(storage_io(g_dir, io, sizeof(io)), 0777)' src/dl.c
           grep -q 'fchmod(fd, 0777)' src/dl.c
           grep -q 'mkdir(tmp, 0777)' src/dl.c
           echo ok

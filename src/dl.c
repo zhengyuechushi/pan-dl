@@ -332,7 +332,7 @@ path_join(char *out, size_t cap, const char *dir, const char *name,
 
 /* Can a download actually be written into this directory?
  *
- * Not `access(dir, W_OK)`. On this console's /data mount that call answers
+ * Not `access(..., W_OK)`. On this console's /data mount that call answers
  * EACCES for directories that open(O_CREAT) writes into perfectly well - the
  * user sees "目录不可写" on a folder they are downloading into at the same
  * moment. The only honest test is the thing a download does anyway: create a
