@@ -1415,14 +1415,16 @@ console.log('\n压缩包密码与覆盖确认（0.17.6）');
   drain();
 }
 
-/* 0.19.0：待机卡片（standby=1 自动 / 0 关闭，默认自动），以及电源状态行。 */
-console.log('\n待机保持（0.19.0）');
+/* 0.22.2：待机休眠模式下拉（1 自动 / 2 永不休眠 / 0 关闭，默认自动），以及电源状态行。 */
+console.log('\n待机休眠模式（0.22.2）');
 const standbySelHtml = html.match(/<select id="standbySel"[\s\S]*?<\/select>/);
-check('状态页有待机卡片与自动/关闭下拉，自动默认选中',
+const standbySelText = standbySelHtml ? standbySelHtml[0] : '';
+check('状态页有待机卡片与三档下拉，标签为待机休眠模式，自动默认选中',
       /<h2>待机<\/h2>/.test(html) &&
-      /id="standbySel"[\s\S]*?<option value="1" selected>自动（有任务时保持）<\/option>[\s\S]*?<option value="0">关闭<\/option>/.test(
-        standbySelHtml ? standbySelHtml[0] : ''),
-      standbySelHtml ? standbySelHtml[0] : 'no standbySel');
+      /<span class="k">待机休眠模式<\/span>/.test(html) &&
+      !/待机时保持任务/.test(html) &&
+      /<option value="1" selected>自动（有任务时保持）<\/option>[\s\S]*?<option value="2">永不休眠<\/option>[\s\S]*?<option value="0">关闭<\/option>/.test(standbySelText),
+      standbySelText || 'no standbySel');
 
 let standbyListAnswer = {
   ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1, bd_conns: 8,
@@ -1455,6 +1457,21 @@ check('待机提示语简短（≤ 45 字）',
       nodeFor('standbyState').textContent);
 check('电源状态行显示运行中',
       /电源运行中（1000）/.test(nodeFor('standbyInfo').textContent),
+      nodeFor('standbyInfo').textContent);
+
+standbyListAnswer = {
+  ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1, bd_conns: 8,
+  standby: 2, power_state: 1000, power_keep: 1, power_supported: 1,
+  tasks: [],
+};
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+check('standby=2 回填永不休眠并提示保持已生效',
+      nodeFor('standbySel').value === '2' &&
+      /永不休眠/.test(nodeFor('standbyState').textContent) &&
+      /保持已生效/.test(nodeFor('standbyInfo').textContent),
+      nodeFor('standbySel').value + ' / ' + nodeFor('standbyState').textContent + ' / ' +
       nodeFor('standbyInfo').textContent);
 
 standbyListAnswer = {
@@ -1497,6 +1514,23 @@ check('改待机不连带其它设置参数',
 drain();
 check('关闭后原处回显', /关闭中/.test(nodeFor('standbyState').textContent),
       nodeFor('standbyState').textContent);
+
+requests.length = 0;
+standbyListAnswer = Object.assign({}, standbyListAnswer, { standby: 2, power_state: 1000, power_keep: 1 });
+standbySetAnswer = Object.assign({}, standbySetAnswer, { standby: 2 });
+nodeFor('standbySel').value = '2';
+if (nodeFor('standbySel').onchange) nodeFor('standbySel').onchange();
+const standbyNeverReq = requests.find((r) => r.url.split('?')[0] === '/api/settings' &&
+                                       /(^|&)standby=2(&|$)/.test(r.body || ''));
+check('改成永不休眠发 standby=2 到 /api/settings', !!standbyNeverReq, standbyNeverReq && standbyNeverReq.body);
+check('改永不休眠不连带其它设置参数',
+      !!standbyNeverReq && !/(^|&)(limit|dir|bd_conns|stream|trim|inst_after)=/.test(standbyNeverReq.body || ''),
+      standbyNeverReq && standbyNeverReq.body);
+drain();
+check('永不休眠回显保留 2 并提示',
+      nodeFor('standbySel').value === '2' &&
+      /永不休眠/.test(nodeFor('standbyState').textContent),
+      nodeFor('standbySel').value + ' / ' + nodeFor('standbyState').textContent);
 
 console.log('');
 if (failures) {

@@ -167,13 +167,19 @@ power_thread(void *arg) {
     }
     dl_standby_guard(quiet);
 
+    mode = dl_standby_mode();
     inst = inst_active();
     dl_power_running(&safe, &unsafe);
-    pin = inst || safe > 0 || unsafe > 0;
+    /* 永不休眠（2）没有任务也保活；自动（1）只在任务/安装进行时保活。 */
+    pin = inst || safe > 0 || unsafe > 0 || mode == 2;
     if(pin) {
       if(!pinned) {
-        boot_trace("待机保活：传输/安装进行中（任务 安全盘=%d 非安全盘=%d，安装=%d），"
-                   "开始阻止自动待机", safe, unsafe, inst);
+        if(mode == 2 && !inst && safe == 0 && unsafe == 0) {
+          boot_trace("待机保活：永不休眠，开始阻止自动待机");
+        } else {
+          boot_trace("待机保活：传输/安装进行中（任务 安全盘=%d 非安全盘=%d，安装=%d），"
+                     "开始阻止自动待机", safe, unsafe, inst);
+        }
         last_tick = 0;
       }
       if(last_tick == 0 || mono - last_tick >= POWER_TICK_MS) {
@@ -193,12 +199,13 @@ power_thread(void *arg) {
       inst_prev = inst;
     }
 
-    mode = dl_standby_mode();
     /* 自动模式：安全盘/非安全盘上有 RUNNING 任务就续请求（非安全盘会被守卫
      * 在 1 秒内暂停，暂停落地后 unsafe 归零才停止续请求，这样暂停过程中不会
-     * 掉进深度睡眠）；安装进行中则无论文件在哪个盘都保活到装完。 */
-    want_keep = mode == 1 && (safe > 0 || unsafe > 0 || inst) &&
-                g_keep_supported != 0;
+     * 掉进深度睡眠）；安装进行中则无论文件在哪个盘都保活到装完。永不休眠
+     * 不依赖任务，一直续请求。 */
+    want_keep = g_keep_supported != 0 &&
+                (mode == 2 ||
+                 (mode == 1 && (safe > 0 || unsafe > 0 || inst)));
     if(!want_keep) {
       if(g_keeping) {
         boot_trace("待机保活：停止请求保持（模式=%d 任务=%d 安装=%d 支持=%d）",
@@ -208,8 +215,8 @@ power_thread(void *arg) {
       last_keep = 0;
     } else {
       if(!g_keeping) {
-        boot_trace("待机保活：开始请求保持在待机准备态（任务=%d 安装=%d）",
-                   safe + unsafe, inst);
+        boot_trace("待机保活：开始请求保持在待机准备态（模式=%d 任务=%d 安装=%d）",
+                   mode, safe + unsafe, inst);
         g_keeping = 1;
       }
       if(last_keep == 0 || mono - last_keep >= POWER_KEEP_MS) {

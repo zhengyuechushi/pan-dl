@@ -188,11 +188,13 @@ int dl_cancel(int id, int src);
 int dl_limit(int src);
 int dl_set_limit(int src, int n);
 
-/* 0.19.0 待机保持（settings.txt 的 standby=0/1，默认 1 自动）：
+/* 0.22.2 待机休眠模式（settings.txt 的 standby=0/1/2，默认 1 自动）：
  *   0 关闭：不请求保持；守卫仍会把非安全盘任务在待机前暂停、唤醒后恢复；
- *   1 自动：有任务/安装时请求主机保持在 MAIN_ON_STANDBY，直到任务/安装结束。 */
+ *   1 自动：有任务/安装时请求主机保持在 MAIN_ON_STANDBY，直到任务/安装结束；
+ *   2 永不休眠：没有任务也持续 PowerTick 并请求保持在待机准备态，手动待机也
+ *     不落到 300。 */
 int dl_standby_mode(void);
-int dl_set_standby_mode(int on);
+int dl_set_standby_mode(int mode);
 
 /* 由电源线程每秒调用：quiet=1 待机/待机准备/刚唤醒宽限期，暂停非安全盘上
  * 的 RUNNING 任务（已交给安装器的除外）并记入恢复名单；quiet=0 且盘已挂好时

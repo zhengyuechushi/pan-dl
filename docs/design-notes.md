@@ -110,13 +110,17 @@
   存储模式预检与普通压缩包共用 `dl_archive_after_attempt()`，改预检时不要跳过加密、分卷、
   pkg 跨卷、字典上限与磁盘检查（存储直装的空间峰值只算「剩余压缩包 + 32 MiB」）。
 
-## 待机与保活（0.19.0，红线）
+## 待机与保活（0.19.0，0.22.2 增加永不休眠；红线）
 
 - **只能调三个真机验证过的 SysAbi 符号**：`sceSystemStateMgrGetCurrentState`（状态在返回值里，
   也兼容出参）、`sceSystemServicePowerTick`（重置自动待机计时，约每 30 秒一次）、
   `sceSystemStateMgrRequestToKeepMainOnStandby(name)`（请求保持在 500，会过期，需每 5 秒用
   `pan-dl A` / `pan-dl B` 两个名字轮换续）。**不要猜别的接口**：`ExtendShutdownTimer` 实测
   返回成功但会卡死。固件返回 `0xffffffb2` 表示不支持，按关闭处理。
+- **待机休眠模式三档（0.22.2）**：`standby=` 0 关闭 / 1 自动（默认）/ 2 永不休眠。自动只在有
+  任务/安装时 `PowerTick` 并续 `RequestToKeepMainOnStandby`；永不休眠没有任务也每 30 秒
+  `PowerTick`、每 5 秒续保持，手动进入待机也被按在 500 不落 300。固件不支持保持接口时仍保留
+  PowerTick 防自动待机，但手动待机无法保活。守卫静默逻辑（USB 暂停等）与模式无关。
 - **非安全盘绝不允许开着文件进深度睡眠**：USB（`/mnt/usbN`）等盘上只要有打开的文件，主机进
   300 深度睡眠后唤醒会卡死。做法是把「静默期」（状态 500/300，或唤醒后 15 秒宽限）作为守卫信号：
   静默期队列不放行非安全盘任务；运行中的非安全盘任务先记 `standby_pause` 再暂停（保留

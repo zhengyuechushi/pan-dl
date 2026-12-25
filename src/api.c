@@ -1073,7 +1073,7 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
     }
     if(form_field(body, size, "standby", standbyv, sizeof(standbyv)) &&
        standbyv[0]) {
-      dl_set_standby_mode(atoi(standbyv) ? 1 : 0);
+      dl_set_standby_mode(atoi(standbyv));
       touched = 1;
     }
     if(!touched) {

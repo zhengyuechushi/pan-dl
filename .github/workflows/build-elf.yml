@@ -551,7 +551,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.22.1' in mk, 'version is not 0.22.1'
+          assert 'APP_VERSION := 0.22.2' in mk, 'version is not 0.22.2'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -582,6 +582,16 @@ jobs:
           assert 'websrv_probe_self' in web, 'listener has no self-heal probe'
           assert 'id="standbySel"' in page and 'standby=' in page, \
               'page has no standby control'
+          # 0.22.2: 待机休眠模式三档（0 关闭 / 1 自动 / 2 永不休眠），
+          # 永不休眠无任务也保活；页面标签改为「待机休眠模式」。
+          assert 'v == 2 ? 2 : (v == 1 ? 1 : 0)' in dl and \
+                 'mode > 2' in dl, \
+              'standby mode 0/1/2 is not parsed/clamped'
+          assert 'mode == 2' in power and 'mode == 1' in power, \
+              'never-sleep mode is not wired into the power thread'
+          assert '待机休眠模式' in page and '永不休眠' in page and \
+                 '<option value="2">永不休眠</option>' in page, \
+              'page has no never-sleep standby option'
           # 0.19.0: Payload Manager 把 helper 存成 wfm-7zip-helper-v26.06-1.elf，
           # 只认精确文件名会报「未找到」而实际文件就在 /data/pldmgr/payloads/local/wfm/。
           wfmhelper = io.open('src/wfmhelper.c', encoding='utf-8').read()
@@ -682,7 +692,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.22.1\'' in page, 'page version is not 0.22.1'
+          assert 'PAGE_V = \'0.22.2\'' in page, 'page version is not 0.22.2'
           print('ok')
           PY
 
@@ -1040,6 +1050,14 @@ jobs:
           curl -fsS -X POST --data 'standby=1' "$base/api/settings" | tee set-standby-on.json
           echo
           grep -q '"standby":1' set-standby-on.json
+          grep -q '^standby=1$' .smoke-data/settings.txt
+          curl -fsS -X POST --data 'standby=2' "$base/api/settings" | tee set-standby-never.json
+          echo
+          grep -q '"standby":2' set-standby-never.json
+          grep -q '^standby=2$' .smoke-data/settings.txt
+          curl -fsS -X POST --data 'standby=1' "$base/api/settings" | tee set-standby-restore.json
+          echo
+          grep -q '"standby":1' set-standby-restore.json
           grep -q '^standby=1$' .smoke-data/settings.txt
           curl -fsS "$base/api/dl/list" | tee dl-list-standby.json
           echo

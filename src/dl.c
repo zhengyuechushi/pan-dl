@@ -155,8 +155,8 @@ auto_stream_on(void) {
   return g_stream_install && !g_inst_after;
 }
 
-/* 0.19.0 待机保持：模式 0 关闭 / 1 自动（默认自动）、守卫静默标志，以及由
- * 待机守卫暂停、等待唤醒后自动恢复的任务 id 名单（仅内存）。 */
+/* 0.19.0 待机休眠模式：0 关闭 / 1 自动（默认自动）/ 2 永不休眠、守卫静默标志，
+ * 以及由待机守卫暂停、等待唤醒后自动恢复的任务 id 名单（仅内存）。 */
 static int g_standby_mode = 1;
 static int g_standby_quiet;
 static int g_standby_ids[DL_MAX];
@@ -639,8 +639,11 @@ load_settings(void) {
     } else if(!strncmp(line, "bd_conns=", 9)) {
       set_bd_conns_value(atoi(line + 9));
     } else if(!strncmp(line, "standby=", 8)) {
-      /* 0.19.0 待机保持：0 关闭 / 1 自动。旧版本没有这一行，默认自动。 */
-      g_standby_mode = atoi(line + 8) ? 1 : 0;
+      /* 0.22.2 待机休眠模式：0 关闭 / 1 自动 / 2 永不休眠。旧配置只有 0/1，
+       * 没有这一行时默认自动。 */
+      int v = atoi(line + 8);
+
+      g_standby_mode = v == 2 ? 2 : (v == 1 ? 1 : 0);
     }
   }
   fclose(f);
@@ -5902,18 +5905,23 @@ dl_standby_mode(void) {
 }
 
 int
-dl_set_standby_mode(int on) {
+dl_set_standby_mode(int mode) {
   int before;
 
+  if(mode < 0) {
+    mode = 0;
+  } else if(mode > 2) {
+    mode = 2;
+  }
   pthread_mutex_lock(&g_lock);
   before = g_standby_mode;
-  g_standby_mode = on ? 1 : 0;
+  g_standby_mode = mode;
   if(g_standby_mode != before) {
     save_settings();
   }
-  on = g_standby_mode;
+  mode = g_standby_mode;
   pthread_mutex_unlock(&g_lock);
-  return on;
+  return mode;
 }
 
 void
