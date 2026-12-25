@@ -728,6 +728,9 @@ baidu add: 勾选 1 项（目录 1 个），展开 6 个文件，目标 /data/ho
   （`/data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf`），此前只按精确名
   `wfm-7zip-helper.elf` 匹配，导致日志报「未找到」而文件其实存在；扫描改为前缀
   `wfm-7zip-helper`（忽略大小写）且以 `.elf` 结尾，错误提示同步写明 `wfm-7zip-helper*.elf`。
+  另：自动拉起仍依赖本机 `127.0.0.1:9021` 的 ELF loader（外部 loader 自己的机制，Pan-DL 不内置
+  ptrace 装载器；新漏洞链的 loader 常只监听回环）；loader 不可用时的提示改为引导先用 Payload
+  Manager 手动启动一次 helper（helper 进程常驻，之后由 socket 直接复用）。
 - 版本号升至 0.19.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文档）。
 
 ## 0.18.2：百度单文件连接数可调（默认 8，范围 1–16）（已发布 v0.18.2）

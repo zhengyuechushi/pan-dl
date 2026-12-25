@@ -88,8 +88,14 @@
    （如 `/data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf`）；
 2. 加密分卷下载完成后，日志应出现 `wfm-7zip-helper 已就绪（<实际路径或 已在运行>）` 与
    `调用 wfm-7zip-helper 解压到 …`；
-3. 若 helper 存在但 ELF loader 未运行，日志会明确写 `无法连接 ELF 加载器 127.0.0.1:9021`；
-   若根本没找到文件才写 `未找到 wfm-7zip-helper*.elf`。
+3. 若 helper 存在但本机 ELF loader 未运行，日志会明确写 `无法连接 ELF 加载器 127.0.0.1:9021`；
+   若根本没找到文件才写 `未找到 wfm-7zip-helper*.elf`；
+4. 注意：部分漏洞链（7.00–13.60 的 Poops / Relapse 等）自带的 elfldr 只接受 `127.0.0.1` 连接，
+   所以在电脑上用 `Test-NetConnection <PS5-IP> -Port 9021` 测出 False **不能说明 Pan-DL 连不上**；
+   也不要用 ping 判断（PS5 默认不回 ping）。以 PS5 上的 `boot.log` 为准：能看到
+   `已就绪` 就是拉起成功，看到 `无法连接…127.0.0.1:9021` 才是本机没有 loader。
+   本机没有 loader 时，先在 Payload Manager 里手动启动一次 `wfm-7zip-helper`（启动后常驻），
+   再点任务的「继续」，Pan-DL 会先探测 `/system_tmp/wfm-7zip-helper.sock` 直接使用它，不再走 9021。
 
 **验收口径**：A 默认自动且可关；B M.2 待机下载不断、唤醒可续、监听自愈；C USB 任务待机暂停、
 唤醒自动续传/重解且不卡死；D 已交给安装器的 USB 任务保活到装完；E 带版本号的 helper 能被自动拉起。

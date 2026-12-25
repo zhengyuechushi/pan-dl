@@ -660,7 +660,8 @@ send_helper_elf(char *err, size_t cap) {
     char msg[320];
 
     snprintf(msg, sizeof(msg),
-             "无法连接 ELF 加载器 127.0.0.1:%d（%s；请确认 PS5 已运行 ELF loader）",
+             "无法连接 ELF 加载器 127.0.0.1:%d（%s；请确认本机 ELF loader 正在运行，"
+             "或先在 Payload Manager 手动启动一次 wfm-7zip-helper 后点继续）",
              WFM_ELFLDR_PORT, strerror(errno));
     set_err(err, cap, msg);
     goto done;

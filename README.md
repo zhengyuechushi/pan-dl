@@ -95,7 +95,9 @@
   文件名支持 `wfm-7zip-helper.elf` 与 Payload Manager 的带版本号写法（如
   `/data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf`，前缀匹配、忽略大小写）；仍
   未找到时再对常见 payload 根目录（最多 2 层、200 个目录）和 `/data`（最多 2 层、150 个目录）限制扫描兜底；启动成功/失败都会
-  在启动日志写出实际路径或已查找的目录。连上 socket 但无有效 PONG 时不重启，避免打断正在解压的
+  在启动日志写出实际路径或已查找的目录。自动拉起依赖本机 `127.0.0.1:9021` 的 ELF loader（新漏洞链的
+  loader 只监听本机回环，**不能用电脑测 PS5 局域网 IP 的 9021 来判断**）；若本机没有 loader，可先在
+  Payload Manager 手动启动一次 helper（进程常驻），之后 Pan-DL 会直接连它的 Unix socket。连上 socket 但无有效 PONG 时不重启，避免打断正在解压的
   任务。helper 缺失、无法启动或通信失败时回退内置 `zip_extract_local` / `rar_extract_local`；需要
   helper 的加密包或非存储/Deflate ZIP 则提示需要 helper。加密 ZIP/RAR 在预检阶段弹出密码输入框，
   密码只在内存中传递，不落盘、不写日志，提交后任务自动重新排队继续（已下载的压缩包保留，不重下）；
