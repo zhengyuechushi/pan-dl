@@ -91,7 +91,9 @@
   把 `wfm-7zip-helper.elf` 经 ELF loader `127.0.0.1:9021` 启动（5 秒内等待 PING/PONG 就绪）。
   查找路径按顺序：`/data/wfm/wfm-7zip-helper.elf`、`/data/pldmgr/payloads/{local,repo}/`（含
   同名子目录）、`/data/etaHEN/payloads/`、`/data/ps5-payloads/`、`/data/payloads/`、
-  `/data/ps5_autoloader/`、`/data/nexHEN/payloads|plugins/`、`/data/homebrew/` 等常见目录，仍
+  `/data/ps5_autoloader/`、`/data/nexHEN/payloads|plugins/`、`/data/homebrew/` 等常见目录，
+  文件名支持 `wfm-7zip-helper.elf` 与 Payload Manager 的带版本号写法（如
+  `/data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf`，前缀匹配、忽略大小写）；仍
   未找到时再对常见 payload 根目录（最多 2 层、200 个目录）和 `/data`（最多 2 层、150 个目录）限制扫描兜底；启动成功/失败都会
   在启动日志写出实际路径或已查找的目录。连上 socket 但无有效 PONG 时不重启，避免打断正在解压的
   任务。helper 缺失、无法启动或通信失败时回退内置 `zip_extract_local` / `rar_extract_local`；需要

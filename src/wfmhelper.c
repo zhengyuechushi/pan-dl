@@ -220,6 +220,51 @@ static const char *const g_helper_roots[] = {
 
 static char g_found_elf[1024];
 
+/* 0.19.0：Payload Manager 会把同一件 payload 存成带版本号的文件名，例如
+ * /data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf。
+ * 只认精确的 wfm-7zip-helper.elf 会漏掉这种安装方式；这里统一按前缀
+ * wfm-7zip-helper（忽略大小写）且以 .elf 结尾来识别。 */
+static int
+helper_name_match(const char *name) {
+  static const char prefix[] = "wfm-7zip-helper";
+  size_t plen = sizeof(prefix) - 1;
+  size_t n;
+  size_t i;
+
+  if(!name) {
+    return 0;
+  }
+  n = strlen(name);
+  if(n < plen + 4) {
+    return 0;
+  }
+  for(i = 0; i < plen; i++) {
+    char c = name[i];
+
+    if(c >= 'A' && c <= 'Z') {
+      c = (char)(c - 'A' + 'a');
+    }
+    if(c != prefix[i]) {
+      return 0;
+    }
+  }
+  {
+    const char *tail = name + n - 4;
+
+    for(i = 0; i < 4; i++) {
+      char c = tail[i];
+
+      if(c >= 'A' && c <= 'Z') {
+        c = (char)(c - 'A' + 'a');
+      }
+      if(c != ".elf"[i]) {
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
 const char *
 wfm_helper_elf_found(void) {
   return g_found_elf;
@@ -279,8 +324,7 @@ scan_dir_for_helper(const char *dir, int depth, int *budget, char *out,
     if(n <= 0 || (size_t)n >= sizeof(path)) {
       continue;
     }
-    if(strcmp(de->d_name, "wfm-7zip-helper.elf") == 0 &&
-       elf_file_ok(path)) {
+    if(helper_name_match(de->d_name) && elf_file_ok(path)) {
       snprintf(out, cap, "%s", path);
       closedir(d);
       return 1;
@@ -567,7 +611,7 @@ send_helper_elf(char *err, size_t cap) {
 
   if(find_helper_elf(found, sizeof(found)) != 0) {
     set_err(err, cap,
-            "未找到 wfm-7zip-helper.elf（已查 /data/wfm、/data/pldmgr/payloads、"
+            "未找到 wfm-7zip-helper*.elf（已查 /data/wfm、/data/pldmgr/payloads、"
             "/data/etaHEN/payloads 等，可放到 /data/wfm/）");
     return -1;
   }

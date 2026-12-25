@@ -577,6 +577,15 @@ jobs:
           assert 'websrv_probe_self' in web, 'listener has no self-heal probe'
           assert 'id="standbySel"' in page and 'standby=' in page, \
               'page has no standby control'
+          # 0.19.0: Payload Manager 把 helper 存成 wfm-7zip-helper-v26.06-1.elf，
+          # 只认精确文件名会报「未找到」而实际文件就在 /data/pldmgr/payloads/local/wfm/。
+          wfmhelper = io.open('src/wfmhelper.c', encoding='utf-8').read()
+          assert 'helper_name_match(de->d_name)' in wfmhelper, \
+              'versioned wfm-7zip-helper-*.elf names are not recognized'
+          assert 'strcmp(de->d_name, "wfm-7zip-helper.elf")' not in wfmhelper, \
+              'helper lookup is back to an exact filename match'
+          assert 'wfm-7zip-helper*.elf' in wfmhelper, \
+              'not-found message does not mention versioned helper names'
           print('ok')
           PY
 

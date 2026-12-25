@@ -82,8 +82,17 @@
 3. 等安装完成（安装提示到 100% / 安装器退出）后再待机：续期与 PowerTick 停止，日志出现
    `待机保活：没有进行中的任务/安装，停止 PowerTick`。
 
+### E. wfm-7zip-helper（加密/分卷压缩包）
+
+1. helper 可以放在 `/data/wfm/wfm-7zip-helper.elf`，也可以保留 Payload Manager 的带版本号文件名
+   （如 `/data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf`）；
+2. 加密分卷下载完成后，日志应出现 `wfm-7zip-helper 已就绪（<实际路径或 已在运行>）` 与
+   `调用 wfm-7zip-helper 解压到 …`；
+3. 若 helper 存在但 ELF loader 未运行，日志会明确写 `无法连接 ELF 加载器 127.0.0.1:9021`；
+   若根本没找到文件才写 `未找到 wfm-7zip-helper*.elf`。
+
 **验收口径**：A 默认自动且可关；B M.2 待机下载不断、唤醒可续、监听自愈；C USB 任务待机暂停、
-唤醒自动续传/重解且不卡死；D 已交给安装器的 USB 任务保活到装完。
+唤醒自动续传/重解且不卡死；D 已交给安装器的 USB 任务保活到装完；E 带版本号的 helper 能被自动拉起。
 
 ## 0.12.8 改了什么（批量操作）
 

@@ -724,6 +724,10 @@ baidu add: 勾选 1 项（目录 1 个），展开 6 个文件，目标 /data/ho
   `standby=0` 与回显等 9 项断言；CI 新增 0.19.0 源码断言（三个 SysAbi 符号、默认自动、守卫、
   M.2 映射、安装保活、监听自愈、页面控件）与 linux-smoke 检查（默认 `"standby":1`、关闭/开启写盘、
   JSON 含 `power_state` / `power_keep`）。
+- **修复 wfm-7zip-helper 查找**：Payload Manager 把 helper 存成带版本号的文件名
+  （`/data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf`），此前只按精确名
+  `wfm-7zip-helper.elf` 匹配，导致日志报「未找到」而文件其实存在；扫描改为前缀
+  `wfm-7zip-helper`（忽略大小写）且以 `.elf` 结尾，错误提示同步写明 `wfm-7zip-helper*.elf`。
 - 版本号升至 0.19.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文档）。
 
 ## 0.18.2：百度单文件连接数可调（默认 8，范围 1–16）（已发布 v0.18.2）
