@@ -70,22 +70,42 @@
   有「监听端口」没「通知已发出」= 被阻塞在两者之间。**
 - 下载的每个文件记 开始/完成/卡住/重试，失败时附 CDN 原话和 URL 实际长度。
 
-## 压缩包边下边装（0.20.0，红线）
+## 压缩包边下边装与省空间（0.21.0，红线）
 
+- **省空间是删/留原文件与存储模式压缩包是否边下边装的总开关**（`settings.txt` 的 `trim=`）：
+  - 勾选「下载完成后自动安装」、**未勾选省空间**：`.pkg` 完整下载后安装并保留；单卷存储模式
+    压缩包完整下载后偏移映射直装内嵌 pkg（**不解压、不调用 helper、保留压缩包**）；其它压缩包
+    下载 → 解压 → 解压后删原压缩包 → 安装最大 pkg（保留最大 pkg）。
+  - 勾选「下载完成后自动安装」、**勾选省空间**：`.pkg` 安装数据拉完后删 pkg；单卷存储模式压缩包
+    偏移映射**边下边装**，PS5 拉完 pkg 后删除原压缩包；其它压缩包装完最大 pkg 后删除最大 pkg。
+  - 勾选「边下边装：.pkg」、未勾选省空间：`.part` 边下边装，安装后保留 pkg；勾选省空间：分块
+    边下边装，PS5 读过即删，不保留 pkg。
 - **只有存储模式（Path A）能边下边装**：单卷、未加密、非固实、`method == 0`、`pack_size ==
-  pkg_size` 的 RAR/ZIP，由「下载完成后自动安装」的预检自动分流到 `dl_archive_store_stream()`，
-  靠 `dl_segmented()` 分片下载 + `inst_stream_begin_at()` 偏移映射供数。写入磁盘的是原压缩包，
-  不产生解压中间文件；下载完成后保留原包给安装器读。
+  pkg_size` 的 RAR/ZIP，预检记 `store_direct=1`；仅当 `dl_stream_trim_enabled() &&
+  total >= SEG_MIN_BYTES` 才置 `store_stream=1` 走 `dl_archive_store_stream()`（分片下载 +
+  `inst_stream_begin_at()` 偏移映射供数，尾部 3 片优先）。未勾选省空间时**不要**走边下边装，
+  回到普通完整下载，完成后由 worker 的 `dl_store_direct_install()` 用同一偏移映射直装
+  （`inst_stream_begin_at` → `inst_stream_mark(0, pkg_size)` → `inst_stream_done`）。
+- **删除时机与监视**：存储压缩包在安装期间不能删（回环源正在读它）。开启省空间时，边下边装
+  路径在下载完成（`inst_stream_owned` 为真）后、完整下载直装路径在发起安装后，调用
+  `post_inst_watch_start(task, final, name, 2)`；`post_inst_watch_thread` 等
+  `inst_local_pull_done()` 判定供数完成后删除原压缩包并把任务改为 `DL_INSTALLED` /
+  `notkept=1`。未勾省空间时该监视只记日志保留原文件。删包判定失败会重试 10 次（监视可能早于
+  worker 落定任务状态启动）；删文件必须经 `storage_io()` 映射（M.2 原始挂载）。
+- **供数完成判定（`inst_local_pull_done`）**：`inst_stream_begin_at` 必须分配 4 KiB 已发位图
+  （`g_local_bits`，按 pkg 相对坐标标记，偏移映射与普通流式共用），且
+  `local_pull_finished_locked()` 对流式会话要求 `g_stream_finished`。去掉任何一条都会让存储
+  压缩包/直装安装完成后无法删原包，或下载未完成就误判完成。
 - **不要再接入压缩模式 Path B**（`rar_stream_run` / `zip_stream_run` 顺序流式解压）：PS5 安装器
   先读包尾元数据，压缩流必须从头解到末尾，安装与下载几乎不重叠；且内置 libarchive 在 Pan-DL
   主进程里吃字典内存、不支持断点续传、多连接还要额外压缩缓存。压缩模式（RAR m1–m5 / ZIP
-  Deflate）、加密、分卷、pkg 跨卷一律走「完整下载 → `wfm-7zip-helper` 解压 → 安装」。
-- **安装器未接管 / 中断的兜底**：Path A 下载完成后若 `inst_stream_owned()` 为假，保留
+  Deflate）、加密、分卷、pkg 跨卷一律走「完整下载 → `wfm-7zip-helper` 解压 → 安装最大 pkg」。
+- **安装器未接管 / 中断的兜底**：Path A 边下边装下载完成后若 `inst_stream_owned()` 为假，保留
   `archive_after=1`，worker 走标准 helper 解压流程（压缩包已完整落盘，不重下）。不要删掉这条
-  兜底，否则安装器忙或超时时任务会停在“已完成”却没有安装。
+  兜底；完整下载直装失败同样保留压缩包，不影响任务已完成状态。
 - **不设独立开关**：页面/设置里不要再加 `stream_rar` 之类开关；旧 `stream_rar` 设置已删。
-- 存储模式 Path A 的预检与普通压缩包共用 `dl_archive_after_attempt()`；改预检时不要跳过加密、
-  分卷、pkg 跨卷、字典上限与磁盘检查。
+  存储模式预检与普通压缩包共用 `dl_archive_after_attempt()`，改预检时不要跳过加密、分卷、
+  pkg 跨卷、字典上限与磁盘检查（存储直装的空间峰值只算「剩余压缩包 + 32 MiB」）。
 
 ## 待机与保活（0.19.0，红线）
 

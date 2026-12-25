@@ -546,7 +546,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.20.0' in mk, 'version is not 0.20.0'
+          assert 'APP_VERSION := 0.21.0' in mk, 'version is not 0.21.0'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -589,6 +589,10 @@ jobs:
           # 0.20.0: 单卷压缩包只在存储模式（m0、未加密、非固实）走 Path A
           # 偏移映射边下边装；压缩模式 Path B（顺序流式解压）不再接入，
           # 压缩/加密/分卷压缩包保持完整下载后由 wfm-7zip-helper 解压。
+          # 0.21.0: 省空间是总开关——省空间关时存储模式单卷包先完整下载，
+          # 由 worker 以偏移映射直装内嵌 pkg（不解压、保留原压缩包）；省空间
+          # 开时才走 Path A 边下边装，安装数据拉完后删除原压缩包。pkg 与
+          # 压缩包解出的最大 pkg 安装后是否删除同样只看省空间。
           assert 'dl_archive_store_stream' in dl, \
               'store-mode single-archive streaming is missing'
           assert 'inst_stream_begin_at' in inst, \
@@ -601,13 +605,30 @@ jobs:
               'the retired stream_rar switch is back'
           assert 'info.method == 0 && info.pack_size == info.pkg_size' in dl, \
               'store-mode preflight condition is missing'
-          assert 'store_stream = 1;' in dl and 'if(store_stream) {' in dl, \
-              'preflight does not route store-mode archives to Path A'
+          assert 'store_direct = 1;' in dl and 'store_stream = 1;' in dl, \
+              'preflight does not route store-mode archives'
+          assert 'if(dl_stream_trim_enabled() && total >= SEG_MIN_BYTES) {' in dl, \
+              'store-mode streaming is not gated by the trim switch'
+          assert 'if(store_direct) {' in dl and 'if(store_stream) {' in dl, \
+              'store-mode preflight branches are missing'
+          assert 'dl_store_direct_install' in dl and \
+                 'arc_store_direct' in dl, \
+              'complete-download store-mode direct install is missing'
           assert 'inst_stream_done(t->id)' in dl, \
               'Path A never marks the loopback source complete'
+          assert 'inst_stream_mark(t->id, 0, t->arc_pkg_size)' in dl, \
+              'store-mode direct install does not mark the pkg ready'
+          assert 'post_inst_watch_start(t->id, final, t->name, 2)' in dl, \
+              'store-mode archive deletion watcher is missing'
+          assert '安装完成后删除原压缩包' in dl, \
+              'trim-mode store archive deletion is not described'
           assert '转 wfm-7zip-helper 解压后安装' in dl, \
               'Path A has no fallback to helper when the installer declines'
-          assert 'PAGE_V = \'0.20.0\'' in page, 'page version is not 0.20.0'
+          assert 'local_bits_free_locked();' in inst and \
+                 'g_stream_task == g_task_id && !g_stream_aborted &&\n' \
+                 '     !g_stream_finished' in inst, \
+              'stream pull-completion tracking is missing'
+          assert 'PAGE_V = \'0.21.0\'' in page, 'page version is not 0.21.0'
           print('ok')
           PY
 

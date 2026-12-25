@@ -101,6 +101,12 @@ typedef struct {
   int arc_needs_helper;/* 预检判定必须由 helper 解压（加密/内置不支持） */
   char arc_pkg_rel[384]; /* 预检最大 pkg 的包内相对路径（helper 解压后核对） */
   long long arc_pkg_size; /* 预检最大 pkg 的解压字节数 */
+  /* 0.21.0 单卷存储模式压缩包：pkg 在包内连续存放（m0、未加密、非固实）。
+   * arc_store_direct 表示本次不走 helper 解压，而是下载完成后直接按
+   * arc_data_off 偏移映射安装包内 pkg（保留原压缩包）；若同时勾选省空间且
+   * 压缩包够大，则改为边下边装（dl_archive_store_stream）。仅内存。 */
+  int arc_store_direct;
+  long long arc_data_off;
   /* 0.17.8 分卷压缩包：arc_split 表示属于同一组分卷；arc_split_ready 表示本卷
    * 已下载完成（最后一卷完成时在队首卷解压）；只在内存，不写 downloads.txt。 */
   int arc_split;
@@ -137,10 +143,13 @@ static int g_stream_install = 1;
 static int g_trim_install = 0;
 static int g_inst_after = 0;
 /* 0.20.0：单卷压缩包的边下边装只保留「存储模式」Path A（偏移映射，零解压），
- * 仅在「下载完成后自动安装」开启时由预检自动分流（不另设开关）。压缩模式
- * （RAR m1–m5 / ZIP Deflate）不再走顺序流式解压（Path B 已删除）：PS5 先读
- * 包尾元数据，压缩流要解到末尾才拿得到，安装与下载几乎不重叠，还要在本进程
- * 承担大字典解压内存与不可续传的风险；这类包一律完整下载后交给 helper。 */
+ * 仅在「下载完成后自动安装」开启时由预检自动分流（不另设开关）。0.21.0 起
+ * 省空间是总开关：省空间关时存储模式单卷包先完整下载，再由 worker 以同一
+ * 偏移映射直接安装内嵌 pkg（不解压、保留原压缩包）；省空间开时才走 Path A
+ * 边下边装，并在安装数据拉完后删除原压缩包。压缩模式（RAR m1–m5 / ZIP
+ * Deflate）不再走顺序流式解压（Path B 已删除）：PS5 先读包尾元数据，压缩流
+ * 要解到末尾才拿得到，安装与下载几乎不重叠，还要在本进程承担大字典解压
+ * 内存与不可续传的风险；这类包一律完整下载后交给 helper。 */
 static int g_next_id = 1;
 /* 0.19.0 待机保持：模式 0 关闭 / 1 自动（默认自动）、守卫静默标志，以及由
  * 待机守卫暂停、等待唤醒后自动恢复的任务 id 名单（仅内存）。 */
@@ -197,6 +206,8 @@ static int dl_archive_after_attempt(dl_task *t, int fd, long long have,
                                     long long total, int can_range,
                                     const char *hdrs, const char *ua,
                                     const char *part, const char *final);
+static void post_inst_watch_start(int task_id, const char *full,
+                                  const char *name, int kind);
 /* Reads the business code out of a refusal body; defined with the probe it
  * belongs to, used by every path that has to explain a 4xx. */
 static int refusal_code(const char *body);
@@ -2827,14 +2838,15 @@ zip_http_range_read(void *vctx, long long off, size_t len, unsigned char *dst) {
 }
 
 /* 0.20.0 单卷存储模式压缩包（RAR/ZIP method=0、未加密、非固实、pkg 完整连续）
- * 的边下边装：沿用 0.17.x 的 Path A——dl_segmented 分片下载压缩包，回环源用
- * base_off/offset 映射把 pkg 坐标平移到压缩包内 pkg 数据起点（尾部 3 片优先
- * 下载，PS5 一开始要读的包尾元数据直接命中分片），不经过任何解压器。
- * 完成的压缩包保留在原处（t->notkept=0）；若安装器没有接管或中途放弃
- * （inst_stream_owned=0），保留 t->archive_after=1，由 worker 走标准 helper
- * 解压流程兜底，已下载的压缩包不重下。
- * 返回 0：下载完成（安装已由流式安装接管，或转 helper 解压）；
- * 其余 0 done / -1 retry / -2 paused-or-cancelled / -3 permanent（与 dl_attempt 一致）。 */
+ * 的边下边装（0.21.0 起只在省空间开启时启用）：沿用 0.17.x 的 Path A——
+ * dl_segmented 分片下载压缩包，回环源用 base_off/offset 映射把 pkg 坐标平移
+ * 到压缩包内 pkg 数据起点（尾部 3 片优先下载，PS5 一开始要读的包尾元数据
+ * 直接命中分片），不经过任何解压器。下载完成后至少保留到安装数据拉完：
+ * 省空间开启时由 post_inst 监视在供数完成后删除原压缩包；若安装器没有接管
+ * 或中途放弃（inst_stream_owned=0），保留 t->archive_after=1，由 worker 走
+ * 标准 helper 解压流程兜底，已下载的压缩包不重下。
+ * 返回 0：压缩包已完整下载（安装已由流式安装接管，或未接管转 helper 解压）；
+ * -1 可重试网络失败 / -2 暂停或取消 / -3 永久失败（与 dl_attempt 一致）。 */
 static int
 dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
                         const char *part, const char *final,
@@ -2845,8 +2857,8 @@ dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
   int frc;
 
   boot_trace("下载完成后安装（压缩包·存储）%s：%s 内嵌 %s 为存储模式（解压 %lld "
-             "字节、压缩数据 %lld 字节、m0，数据偏移 %lld），走偏移映射边下边装，"
-             "完成后保留原压缩包",
+             "字节、压缩数据 %lld 字节、m0，数据偏移 %lld），省空间开启，"
+             "走偏移映射边下边装，安装完成后删除原压缩包",
              t->name, is_zip ? "ZIP" : (info->format == 5 ? "RAR5" : "RAR4"),
              info->pkg_name, info->pkg_size, info->pack_size, info->data_off);
   for(;;) {
@@ -2894,20 +2906,30 @@ dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
     owned = inst_stream_owned(t->id);
     if(owned) {
       /* 安装器已接管并由回环源读压缩包内的 pkg：不再由 worker 调 helper
-       * 解压（原压缩包要保留给安装器继续读）。 */
+       * 解压（原压缩包要保留给安装器继续读）。0.21.0 省空间开启时起监视，
+       * 等 PS5 把 pkg 全部拉完后删除原压缩包并把任务标为已安装。 */
       t->archive_after = 0;
       t->arc_needs_helper = 0;
+      t->arc_store_direct = 0;
+      t->arc_data_off = 0;
       t->arc_pkg_rel[0] = 0;
       t->arc_pkg_size = 0;
       t->notkept = 0;
       t->err[0] = 0;
+      if(dl_stream_trim_enabled()) {
+        post_inst_watch_start(t->id, final, t->name, 2);
+      }
       boot_trace("下载完成后安装（压缩包·存储）%s：%s 已下完并保留，内嵌 %s 由"
-                 "边下边装继续安装（接管=1）",
-                 t->name, is_zip ? "ZIP" : "RAR", info->pkg_name);
+                 "边下边装继续安装（接管=1，省空间=%s）",
+                 t->name, is_zip ? "ZIP" : "RAR", info->pkg_name,
+                 dl_stream_trim_enabled() ? "开，安装数据拉完后删除原压缩包" :
+                                            "关，保留原压缩包");
       return 0;
     }
     /* 安装器未启动或被 PS5 放弃（如忙/超时）：压缩包已完整落盘，保留
      * archive_after 让 worker 走 wfm-7zip-helper 解压并安装最大 pkg。 */
+    t->arc_store_direct = 0;
+    t->arc_data_off = 0;
     boot_trace("下载完成后安装（压缩包·存储）%s：%s 已完整下载但边下边装未接管"
                "或已中断（接管=0），转 wfm-7zip-helper 解压后安装",
                t->name, is_zip ? "ZIP" : "RAR");
@@ -2946,6 +2968,8 @@ clear_archive_secret(dl_task *t) {
   t->arc_needs_helper = 0;
   t->arc_pkg_rel[0] = 0;
   t->arc_pkg_size = 0;
+  t->arc_store_direct = 0;
+  t->arc_data_off = 0;
   t->arc_split = 0;
   t->arc_split_ready = 0;
   t->arc_split_resume = 0;
@@ -3424,14 +3448,18 @@ dl_split_preflight(dl_task *t, long long total, int can_range, const char *hdrs,
   return 1;
 }
 
-/* 0.17.5「下载完成后安装」勾选后的压缩包流程（.rar / .zip）：一律先完整
+/* 0.17.5「下载完成后安装」勾选后的压缩包流程（.rar / .zip）：默认先完整
  * 下载（普通下载引擎，多连接 + Range 断点续传）→ 本地全量解压 → 删除原压缩
- * 包 → 安装最大 pkg。
+ * 包 → 安装最大 pkg。0.21.0 起，单卷存储模式（m0、未加密、非固实、pkg 连续
+ * 存放）不走解压器：省空间关时完整下载后由 worker 按偏移映射直接安装内嵌
+ * pkg（保留原压缩包）；省空间开时走 dl_archive_store_stream 边下边装（安装
+ * 数据拉完后删除原压缩包）。
  * 本函数只在下载前做轻量预检（读 ZIP 中央目录 / RAR 头块，不拉整包）：包内
  * 无 pkg 主动暂停；最大 pkg 加密/分卷/超字典上限等明确暂停；并按「剩余压缩
- * 包 + 全部解压产物 + 余量」一次性检查磁盘峰值。
+ * 包 + 全部解压产物 + 余量」一次性检查磁盘峰值（存储直装只算剩余压缩包）。
  * 返回值：1 转普通下载（正常路径，走完由 worker 调 dl_archive_after_finish 本地
- * 解压并安装）；-1 可重试网络失败；-2 暂停/取消；-3 永久失败（不支持/空间不足）。 */
+ * 解压并安装，或按 arc_store_direct 偏移映射直装）；-1 可重试网络失败；
+ * -2 暂停/取消；-3 永久失败（不支持/空间不足）。 */
 static int
 dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
                          int can_range, const char *hdrs, const char *ua,
@@ -3443,6 +3471,7 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
   int net_fail = 0;
   int helper_only = 0;
   int helper_ok = 0;
+  int store_direct = 0;
   int store_stream = 0;
   char herr[220];
   zip_http_rd rd;
@@ -3780,31 +3809,39 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
     t->arc_pkg_size = info.pkg_size;
   }
 
-  /* 0.20.0：单卷、存储模式（m0、未加密、非固实、pkg 完整连续存放）且总大小
-   * 达到分片下限时，直接走 Path A 偏移映射边下边装（不调用解压器，原压缩包
-   * 保留）。压缩模式（RAR m1–m5 / ZIP Deflate）、加密、分卷、pkg 跨卷等一律
-   * 保持门下的「完整下载 → wfm-7zip-helper 解压 → 安装」，不再做顺序流式
-   * 解压（Path B）。 */
-  if(!helper_only && !t->arc_split && can_range && total >= SEG_MIN_BYTES &&
-     !info.encrypted && !info.unsupported && !info.solid &&
-     info.method == 0 && info.pack_size == info.pkg_size &&
+  /* 0.21.0：单卷、存储模式（m0、未加密、非固实、pkg 完整连续存放）一律不走
+   * 解压器，改以包内 pkg 的偏移映射直接安装：
+   *   省空间开 + 达到分片下限 → Path A 偏移映射边下边装（dl_archive_store_stream），
+   *                              安装数据拉完后删除原压缩包；
+   *   省空间关（或包太小）   → 先完整下载，完成后由 worker 以同一偏移映射发起
+   *                              安装（不解压）；省空间开时安装完再删原压缩包。
+   * 压缩模式（RAR m1–m5 / ZIP Deflate）、加密、分卷、pkg 跨卷保持门下的
+   * 「完整下载 → wfm-7zip-helper 解压 → 安装最大 pkg」。不再做顺序流式解压。 */
+  if(!helper_only && !t->arc_split && !info.encrypted && !info.unsupported &&
+     !info.solid && info.method == 0 && info.pack_size == info.pkg_size &&
      info.pkg_size > 0 && info.pkg_rel[0] != 0 && info.data_off >= 0 &&
      info.pkg_size <= total - info.data_off) {
-    store_stream = 1;
+    store_direct = 1;
+    t->arc_store_direct = 1;
+    t->arc_data_off = info.data_off;
+    if(dl_stream_trim_enabled() && total >= SEG_MIN_BYTES) {
+      store_stream = 1;
+    }
   }
 
-  /* 下载前一次性核对磁盘峰值。非存储流式路径：先完整下载再全量解压期间，
+  /* 下载前一次性核对磁盘峰值。非存储直装路径：先完整下载再全量解压期间，
    * 原压缩包与全部解压产物同时存在（解压完才删原包）；解压总大小按全部非目录
    * 条目累计（ZIP 取预检条目表，RAR 取全包扫描累计），至少按最大 pkg 计。
    * helper 路径会解出加密条目，因此加密/非常规压缩方法的条目也计入。
-   * 存储流式路径不落盘解压产物，只需放得下剩余压缩包 + 32 MiB 余量。 */
+   * 存储直装（边下边装或完整下载后偏移映射）不落盘解压产物，只需放得下剩余
+   * 压缩包 + 32 MiB 余量。 */
   {
     long long all_unp = 0;
     long long free_b;
     long long remain;
     long long need;
 
-    if(store_stream) {
+    if(store_direct) {
       free(entries);
       entries = NULL;
       remain = total > have ? total - have : 0;
@@ -3823,9 +3860,16 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
                    t->name, need >> 20, remain >> 20, free_b >> 20);
         return -3;
       }
-      boot_trace("下载完成后安装（压缩包·存储）%s：存储模式走偏移映射边下边装，"
-                 "不落盘解压产物（预计峰值 %lld MiB = 剩余压缩包 %lld + 余量 32）",
-                 t->name, need >> 20, remain >> 20);
+      boot_trace("下载完成后安装（压缩包·存储）%s：%s，不落盘解压产物"
+                 "（预计峰值 %lld MiB = 剩余压缩包 %lld + 余量 32）",
+                 t->name,
+                 store_stream
+                   ? "省空间开启，走偏移映射边下边装，安装完成后删除原压缩包"
+                   : (dl_stream_trim_enabled()
+                        ? "完整下载后按偏移映射直接安装内嵌 pkg，"
+                          "安装完成后删除原压缩包"
+                        : "完整下载后按偏移映射直接安装内嵌 pkg，保留原压缩包"),
+                 need >> 20, remain >> 20);
     } else {
       if(is_zip) {
         for(i = 0; i < entry_count; i++) {
@@ -3885,7 +3929,8 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
     if(src != 1) {
       return src;
     }
-    /* 返回 1：未接管（fd/have 未变），继续下面普通下载 + helper。 */
+    /* src == 1 目前不会走到这里（dl_archive_store_stream 下载完成即返回 0，
+     * 由 worker 收尾）；保留普通下载兜底。 */
   }
   t->err[0] = 0;
   return 1;
@@ -3925,6 +3970,8 @@ dl_attempt(dl_task *t) {
   t->arc_needs_helper = 0;
   t->arc_pkg_rel[0] = 0;
   t->arc_pkg_size = 0;
+  t->arc_store_direct = 0;
+  t->arc_data_off = 0;
   t->arc_split = 0;
   t->arc_split_ready = 0;
   if(path_join(part, sizeof(part), t->dir, t->name, ".part") ||
@@ -4137,8 +4184,9 @@ dl_attempt(dl_task *t) {
       t->total = total;
     }
     /* 0.17.5「下载完成后安装」压缩包流程（.rar/.zip）：先预检包内最大 pkg 与
-     * 磁盘峰值，没有 pkg/不支持/空间不足则直接暂停或失败；预检通过后一律走
-     * 普通下载完整落盘，完成后由 worker 本地全量解压、删原包并安装最大 pkg。 */
+     * 磁盘峰值，没有 pkg/不支持/空间不足则直接暂停或失败；预检通过后走普通
+     * 下载完整落盘，完成后由 worker 本地全量解压、删原包并安装最大 pkg；
+     * 单卷存储模式则由预检分流为偏移映射直装/边下边装（见上）。 */
     if(g_inst_after && !t->cancel &&
        (t->arc_split || rar_name_is_rar(t->name) || zip_name_is_zip(t->name) ||
         arc_split_detect(t, NULL))) {
@@ -4539,24 +4587,39 @@ drop_partials(const dl_task *t) {
   prune_empty_parents(t);
 }
 
-/* "下载后再装"（非边下边装）完成后的安装监视：
- * inst_start_file 返回 0 只表示 PS5 接受了安装任务，pkg 还在通过回环源被拉取。
- * 另起一个轻量线程等 PS5 把数据拉完（连接全关且静默）：省空间开启时删掉
- * 原 .pkg 并把任务标成"已安装"（压缩包自动安装的最大 pkg 同样只在省空间开启时删）；
- * 省空间未开启则保留安装包。被拒、中止、超时或已被别的安装顶替一律保留。 */
+/* "下载后再装"（非边下边装）以及压缩包安装完成后的安装监视：
+ * inst_start_file / inst_stream_begin_at 返回 0 只表示 PS5 接受了安装任务，
+ * 安装数据还在通过回环源被拉取。另起一个轻量线程等 PS5 把数据拉完（连接全关
+ * 且静默）：省空间开启时删掉对应原文件并把任务标成"已安装"，省空间未开启则
+ * 保留。被拒、中止、超时或已被别的安装顶替一律保留。
+ * kind：0 = 普通 .pkg；1 = 压缩包解压出的最大 pkg；2 = 单卷存储模式压缩包
+ * （偏移映射，安装数据拉完后删除原压缩包）。删不删只由「省空间」开关决定。 */
 struct post_watch_arg {
   int task_id;
-  /* 1：压缩包解压出的最大 pkg（仅用于日志标签）。删包只由「省空间」开关决定：
-   * 未勾选省空间时，安装数据拉取完成后保留安装包。 */
-  int arc_pkg;
+  int kind;
   char full[1024];
   char name[512];
   long long size;
 };
 
+static const char *
+post_watch_label(int kind) {
+  return kind == 2 ? "下载完成后安装（单卷存储压缩包）：原压缩包安装完成" :
+         kind == 1 ? "下载完成后安装（压缩包）：最大 pkg 安装完成" :
+                     "省空间：安装完成";
+}
+
+static const char *
+post_watch_what(int kind) {
+  return kind == 2 ? "原压缩包" :
+         kind == 1 ? "最大 pkg" : "安装包";
+}
+
 static int
 trim_remove_downloaded_pkg(int task_id, const char *name, const char *full,
                            long long size) {
+  char iobuf[1024];
+  const char *io = storage_io(full, iobuf, sizeof(iobuf));
   struct stat st;
   int i;
   int ok = 0;
@@ -4569,12 +4632,12 @@ trim_remove_downloaded_pkg(int task_id, const char *name, const char *full,
   }
   if(i < g_count && (g_task[i].state == DL_DONE ||
                      g_task[i].state == DL_INSTALLED) &&
-     !strcmp(g_task[i].name, name) && stat(full, &st) == 0 &&
+     !strcmp(g_task[i].name, name) && stat(io, &st) == 0 &&
      S_ISREG(st.st_mode) && st.st_size == size) {
-    if(unlink(full) == 0 || errno == ENOENT) {
+    if(unlink(io) == 0 || errno == ENOENT) {
       struct stat chk;
 
-      if(stat(full, &chk) != 0 && errno == ENOENT) {
+      if(stat(io, &chk) != 0 && errno == ENOENT) {
         g_task[i].state = DL_INSTALLED;
         g_task[i].notkept = 1;
         g_task[i].err[0] = 0;
@@ -4591,11 +4654,13 @@ static void *
 post_inst_watch_thread(void *arg) {
   struct post_watch_arg *w = (struct post_watch_arg *)arg;
   int i;
+  int del_tries = 0;
   char diag[360];
 
   inst_local_pull_diag(w->task_id, diag, sizeof(diag));
   boot_trace("%s：开始监视安装拉取 %s，目标文件 %s：%s",
-             w->arc_pkg ? "下载完成后安装（压缩包）" : "下载完成后再装",
+             w->kind == 2 ? "下载完成后安装（单卷存储压缩包）" :
+             (w->kind == 1 ? "下载完成后安装（压缩包）" : "下载完成后再装"),
              w->name, w->full, diag);
 
   for(i = 0; i < 2400; i++) { /* 最多等 2 小时，每 3 秒查一次 */
@@ -4603,27 +4668,37 @@ post_inst_watch_thread(void *arg) {
 
     if(st < 0) {
       inst_local_pull_diag(w->task_id, diag, sizeof(diag));
-      boot_trace("下载完成后再装: %s 安装被拒/中止或已被顶替，保留安装包（%s）",
-                 w->name, diag);
+      boot_trace("%s: %s 安装被拒/中止或已被顶替，保留%s（%s）",
+                 post_watch_label(w->kind), w->name,
+                 post_watch_what(w->kind), diag);
       free(w);
       return NULL;
     }
     if(st > 0) {
-      /* 删包只受「省空间」开关控制：未勾选时，压缩包流程与普通下载后安装
-       * 都保留安装包（压缩包流程的最大 pkg 不再无条件删除）。 */
+      /* 删文件只受「省空间」开关控制：未勾选时保留原文件。 */
       if(dl_stream_trim_enabled()) {
         if(trim_remove_downloaded_pkg(w->task_id, w->name, w->full, w->size)) {
-          boot_trace("%s：已删除安装包 %s（%lld 字节，已复查磁盘不存在）",
-                     w->arc_pkg ? "下载完成后安装（压缩包）：最大 pkg 安装完成"
-                                : "省空间",
+          boot_trace("%s：已删除%s %s（%lld 字节，已复查磁盘不存在）",
+                     post_watch_label(w->kind), post_watch_what(w->kind),
                      w->full, w->size);
-        } else {
-          boot_trace("%s：%s 已确认供数完成，但删除 %s 未生效（文件被移动/"
-                     "重下或仍在被写入）",
-                     w->arc_pkg ? "下载完成后安装（压缩包）" : "省空间",
-                     w->name, w->full);
+          free(w);
+          return NULL;
         }
-      } else if(w->arc_pkg) {
+        /* 任务状态可能还没由 worker 落定（边下边装/偏移映射在下载完成的
+         * 同一时刻就启动本监视），稍等重试；确实删不掉再打日志退出。 */
+        if(del_tries < 10) {
+          del_tries++;
+          sleep(3);
+          continue;
+        }
+        boot_trace("%s：%s 已确认供数完成，但删除 %s 未生效（文件被移动/"
+                   "重下或仍在被写入）",
+                   post_watch_label(w->kind), w->name, w->full);
+      } else if(w->kind == 2) {
+        boot_trace("下载完成后安装（单卷存储压缩包）: %s 安装完成，未开启省空间，"
+                   "原压缩包保留",
+                   w->name);
+      } else if(w->kind == 1) {
         boot_trace("下载完成后安装（压缩包）: %s 安装完成，未开启省空间，最大 pkg 保留",
                    w->name);
       } else {
@@ -4635,19 +4710,20 @@ post_inst_watch_thread(void *arg) {
     if(i > 0 && i % 7 == 0) { /* 约每 21 秒打一次等待原因 */
       inst_local_pull_diag(w->task_id, diag, sizeof(diag));
       boot_trace("安装后监视：仍在等安装拉取完成%s %s：%s",
-                 dl_stream_trim_enabled() ? "，暂不删包" : "，安装包保留",
+                 dl_stream_trim_enabled() ? "，暂不删原文件" : "，原文件保留",
                  w->name, diag);
     }
     sleep(3);
   }
-  boot_trace("下载完成后再装: %s 等待安装拉取超时（2 小时），保留安装包", w->name);
+  boot_trace("%s: %s 等待安装拉取超时（2 小时），保留%s", post_watch_label(w->kind),
+             w->name, post_watch_what(w->kind));
   free(w);
   return NULL;
 }
 
 static void
 post_inst_watch_start(int task_id, const char *full, const char *name,
-                      int arc_pkg) {
+                      int kind) {
   struct post_watch_arg *w;
   struct stat st;
   pthread_t th;
@@ -4658,11 +4734,17 @@ post_inst_watch_start(int task_id, const char *full, const char *name,
     return;
   }
   w->task_id = task_id;
-  w->arc_pkg = arc_pkg ? 1 : 0;
+  w->kind = kind == 2 ? 2 : (kind ? 1 : 0);
   snprintf(w->full, sizeof(w->full), "%s", full ? full : "");
   snprintf(w->name, sizeof(w->name), "%s", name ? name : "");
-  if(stat(w->full, &st) == 0) {
-    w->size = (long long)st.st_size;
+  {
+    /* M.2 任务路径是 /mnt/ext1 视图，真实读写要走 /mnt/original_m2 映射。 */
+    char iobuf[1024];
+    const char *io = storage_io(w->full, iobuf, sizeof(iobuf));
+
+    if(io && stat(io, &st) == 0) {
+      w->size = (long long)st.st_size;
+    }
   }
   if(pthread_attr_init(&attr) == 0) {
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
@@ -4673,6 +4755,68 @@ post_inst_watch_start(int task_id, const char *full, const char *name,
     pthread_attr_destroy(&attr);
   }
   free(w);
+}
+
+/* 0.21.0：单卷存储模式压缩包「先完整下载再安装」路径。下载完成后直接以
+ * pkg 在压缩包内的偏移发起安装（不调用 helper 解压、不落盘解压产物）；
+ * 原压缩包在安装期间保留给安装器读取，省空间开启时由安装后监视在数据拉完
+ * 后删除。直装没发起（记录不可用/安装器忙等）时恢复 archive_after 并保留
+ * 压缩包，由 worker 走 wfm-7zip-helper 解压安装兜底，下载已完成的状态不变。 */
+static int
+dl_store_direct_install(dl_task *t) {
+  char final[1024];
+  char iobuf[1024];
+  const char *io;
+  char pkg_name[256];
+  const char *base;
+  struct stat st;
+  char serr[220];
+  int trim = dl_stream_trim_enabled();
+
+  t->arc_store_direct = 0;
+  t->archive_after = 0;
+  t->arc_needs_helper = 0;
+  if(!t->arc_pkg_rel[0] || t->arc_pkg_size <= 0 || t->arc_data_off < 0 ||
+     path_join(final, sizeof(final), t->dir, t->name, "") != 0) {
+    t->archive_after = 1;
+    boot_trace("下载完成后安装（压缩包·存储）%s：完整下载后无法偏移映射安装"
+               "（记录或压缩包不可用），转 wfm-7zip-helper 解压后安装",
+               t->name);
+    return -1;
+  }
+  io = storage_io(final, iobuf, sizeof(iobuf));
+  if(!io || stat(io, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+    t->archive_after = 1;
+    boot_trace("下载完成后安装（压缩包·存储）%s：完整下载后无法偏移映射安装"
+               "（记录或压缩包不可用），转 wfm-7zip-helper 解压后安装",
+               t->name);
+    return -1;
+  }
+  base = strrchr(t->arc_pkg_rel, '/');
+  base = base ? base + 1 : t->arc_pkg_rel;
+  snprintf(pkg_name, sizeof(pkg_name), "%s", base);
+  serr[0] = 0;
+  if(inst_stream_begin_at(t->id, final, pkg_name, t->arc_pkg_size,
+                          (long long)st.st_size, t->arc_data_off, NULL, NULL,
+                          0, serr, sizeof(serr)) != 0) {
+    /* 直装没发起（安装器忙/参数不符等）：压缩包完整可用，恢复 archive_after
+     * 让 worker 走 wfm-7zip-helper 解压安装最大 pkg 兜底，不重下压缩包。 */
+    t->archive_after = 1;
+    boot_trace("下载完成后安装（压缩包·存储）%s：完整下载后发起内嵌 %s 安装"
+               "失败：%s，转 wfm-7zip-helper 解压后安装",
+               t->name, pkg_name, serr[0] ? serr : "不可用");
+    return -1;
+  }
+  inst_stream_mark(t->id, 0, t->arc_pkg_size);
+  inst_stream_done(t->id);
+  boot_trace("下载完成后安装（压缩包·存储）%s：已完整下载，直接以包内 %s 偏移 "
+             "%lld 发起安装（不解压，%s）",
+             t->name, pkg_name, t->arc_data_off,
+             trim ? "安装数据拉完后删除原压缩包" : "保留原压缩包");
+  if(trim) {
+    post_inst_watch_start(t->id, final, t->name, 2);
+  }
+  return 0;
 }
 
 static int
@@ -5059,6 +5203,12 @@ dl_worker(void *arg) {
       }
       sleep(1u << shift);
     }
+  }
+
+  /* 0.21.0：单卷存储模式压缩包完整下载完成后，不解压，直接以包内 pkg 偏移
+   * 映射发起安装（省空间开启时安装数据拉完后删除原压缩包）。 */
+  if(rc == 0 && t->arc_store_direct) {
+    (void)dl_store_direct_install(t);
   }
 
   /* 0.17.5：压缩包普通下载完成后的本地全量解压收尾（解压 → 删原包 → 交给

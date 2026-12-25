@@ -11,7 +11,9 @@
 
 /* 单个非分卷压缩包（.rar / .zip）内 .pkg/.fpkg 的预检与可选边下边装。
  * 0.20.0 起 dl.c 只使用存储模式 Path A（RAR/ZIP method=0、未加密、非固实：
- * 分片下载 + inst_stream_begin_at 偏移映射随机供数，保留原压缩包）。
+ * 分片下载 + inst_stream_begin_at 偏移映射随机供数）；0.21.0 起省空间开启时
+ * 才边下边装并在安装数据拉完后删原压缩包，未开省空间时完整下载后按同一偏移
+ * 映射直装内嵌 pkg（保留原压缩包）。
  * 压缩模式 Path B（rar_stream_run / zip_stream_run 顺序流式解压）已不再接入
  * 下载流程（仅保留库实现与 tools/test-rarstream.c 单测）。 */
 

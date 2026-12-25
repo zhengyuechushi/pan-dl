@@ -1763,6 +1763,10 @@ inst_stream_begin_at(int task_id, const char *path, const char *name,
   if(g_stream_on) {
     stream_reset_locked(0);
   }
+  /* 0.21.0：偏移映射安装（存储压缩包）要能像本机文件安装一样判定 PS5 是否
+   * 已把整个 pkg 拉完（省空间安装完成后删原压缩包），这里按 pkg 坐标分配
+   * 4 KiB 已发位图；回环源读数据时用相对 pkg 的 abs_at 标记。 */
+  local_bits_free_locked();
   old = g_mhd;
   g_mhd = NULL;
   g_gen++;
@@ -1773,6 +1777,18 @@ inst_stream_begin_at(int task_id, const char *path, const char *name,
   g_has_init_rc = 0;
   g_task_id = task_id;
   g_total = total;
+  {
+    long long n4k = (total + 4095) / 4096;
+    size_t nb;
+
+    if(n4k > 0 && n4k <= 268435456LL) {
+      nb = (size_t)(n4k / 8 + (n4k % 8 ? 1 : 0));
+      g_local_bits = (unsigned char *)calloc(nb, 1);
+      if(g_local_bits) {
+        g_local_n4k = n4k;
+      }
+    }
+  }
   g_dev = st.st_dev;
   g_ino = st.st_ino;
   g_requests = 0;
@@ -2070,6 +2086,13 @@ local_pull_finished_locked(time_t now) {
   int full = g_local_bits ? (g_local_uniq >= g_total)
                           : (g_total > 0 && g_served >= g_total);
 
+  /* 流式会话（含存储压缩包偏移映射）下载数据还没下完时不算供数完成。
+   * 只约束本次安装自己的流式会话：旧会话中止后残留的 g_stream_on /
+   * g_stream_finished=0 不能影响后续本机文件安装的供数判定。 */
+  if(g_stream_on && g_stream_task == g_task_id && !g_stream_aborted &&
+     !g_stream_finished) {
+    return 0;
+  }
   /* 全部不同字节都发给 PS5 且 20 秒没有新数据即视为供数完成；PS5 若跳过
    * 了某些字节区间，退到"180 秒无任何数据且未完成响应清零"。 */
   if(full && idle >= 20) {

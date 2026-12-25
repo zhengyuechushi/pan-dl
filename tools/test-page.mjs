@@ -1180,6 +1180,11 @@ const trimReq = requests.find((r) => r.url.split('?')[0] === '/api/settings' && 
 check('6 秒内第二次勾选才发送 trim=1', !!trimReq);
 drain();
 check('确认后省空间勾选生效', settingsState.trim === 1 && trimBox.checked === true);
+check('省空间开启提示说明安装后删除原文件（.pkg/单卷存储压缩包/最大 pkg）',
+      /安装后删除原文件/.test(nodeFor('trimState').textContent) &&
+      /压缩包/.test(nodeFor('trimState').textContent) &&
+      /最大 pkg/.test(nodeFor('trimState').textContent),
+      nodeFor('trimState').textContent);
 
 requests.length = 0;
 trimBox.checked = false;

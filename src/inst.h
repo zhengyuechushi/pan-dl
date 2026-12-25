@@ -23,9 +23,10 @@ int inst_pkg_name(const char *name);
  * 返回 0 已启动；-1 失败，err 里是原因。 */
 int inst_start_file(const char *path, const char *name, int task_id, char *err,
                     size_t cap);
-/* 本机文件安装（inst_start_file）的回环供数是否已完成（供省空间在
- * "下载后再装"模式下安全删除原 .pkg）。返回 1 表示 PS5 拉取连接已全部关闭
- * 且静默期满；0 表示还在进行；-1 表示被拒/中止/失败或已被别的安装顶替。 */
+/* 一次安装的 PS5 供数是否已完成（供省空间在安装数据拉完后安全删除原文件：
+ * 本机 .pkg 安装、压缩包解出的最大 pkg，以及 0.21.0 存储模式压缩包偏移映射
+ * 安装）。返回 1 表示 PS5 已把全部包字节拉完并静默期满且无未完成响应；
+ * 0 表示还在进行；-1 表示被拒/中止/失败或已被别的安装顶替。 */
 int inst_local_pull_done(int task_id);
 void inst_local_pull_diag(int task_id, char *out, size_t cap);
 

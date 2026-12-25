@@ -553,7 +553,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.20.0';
+  var PAGE_V = '0.21.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1414,7 +1414,7 @@
       return;
     }
     text('instAfterState', on
-      ? '已开启：.pkg 自动安装；单卷存储模式压缩包直接边下边装；压缩模式/加密/分卷压缩包需wfm-7zip-helper.elf解压'
+      ? '已开启：.pkg 自动安装；单卷存储模式压缩包边下边装（省空间）或直装；其它压缩包需wfm-7zip-helper.elf解压'
       : '关闭中：.pkg 与压缩包均不自动安装');
   }
 
@@ -1495,8 +1495,8 @@
    * 选并提示，6 秒内再勾一次才发设置；超时或取消勾选直接生效不确认。 */
   function trimNote(on) {
     text('trimState', on
-      ? '已开启：安装数据读完后删除原 .pkg'
-      : '关闭中：安装包原文件保留');
+      ? '已开启：安装后删除原文件（.pkg/单卷存储压缩包/最大 pkg）'
+      : '关闭中：原文件保留（其它压缩包解压后仍删原包）');
   }
   el('trimOn').onchange = function () {
     var on = el('trimOn').checked ? 1 : 0;
