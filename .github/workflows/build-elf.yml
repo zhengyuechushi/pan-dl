@@ -680,7 +680,7 @@ jobs:
                  'account_nickname(s, name, sizeof(name))' in quark, \
               'quark nickname is not read from /account/info'
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
-                 'quark_whoami(&s, werr, sizeof(werr))' in api, \
+                 'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
           assert 'PAGE_V = \'0.22.1\'' in page, 'page version is not 0.22.1'
           print('ok')
