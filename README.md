@@ -4,16 +4,16 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.19.0**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.19.0.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
+- 当前版本：**0.20.0**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.20.0.elf`，约 1 MB 级（其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.19.0.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.19.0 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.20.0.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.20.0 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -45,6 +45,9 @@
   可在页面关闭）。按电源键待机时，M.2 与 `/data` 上的任务继续下载；USB 上的任务会先暂停并关闭文件，
   唤醒后自动续传（正在解压的半成品自动重新解压）；已交给安装器的 USB 任务不暂停，保活到安装拉取结束。
   需要 PS5 设置里打开「保持网络连接」；固件不支持保持接口时自动按关闭处理。
+- **解压只走 wfm-7zip-helper**（0.20.0）：移除内置 ZIP/RAR 解压器（`rarstream` / libarchive / miniz）、
+  下载前的 pkg/密码/空间预检与所有内置解压回退分支，压缩包统一在下载完成后交给 `wfm-7zip-helper`
+  全量解压；helper 不可用时任务暂停并给出原因，不再尝试本地解压。
 
 **下载引擎**：
 
@@ -69,26 +72,22 @@
 **安装方式（测试）**：
 
 - `下载完成后自动安装` 与 `边下边装：.pkg安装包` 互斥；开启时提示注明「压缩包解压需wfm-7zip-helper.elf」；
-- **下载完成后安装（压缩包）**：勾选后，`.zip` / 非分卷 `.rar` **一律先完整下载，再全量解压**。
-  下载前通过 Range 预检包内解压后最大的 `.pkg/.fpkg`——没有则暂停并提示「压缩包内无pkg文件」；
-  同时按「剩余压缩包 + 全部解压产物总大小 + 余量」一次性检查磁盘峰值，不足在下载前直接失败
-  并给出所需空间（ZIP 按条目表累计，RAR 按全包扫描累计）。预检通过后走普通下载（多连接分片，
-  支持断点续传）完整落盘压缩包；下载完成后在压缩包同目录全量解压出**全部文件**（其它小 pkg、
-  普通文件，保留包内相对目录结构），删除原压缩包，再安装最大 pkg。
-  最大 pkg 安装完成后：勾选「省空间：原文件不保留」时删除该最大 pkg，未勾选时保留最大 pkg（与普通
-  .pkg 下载后自动安装一致）；其它小 pkg 与其它类型文件始终保留。非分卷的 RAR5 字典超过
-  2048 MiB（内置 libarchive 已放宽到 2 GiB 窗口）在预检阶段明确暂停，不白下整包；
-  路径穿越条目（`../` 等）会被忽略；
-- **分卷压缩包（0.17.8，下载前预检 0.17.9）**：`.partNN.rar`、旧式 `.rar + .rNN`、`.7z.001` 等 `.NNN`
-  也走「下载完成后自动安装」流程。下载前先检查队列中同组分卷是否连续齐全，不齐则暂停并提示缺少第几卷；
-  齐全后先做下载前头部预检（0.17.9：RAR 分卷用 HTTP Range 读当前卷头，识别头/文件名加密或任一加密条目；
-  带密码且尚未输入时整组暂停并弹出密码输入框，输入一次同步到同组全部分卷后再开始下载；普通卷记录本卷
-  pkg 头信息）。预检通过后完整下载，下载完成后调用 `wfm-7zip-helper` 从首卷整体解压，成功后删除全部分卷
-  并安装最大 pkg。分卷不做整包 pkg 本地扫描（条目跨卷）；`.7z.001` / `.zip.001` 暂无头部格式预检，密码在
-  helper 解压阶段输入。同组任务同一时间只解压一次，解压成功后同组已完成任务从队列移除。
-- **wfm-7zip-helper（0.17.6，查找路径 0.17.7 扩充，分卷解压 0.17.8，分卷预检 0.17.9）**：压缩包本地解压优先调用独立的 `wfm-7zip-helper`
-  （`/system_tmp/wfm-7zip-helper.sock`，协议 `W7HP` 大端帧）。未检测到 helper 时自动查找并尝试
-  把 `wfm-7zip-helper.elf` 经 ELF loader `127.0.0.1:9021` 启动（5 秒内等待 PING/PONG 就绪）。
+- **下载完成后安装（压缩包）**（0.20.0 起解压全部交给 helper）：勾选后，`.zip` / `.rar` 与分卷压缩包
+  **一律先完整下载**（多连接分片、支持断点续传），下载完成后在压缩包同目录调用 `wfm-7zip-helper`
+  全量解压（保留包内相对目录结构），删除原压缩包，再安装最大的 `.pkg/.fpkg`。
+  最大 pkg 安装完成后：勾选「省空间：原文件不保留」时删除该最大 pkg，未勾选时保留（与普通 .pkg
+  下载后自动安装一致）；其它小 pkg 与其它类型文件始终保留。0.20.0 移除了内置解压与下载前预检
+  （不再读包体扫描 pkg / 密码 / 解压空间）：包内无 pkg 会在解压完成后暂停并提示「压缩包内无pkg文件」；
+  加密、同名文件、空间不足由 helper 在解压阶段报告（分别弹出密码输入框、「确认覆盖」按钮或失败提示）；
+  因此没有 pkg 的压缩包会先下完再解压才发现，解压峰值空间由 helper 检查；
+- **分卷压缩包（0.17.8）**：`.partNN.rar`、旧式 `.rar + .rNN`、`.7z.001` 等 `.NNN` 也走上述流程。
+  下载前只检查队列中同组分卷是否连续齐全，不齐则暂停并提示缺少第几卷；齐全后完整下载，完成后由
+  `wfm-7zip-helper` 从首卷整体解压，成功后删除全部分卷并安装最大 pkg；同组任务同一时间只解压一次，
+  成功后同组已完成任务从队列移除。密码在 helper 解压阶段输入（提交一次同步到同组任务，已下载的分卷
+  保留，不重下）；
+- **wfm-7zip-helper（0.17.6，查找路径 0.17.7 扩充，分卷解压 0.17.8）**：压缩包解压**只**调用独立的
+  `wfm-7zip-helper`（`/system_tmp/wfm-7zip-helper.sock`，协议 `W7HP` 大端帧）。未检测到 helper 时自动
+  查找并尝试把 `wfm-7zip-helper.elf` 经 ELF loader `127.0.0.1:9021` 启动（5 秒内等待 PING/PONG 就绪）。
   查找路径按顺序：`/data/wfm/wfm-7zip-helper.elf`、`/data/pldmgr/payloads/{local,repo}/`（含
   同名子目录）、`/data/etaHEN/payloads/`、`/data/ps5-payloads/`、`/data/payloads/`、
   `/data/ps5_autoloader/`、`/data/nexHEN/payloads|plugins/`、`/data/homebrew/` 等常见目录，
@@ -98,17 +97,13 @@
   在启动日志写出实际路径或已查找的目录。自动拉起依赖本机 `127.0.0.1:9021` 的 ELF loader（新漏洞链的
   loader 只监听本机回环，**不能用电脑测 PS5 局域网 IP 的 9021 来判断**）；若本机没有 loader，可先在
   Payload Manager 手动启动一次 helper（进程常驻），之后 Pan-DL 会直接连它的 Unix socket。连上 socket 但无有效 PONG 时不重启，避免打断正在解压的
-  任务。helper 缺失、无法启动或通信失败时回退内置 `zip_extract_local` / `rar_extract_local`；需要
-  helper 的加密包或非存储/Deflate ZIP 则提示需要 helper。加密 ZIP/RAR 在预检阶段弹出密码输入框，
-  密码只在内存中传递，不落盘、不写日志，提交后任务自动重新排队继续（已下载的压缩包保留，不重下）；
-  密码错误时再次弹出输入框。解压目录已有同名文件时任务暂停，任务卡出现「确认覆盖」按钮，确认后带
-  `overwrite=1` 重试；预检与磁盘峰值检查仍按「剩余压缩包 + 全部解压产物 + 32 MiB」核对（ZIP
-  加密/非常规压缩条目在 helper 路径下也计入）。helper 不捆绑在 Pan-DL ELF 内，需用户自行安装；
+  任务。helper 缺失、无法启动或通信失败时任务暂停并提示原因（不再回退内置解压）；helper 报告密码错误
+  时重新弹出输入框，解压目录已有同名文件时弹出「确认覆盖」按钮（带 `overwrite=1` 重试）。密码只在
+  内存中传递，不落盘、不写日志；已下载的压缩包保留，不重下。helper 不捆绑在 Pan-DL ELF 内，需用户
+  自行安装；
 - `边下边装：.pkg安装包`（`stream`）独立开关；面板中每一项开关的简短提示就放在该项正下方；
-- **边下边装：单个压缩包**（`stream_rar`，0.17.0–0.17.9 测试功能）已在 **0.18.0 下线**：页面开关
-  「边下边装：单个压缩包」、`/api/settings` 的 `stream_rar` 参数与 `settings.txt` 的 `stream_rar=`
-  读写均已移除，下载流程不再进入该分支；相关代码（`dl_rar_attempt`、`rar_stream_run`/`zip_stream_run`
-  等）保留在源码中备用，详见 CHANGELOG 0.18.0。
+- **边下边装：单个压缩包**（`stream_rar`，0.17.0–0.17.9 测试功能）已在 **0.18.0 下线**；相关代码
+  （`dl_rar_attempt`、`rarstream.c`、内置 libarchive/miniz）已在 0.20.0 连同内置解压一起移除。
 
 **设置**：默认保存目录（默认 `/data/homebrew/Pandownload`，旧 `Quarkdownload` 目录与旧目录
 `/data/homebrew` 的队列在升级时自动迁移）、三个来源各自的并发数、百度单文件连接数（`bd_conns=`）、
@@ -222,6 +217,7 @@ CI 会比对，不一致直接失败。
 | Links are minted lazily | 队列里没有预签直链 |
 | Page behaviour / Direct-link pane layout | 页面交互与按钮位置（stub DOM） |
 | Standby keep | 三个 SysAbi 符号、默认自动、待机守卫与 USB 暂停恢复、安装保活、M.2 映射、唤醒监听自愈 |
+| Extraction is helper-only | 无内置解压库/预检/回退；helper 不可用即暂停；页面版本 0.20.0 |
 | Queue is one list, two views | 两页分视图、并发按来源分预算、`?src=` 清一半 |
 | Endpoints and clean exit | 真实 HTTP 全链路：诊断、页面、超长路径 404、无 CORS、干净退出 |
 | Download engine and TLS | 明文 / TLS / 坏证书三个本地服务器：续传、chunked、逐字节一致 |
@@ -237,7 +233,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.19.0 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.20.0 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

@@ -70,7 +70,6 @@ enum {
 typedef struct {
   int fd;
   long long base;
-  long long base_off; /* RAR 存储映射：底层文件内偏移 = base + pos + base_off */
   long long len;
   int stream;   /* 读正在下载的 .part：未就绪的块要等 */
   int gen;      /* 发起时的安装代号，换了一次安装就作废 */
@@ -110,7 +109,6 @@ static int g_stream_on;
 static int g_stream_task;
 static int g_stream_fd = -1;
 static long long g_stream_total;
-static long long g_stream_base_off;
 static long long g_stream_nblocks;
 static int g_stream_n;
 static unsigned char *g_stream_ready;
@@ -488,7 +486,6 @@ stream_reset_locked(int keep_dir) {
   g_stream_on = 0;
   g_stream_task = 0;
   g_stream_total = 0;
-  g_stream_base_off = 0;
   g_stream_nblocks = 0;
   g_stream_n = 0;
   g_stream_finished = 0;
@@ -980,7 +977,7 @@ inst_reader(void *cls, uint64_t pos, char *buf, size_t max) {
   if(want == 0) {
     return MHD_CONTENT_READER_END_OF_STREAM;
   }
-  at = (off_t)(r->base + (long long)pos + r->base_off);
+  at = (off_t)(r->base + (long long)pos);
   abs_at = r->base + (long long)pos;
   if(r->stream) {
     /* 边下边装：只发已经下载到的整块。没有就绪字节就等下载线程唤醒，
@@ -1218,7 +1215,6 @@ inst_http(void *cls, struct MHD_Connection *conn, const char *url,
   const char *range_val;
   char range_desc[96];
   long long start = 0, end = -1;
-  long long base_off = 0;
   int rr = 0;
   unsigned int status = MHD_HTTP_OK;
   struct stat st;
@@ -1259,9 +1255,6 @@ inst_http(void *cls, struct MHD_Connection *conn, const char *url,
   gen = g_gen;
   streaming = active && g_stream_on && g_stream_task == g_task_id &&
               (g_stream_fd >= 0 || g_stream_trim);
-  if(streaming) {
-    base_off = g_stream_base_off;
-  }
   if(streaming && g_stream_trim) {
     trim = 1;
     rtask = g_task_id;
@@ -1357,7 +1350,6 @@ inst_http(void *cls, struct MHD_Connection *conn, const char *url,
   }
   rc->fd = fd;
   rc->base = start;
-  rc->base_off = base_off;
   rc->len = end - start + 1;
   rc->stream = streaming;
   rc->gen = gen;
@@ -1684,18 +1676,9 @@ inst_spawn_call(void) {
  * 是下载层已经载入的分片位图与片内偏移（续传时用来预置就绪块），可以全为
  * NULL。返回 0：回环源已起、安装器调用线程已发起；-1：没能起来，err 填原因。 */
 int
-inst_stream_begin(int task_id, const char *path, const char *name, long long total,
-                  const unsigned char *bits, const long long *part, int n,
-                  char *err, size_t cap) {
-  return inst_stream_begin_at(task_id, path, name, total, total, 0, bits, part, n,
-                              err, cap);
-}
-
-int
-inst_stream_begin_at(int task_id, const char *path, const char *name,
-                     long long total, long long file_total, long long base_off,
-                     const unsigned char *bits, const long long *part, int n,
-                     char *err, size_t cap) {
+inst_stream_begin(int task_id, const char *path, const char *name,
+                  long long total, const unsigned char *bits,
+                  const long long *part, int n, char *err, size_t cap) {
   struct stat st;
   struct MHD_Daemon *old = NULL;
   struct MHD_Daemon *mhd = NULL;
@@ -1711,8 +1694,7 @@ inst_stream_begin_at(int task_id, const char *path, const char *name,
   if(path && path[0]) {
     path = storage_io(path, iobuf, sizeof(iobuf));
   }
-  if(task_id <= 0 || !path || !path[0] || !name || !name[0] || total <= 0 ||
-     file_total < total || base_off < 0 || base_off > file_total - total) {
+  if(task_id <= 0 || !path || !path[0] || !name || !name[0] || total <= 0) {
     snprintf(err, cap, "边下边装参数无效");
     return -1;
   }
@@ -1727,11 +1709,11 @@ inst_stream_begin_at(int task_id, const char *path, const char *name,
   }
   sfd = open(path, O_RDONLY);
   if(sfd < 0 || fstat(sfd, &st) != 0 || !S_ISREG(st.st_mode) ||
-     (long long)st.st_size != file_total) {
+     (long long)st.st_size != total) {
     if(sfd >= 0) {
       close(sfd);
     }
-    snprintf(err, cap, "数据文件不可读或大小不符（应为 %lld 字节）", file_total);
+    snprintf(err, cap, "数据文件不可读或大小不符（应为 %lld 字节）", total);
     return -1;
   }
   ready = (unsigned char *)calloc((size_t)((nblocks + 7) / 8), 1);
@@ -1787,7 +1769,6 @@ inst_stream_begin_at(int task_id, const char *path, const char *name,
   g_stream_task = task_id;
   g_stream_fd = sfd;
   g_stream_total = total;
-  g_stream_base_off = base_off;
   g_stream_nblocks = nblocks;
   g_stream_n = n;
   g_stream_ready = ready;
@@ -1817,13 +1798,8 @@ inst_stream_begin_at(int task_id, const char *path, const char *name,
            INST_URL_PATH);
   snprintf(g_msg, sizeof(g_msg), "回环源已就绪，正在调用 InstallByPackage…");
   pthread_mutex_unlock(&g_lock);
-  if(base_off > 0) {
-    boot_trace("边下边装（RAR 存储映射）: 包内 %s → 回环源 %s，pkg %lld 字节"
-               "映射到 RAR 文件偏移 %lld 起", name, g_url, total, base_off);
-  } else {
-    boot_trace("边下边装: %s → 回环源 %s，%lld 字节（%d 片，已预置就绪块）",
-               name, g_url, total, n > 0 ? n : (int)nblocks);
-  }
+  boot_trace("边下边装: %s → 回环源 %s，%lld 字节（%d 片，已预置就绪块）",
+             name, g_url, total, n > 0 ? n : (int)nblocks);
 
   if(inst_spawn_call() != 0) {
     struct MHD_Daemon *stop = NULL;
@@ -1978,7 +1954,6 @@ inst_stream_begin_trim(int task_id, const char *dir, const char *name,
   g_stream_task = task_id;
   g_stream_fd = -1;
   g_stream_total = total;
-  g_stream_base_off = 0;
   g_stream_nblocks = nblocks;
   g_stream_n = (int)((total + SEG_BYTES - 1) / SEG_BYTES);
   g_stream_ready = ready;

@@ -546,7 +546,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.19.0' in mk, 'version is not 0.19.0'
+          assert 'APP_VERSION := 0.20.0' in mk, 'version is not 0.20.0'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -586,6 +586,31 @@ jobs:
               'helper lookup is back to an exact filename match'
           assert 'wfm-7zip-helper*.elf' in wfmhelper, \
               'not-found message does not mention versioned helper names'
+          # 0.20.0: 解压全部交给 wfm-7zip-helper，内置解压器与下载前包体预检已移除。
+          import os
+          assert not os.path.exists('src/rarstream.c') and \
+                 not os.path.exists('src/rarstream.h'), \
+              'rarstream is still present'
+          assert not os.path.isdir('third_party/libarchive') and \
+                 not os.path.isdir('third_party/miniz'), \
+              'third-party extractors are still vendored'
+          assert 'rarstream' not in mk and 'third_party' not in mk, \
+              'built-in extractor is still in the build'
+          assert 'rarstream.h' not in dl, 'dl.c still includes rarstream'
+          assert 'zip_extract_local' not in dl and 'rar_extract_local' not in dl, \
+              'built-in extraction fallback is back'
+          assert 'dl_rar_attempt' not in dl and 'dl_split_preflight' not in dl, \
+              'legacy archive streaming/preflight is back'
+          assert 'inst_stream_begin_at' not in inst and 'base_off' not in inst, \
+              'RAR streaming offset mapping is back'
+          assert 'wfm_helper_ensure' in dl and 'wfm_helper_extract' in dl, \
+              'archive extraction does not go through the helper'
+          assert '压缩包需要 wfm-7zip-helper' in dl, \
+              'missing helper does not pause the task'
+          assert 'find_largest_pkg' in dl, 'helper output pkg is not located'
+          assert 'archive_name_is_archive' in dl and \
+                 'arc_split_check(t, serr, sizeof(serr), NULL, 0, &scnt)' in dl, \
+              'archive/split detection is missing'
           print('ok')
           PY
 

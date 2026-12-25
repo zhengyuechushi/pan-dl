@@ -70,6 +70,18 @@
   有「监听端口」没「通知已发出」= 被阻塞在两者之间。**
 - 下载的每个文件记 开始/完成/卡住/重试，失败时附 CDN 原话和 URL 实际长度。
 
+## 解压（0.20.0，红线）
+
+- **解压只走 `wfm-7zip-helper.elf`**：工程内不再有任何 ZIP/RAR 解析或解压代码，也不链接
+  libarchive / miniz。`dl.c` 只负责按扩展名/分卷命名决定是否进入「下载完成后安装」流程，下载
+  完成后通过 `wfm_helper_ensure()` + `wfm_helper_extract()` 调 helper；helper 不可用或通信失败
+  就暂停任务并提示，**不要重新加回本地解压回退**。
+- **不做下载前包体预检**：不再为了找 pkg、探测加密或估算解压空间而发 HTTP Range 读压缩包；
+  这些都在 helper 解压阶段处理（`archive_overwrite_required` / `archive_no_space` /
+  密码错误等错误码）。唯一保留的下载前检查是分卷组是否连续齐全（`arcsplit.c`，纯文件名解析）。
+- **不要为了「边下边装压缩包」把解压库加回来**：该功能已在 0.18.0 下线、0.20.0 连同映射与
+  流式解压代码一并删除；`inst.c` 的流式源只服务普通 `.pkg` 的 `.part` 与省空间分块目录。
+
 ## 待机与保活（0.19.0，红线）
 
 - **只能调三个真机验证过的 SysAbi 符号**：`sceSystemStateMgrGetCurrentState`（状态在返回值里，

@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.19.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.20.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -72,6 +72,7 @@
 | 0.18.1 | 「下载完成后自动安装」的压缩包流程：最大 pkg 安装完成后的删留改由「省空间」开关决定（未勾选保留最大 pkg，勾选且安装数据拉取完成后删除；撤销 0.17.3 起不依赖省空间开关即删的设定） |
 | 0.18.2 | 百度下载队列「并发」旁新增「连接数量」：单文件分片连接数默认 8、可调 1–16（`settings.txt` 的 `bd_conns=`），用于按线路实测调整百度限速下的连接数 |
 | 0.19.0 | **待机保持**（本地构建，未推送）：默认自动，有下载/安装时保持主机在线；待机前暂停 USB 等非安全盘任务并关文件、唤醒后续传（解压半成品自动重解）；M.2 走 `/mnt/original_m2` 原始挂载继续下；已交给安装器的 USB 任务保活到装完；唤醒后监听自愈；页面「待机」卡片与 `standby=` 设置 |
+| 0.20.0 | **解压全部交给 wfm-7zip-helper**（本地构建，未推送）：移除内置 ZIP/RAR 解压器（`rarstream` / libarchive / miniz）、下载前 pkg/密码/空间预检与所有内置解压回退；只保留分卷齐全检查，解压/密码/覆盖/空间不足全部由 helper 处理 |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
 
@@ -691,6 +692,32 @@ baidu add: 勾选 1 项（目录 1 个），展开 6 个文件，目标 /data/ho
 - 历史版本的 ELF 不进仓库（`.gitignore` 已排除 `deliverables-stage*/`），需要时从 GitHub Actions
   对应 run 的 artifacts 重新下载。
 
+
+## 0.20.0：解压全部交给 wfm-7zip-helper（移除内置解压与预检）（本地构建，未推送）
+
+- **移除内置解压器**：删除 `src/rarstream.c` / `src/rarstream.h`（约 5,000 行，含 RAR4/RAR5
+  解析与流式解压、ZIP 读取、`zip_extract_local` / `rar_extract_local`）、`third_party/libarchive/`、
+  `third_party/miniz/` 与 `tools/test-rarstream.c`；`Makefile` 不再编译/链接 libarchive 与 miniz。
+- **解压只走 helper**：`dl_archive_after_finish_inner()` 只调用 `wfm_helper_ensure()` 与
+  `wfm_helper_extract()`；helper 缺失、启动失败或通信失败时任务暂停并提示「压缩包需要
+  wfm-7zip-helper：…」/「解压压缩包失败（helper 通信）：…」，不再回退 `zip_extract_local` /
+  `rar_extract_local`。移除 `arc_needs_helper` / `arc_pkg_rel` / `arc_pkg_size` 字段，解压完成后
+  统一用 `find_largest_pkg()` 找最大 `.pkg/.fpkg`。密码/密码错误、`archive_overwrite_required`、
+  `archive_no_space` 的处理保持不变。
+- **移除下载前包体预检**：不再在下载前用 HTTP Range 读 ZIP 中央目录或 RAR 头块；
+  `dl_split_preflight`、`arc_split_mark_need_pwd` 与磁盘峰值预估全部删除。压缩包/分卷下载前只核对
+  队列中同组分卷是否连续齐全（`arc_split_check`），齐全即完整下载；包内无 pkg 在解压完成后暂停并
+  提示，加密/同名文件/空间不足由 helper 在解压阶段报告（对应弹出密码框、确认覆盖或失败提示）。
+- **移除 RAR 存储映射与流式解压残留**：删除 `dl_rar_attempt`、
+  `dl_stream_rar_enabled` / `dl_set_stream_rar`、`dl_segmented` 的 `map_*` 参数、
+  `inst_stream_begin_at` 与 `base_off` 映射、`seg_map_seed` / `seg_order_push`；`inst_stream_begin()`
+  只保留普通 `.pkg` 边下边装，`settings.txt` 不再读写 `stream_rar=`。
+- **行为变化**：没有 pkg 的压缩包会先完整下载并解压后才发现，不再下载前提前暂停；加密包密码框
+  在下载完成后、helper 报密码需求时出现；USB 等非安全盘的待机守卫与解压中断后自动重解逻辑不变。
+  `wfm-7zip-helper.elf` 仍是必需的独立程序。
+- **测试/CI**：页面测试与剩余 C 单测保持通过；CI 断言改为检查不再包含 rarstream / libarchive /
+  miniz / 内置解压回退，解压走 `wfm_helper_extract`，并核对新版本号 0.20.0。
+- 版本号升至 0.20.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文档）。
 
 ## 0.19.0：待机保持（默认自动；M.2 直连；USB 任务待机暂停 / 安装保活到装完）（本地构建，未推送）
 

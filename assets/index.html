@@ -553,7 +553,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.19.0';
+  var PAGE_V = '0.20.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -787,7 +787,7 @@
       box.appendChild(again);
     }
 
-    /* 0.17.6 压缩包（下载完成后安装）：加密包在预检/解压时要求输入密码，
+    /* 0.17.6 压缩包（下载完成后安装）：加密包在 helper 解压时要求输入密码，
      * 解压目录已有同名文件时要求确认覆盖。提交后任务自动重新排队继续。 */
     if (t.state === 'paused' && (t.need_pwd || t.need_overwrite)) {
       var arow = document.createElement('div');
