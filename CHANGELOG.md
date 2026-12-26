@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.23.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.23.1**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -79,6 +79,7 @@
 | 0.22.2 | **待机休眠模式三档**：状态页「待机时保持任务」改名「待机休眠模式」，下拉新增「永不休眠」；永不休眠无任务也持续保活并阻止自动待机，手动待机也停在 500 不落 300 |
 | 0.22.3 | **自动/永不休眠改走 500 保活**：安全盘任务/安装不再 `PowerTick` 钉在 1000 亮屏，交给系统待机计时到点进 500（息屏、低功耗）后保持在线继续；USB 任务仍保持 1000；永不休眠改为自动待机到 500 后一直保持 |
 | 0.23.0 | **14.xx 固件支持**：改用 ps5-payload-sdk 提交 `dfcd88c5` 从源码构建 SDK（crt 固件偏移表含 14.00–14.42），替换只认到 13.60 的 v0.43；ELF 不再在 14.xx 上启动即 `-ENOSYS` 退出；CI 版本与 SDK/14.42 偏移断言 |
+| 0.23.1 | **解压阶段修复与提示**（本地构建，未推送）：解压成功后先保存任务状态（已安装）再删原压缩包/分卷，修掉“删包后、存状态前”掉电导致重启整包重下；分卷组下载前补整组峰值空间预检（剩余分卷 + 各卷解压产物 + 32 MiB，RAR 跨卷只计末段），不足整组暂停、任意一卷点继续即整组复查；解压进度回报页面（helper PROGRESS 与内置解压条目回调，任务卡显示「解压中 xx%」） |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
 
@@ -1134,3 +1135,37 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   否则 helper 起不来时按原逻辑回退内置解压。ShadowMountPlus 的 14.00/14.10 ShellCore 偏移只服务它
   自己的游戏挂载/注册，Pan-DL 不依赖 ShellCore，未引入。
 - 版本号升至 0.23.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）。
+
+## 0.23.1：断电窗口修复、分卷峰值空间预检、解压进度提示（本地构建，未推送）
+
+- **断电窗口（`src/dl.c`）**：`archive_finish_commit()` 不再在解压成功后立刻 `unlink()` 原压缩包 /
+  删全部分卷，只记录结果（`fallback_pkg`、`fallback_is_after=1`）；worker 在 `save_locked()` 把
+  `DL_INSTALLED` 写入 `downloads.txt` 之后，才在安装分支调用新增的 `archive_remove_sources()` 删除
+  原压缩包（分卷还会删全组、`arc_split_drop_siblings()` 移除同组已完成任务并再保存一次）。旧顺序
+  「解压成功 → 删原包 → 存状态」下，恰好在这中间掉电重启后任务仍在队列里、原包却没了，会重新下载
+  整包；现在最坏情况只是留下原压缩包/分卷，不会重下。分卷成员状态在 `clear_archive_secret()` 会清
+  `arc_split`，所以 worker 在调用前先记到 `done_arc_split`。
+- **分卷组峰值空间预检（`src/dl.c`、`src/rarstream.c/h`）**：`dl_split_preflight()` 在头部/加密预检
+  之后进入新增的 `dl_split_space_preflight()`：组内尚未检查过时用 `bd_mint_link()` /
+  `quark_direct_fresh()` 取齐每卷直链与大小，按最终文件或 `.part` 已落盘字节算「剩余分卷」；RAR 分卷
+  再用新增的 `rar_split_scan_volume()`（内部 `rar_pick_pkg_mode(..., need_pkg=0)`，整卷没有 pkg 也
+  算扫描成功）逐卷扫头累计 `all_unp_size`，按「剩余分卷 + 解压产物 + 32 MiB」与 `disk_free()` 比较；
+  不足则 `arc_split_pause_space()` 把整组未完成成员置暂停并保留 `.part`，在任意一卷点「继续」时整组
+  一起重新排队并复查（`arc_space_pause` 标记）。RAR4 `SPLIT_AFTER`（`0x0002`）与 RAR5
+  `HFL_SPLITAFTER`（`0x0010`）的段不再累计解压大小（整文件大小只记在末段头），避免跨卷条目被重复
+  计入；加密条目与非 RAR 分卷（`.7z.001` / `.zip.001`）的解压产物不计入，日志里注明；取链/探测/
+  扫描失败时记日志跳过预检（清标记，下次重试还能再查），不阻断下载。
+- **解压进度提示（`src/rarstream.c/h`、`src/dl.c`、`assets/index.html`）**：helper 的 `cb.progress`
+  接到 `arc_extract_progress()`；内置 `zip_extract_local()` / `rar_extract_local()` 通过新增的
+  `rar_set_extract_progress()` 注册回调，按条目回报（ZIP 预累计将被尝试条目的 `file_size` 之和；
+  RAR 用全包扫描的 `all_unp_size`，至少按最大 pkg 计；每处理一个条目回报一次，成功解出后累加）；
+  worker 调用解压前后置 `arc_extracting`。`/api/dl/list` 任务 JSON 新增 `extracting` / `ex_done` /
+  `ex_total`；页面任务卡右上角状态改为「解压中」，副标题显示「解压中 xx% · 已解压 / 总量」，总量
+  未知时显示「解压中…」和滑动条（`bar.indet` / `@keyframes barslide`），解压期间不再追加下载速度。
+- **测试与 CI**：`tools/test-page.mjs` 新增 5 条解压进度断言（解压中状态、百分比与字节、进度条、
+  总量未知的滑动条、非解压任务不受影响）；CI 版本断言升到 0.23.1，并新增三项回归断言：删源必须在
+  `save_locked()` 之后且 `archive_finish_commit` 内没有 `unlink` / `arc_split_remove_archives`；
+  分卷两分支都接入峰值空间预检、`rar_split_scan_volume` 存在且跨卷前段不重复累计；helper/内置解压
+  进度回调、JSON 字段与页面「解压中」渲染都在位。
+- 版本号升至 0.23.1（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）；本次按约定只提交
+  本地，未推送 GitHub，等下次发版一起上传。

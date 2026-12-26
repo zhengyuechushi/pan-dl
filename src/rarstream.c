@@ -41,6 +41,16 @@
 #define O_BINARY 0
 #endif
 
+/* 0.23.1 内置解压进度回调（dl.c 注册，见 rarstream.h）。 */
+static void (*g_extract_progress_cb)(int task_id, long long done,
+                                     long long total);
+
+void
+rar_set_extract_progress(void (*cb)(int task_id, long long done,
+                                    long long total)) {
+  g_extract_progress_cb = cb;
+}
+
 
 #ifdef _WIN32
 /* 仅供 Windows 主机单元测试链接运行：PS5 musl 走原生 POSIX pwrite/fsync/fchmod。 */
@@ -575,7 +585,10 @@ scan_rar4(const unsigned char *buf, size_t len, long long abs_off,
       if(acc && (flags & 0x0004u)) {
         acc->any_encrypted = 1;
       }
-      rar_acc_unp(acc, unp, is_dir || (flags & 0x0004u));
+      /* 0.23.1：跨卷条目只有最后一段的头记录整文件解压大小，中间/首段带
+       * SPLIT_AFTER（0x0002）不累计，避免把所有分卷扫一遍时重复计入。 */
+      rar_acc_unp(acc, unp,
+                  is_dir || (flags & 0x0004u) || (flags & 0x0002u));
 
       if(!is_dir && is_pkg_bytes((const char *)buf + off + name_off, name_size)) {
         /* FHD_UNICODE（0x0200）时名称前段是 ANSI 名 + NUL + 编码后的 Unicode
@@ -889,7 +902,9 @@ scan_rar5(const unsigned char *buf, size_t len, long long abs_off,
       if(acc && encrypted) {
         acc->any_encrypted = 1;
       }
-      rar_acc_unp(acc, unp, (fflags & 0x1u) || encrypted);
+      /* 0.23.1：HFL_SPLITAFTER（0x0010）的段不累计（整文件大小记在末段头）。 */
+      rar_acc_unp(acc, unp,
+                  (fflags & 0x1u) || encrypted || (hflags & 0x10u));
       if(!(fflags & 0x1u) &&
          is_pkg_bytes((const char *)buf + name_start, (size_t)nlen)) {
         rar_pkg_info cand;
@@ -1044,11 +1059,13 @@ rar_scan_at(const unsigned char *buf, size_t len, long long abs_off,
 /* 全包 RAR 扫描（通过区间读取回调按 4 MiB 窗口推进），在所有文件头中挑出
  * 解压后字节数最大的 .pkg/.fpkg。返回 RAR_PICK_OK / RAR_PICK_NOPKG / RAR_PICK_ERR；
  * 结构损坏或加密头等无法遍历且尚未找到 pkg 时返回 ERR；已找到候选后遇到尾部
- * 结构异常则保留已选候选返回 OK。 */
+ * 结构异常则保留已选候选返回 OK。
+ * need_pkg=0（0.23.1 分卷整卷扫描）：本卷没有 pkg 也算扫描成功，返回 OK 并
+ * 填 all_unp_size/any_encrypted；只有结构损坏/加密头/读取失败才返回 ERR。 */
 static int
 rar_pick_pkg_mode(rar_range_read_fn rd, void *ctx, long long file_size,
                   rar_pkg_info *best, char *reason, size_t reason_cap,
-                  int allow_split) {
+                  int allow_split, int need_pkg) {
   const long long WINSZ = 4LL * 1024 * 1024;
   unsigned char *buf = NULL;
   long long win_off = 0;
@@ -1064,6 +1081,9 @@ rar_pick_pkg_mode(rar_range_read_fn rd, void *ctx, long long file_size,
   if(!rd || !best || file_size < 8) {
     set_reason(RAR_SCAN_NO, reason, reason_cap, "文件太小，不是 RAR 压缩包");
     return RAR_PICK_ERR;
+  }
+  if(!need_pkg) {
+    memset(best, 0, sizeof(*best));
   }
   buf = (unsigned char *)malloc((size_t)WINSZ);
   if(!buf) {
@@ -1118,6 +1138,12 @@ rar_pick_pkg_mode(rar_range_read_fn rd, void *ctx, long long file_size,
     if(rc == RAR_SCAN_NO) {
       free(buf);
       if(acc.saw_end && !acc.found) {
+        if(!need_pkg) {
+          *best = acc.best;
+          best->all_unp_size = (long long)acc.total_unp;
+          best->any_encrypted = acc.any_encrypted;
+          return RAR_PICK_OK;
+        }
         set_reason(RAR_SCAN_NO, reason, reason_cap,
                    rsn[0] ? rsn : "压缩包内没有找到 .pkg/.fpkg");
         return RAR_PICK_NOPKG;
@@ -1143,6 +1169,12 @@ rar_pick_pkg_mode(rar_range_read_fn rd, void *ctx, long long file_size,
       }
       if(next_off >= file_size && acc.saw_end) {
         free(buf);
+        if(!need_pkg) {
+          *best = acc.best;
+          best->all_unp_size = (long long)acc.total_unp;
+          best->any_encrypted = acc.any_encrypted;
+          return RAR_PICK_OK;
+        }
         set_reason(RAR_SCAN_NO, reason, reason_cap,
                    "压缩包内没有找到 .pkg/.fpkg");
         return RAR_PICK_NOPKG;
@@ -1169,13 +1201,19 @@ rar_pick_pkg_mode(rar_range_read_fn rd, void *ctx, long long file_size,
 int
 rar_pick_pkg(rar_range_read_fn rd, void *ctx, long long file_size,
              rar_pkg_info *best, char *reason, size_t reason_cap) {
-  return rar_pick_pkg_mode(rd, ctx, file_size, best, reason, reason_cap, 0);
+  return rar_pick_pkg_mode(rd, ctx, file_size, best, reason, reason_cap, 0, 1);
 }
 
 int
 rar_split_pick_pkg(rar_range_read_fn rd, void *ctx, long long file_size,
                    rar_pkg_info *best, char *reason, size_t reason_cap) {
-  return rar_pick_pkg_mode(rd, ctx, file_size, best, reason, reason_cap, 1);
+  return rar_pick_pkg_mode(rd, ctx, file_size, best, reason, reason_cap, 1, 1);
+}
+
+int
+rar_split_scan_volume(rar_range_read_fn rd, void *ctx, long long file_size,
+                      rar_pkg_info *best, char *reason, size_t reason_cap) {
+  return rar_pick_pkg_mode(rd, ctx, file_size, best, reason, reason_cap, 1, 0);
 }
 
 /* ------------------------------------------------------- ZIP 头部扫描 -- */
@@ -4326,6 +4364,8 @@ zip_extract_local(const char *archive_path, const char *out_dir, int task_id,
   int target_done = 0;
   int extracted = 0;
   int i;
+  long long ex_total = 0;
+  long long ex_done = 0;
 
   if(err && errcap) {
     err[0] = 0;
@@ -4393,6 +4433,19 @@ zip_extract_local(const char *archive_path, const char *out_dir, int task_id,
     ret = RAR_RUN_IO;
     goto done;
   }
+  /* 0.23.1：预计总解压字节用于页面进度百分比（只累计将被尝试的条目）。 */
+  for(i = 0; i < entry_count; i++) {
+    const zip_arc_entry *e = &entries[i];
+
+    if(e->rel[0] && !e->is_dir && !e->encrypted && !e->unsupported &&
+       (e->method == 0 || e->method == 8) && e->file_size > 0 &&
+       ex_total <= (long long)0x7fffffffffffffffLL - e->file_size) {
+      ex_total += e->file_size;
+    }
+  }
+  if(g_extract_progress_cb) {
+    g_extract_progress_cb(task_id, 0, ex_total);
+  }
 
   for(i = 0; i < entry_count; i++) {
     zip_arc_entry *ent = &entries[i];
@@ -4402,6 +4455,9 @@ zip_extract_local(const char *archive_path, const char *out_dir, int task_id,
     int out_fd = -1;
     int erc;
 
+    if(g_extract_progress_cb) {
+      g_extract_progress_cb(task_id, ex_done, ex_total);
+    }
     if(!ent->rel[0]) {
       continue;
     }
@@ -4512,10 +4568,18 @@ zip_extract_local(const char *archive_path, const char *out_dir, int task_id,
       tmp_path[0] = 0;
       target_done = 1;
       extracted++;
+      ex_done += ent->file_size;
+      if(ex_done > ex_total) {
+        ex_done = ex_total;
+      }
     } else {
       close(out_fd);
       out_fd = -1;
       extracted++;
+      ex_done += ent->file_size;
+      if(ex_done > ex_total) {
+        ex_done = ex_total;
+      }
     }
   }
 
@@ -4598,6 +4662,8 @@ rar_extract_local(const char *archive_path, const char *out_dir, int task_id,
   int extracted = 0;
   int ret = RAR_RUN_FORMAT;
   int drc;
+  long long ex_total = 0;
+  long long ex_done = 0;
 
   if(err && errcap) {
     err[0] = 0;
@@ -4653,6 +4719,14 @@ rar_extract_local(const char *archive_path, const char *out_dir, int task_id,
     close(fd);
     return RAR_RUN_FORMAT;
   }
+  /* 0.23.1：预计总解压字节（全包扫描累计值，至少按最大 pkg 计）。 */
+  ex_total = info.all_unp_size > 0 ? info.all_unp_size : info.pkg_size;
+  if(ex_total < 0) {
+    ex_total = 0;
+  }
+  if(g_extract_progress_cb) {
+    g_extract_progress_cb(task_id, 0, ex_total);
+  }
 
   lsrc = (la_local_src *)calloc(1, sizeof(*lsrc));
   a = archive_read_new();
@@ -4700,6 +4774,9 @@ rar_extract_local(const char *archive_path, const char *out_dir, int task_id,
       snprintf(err, errcap, "读取 RAR 头失败%s%s", ae ? "：" : "",
                ae ? ae : "");
       goto done;
+    }
+    if(g_extract_progress_cb) {
+      g_extract_progress_cb(task_id, ex_done, ex_total);
     }
     ft = archive_entry_filetype(entry);
     if(ft == AE_IFDIR || (archive_entry_mode(entry) & S_IFMT) == S_IFDIR) {
@@ -4901,6 +4978,10 @@ rar_extract_local(const char *archive_path, const char *out_dir, int task_id,
       }
       target_done = 1;
       extracted++;
+      ex_done += esize;
+      if(ex_done > ex_total) {
+        ex_done = ex_total;
+      }
     } else {
       close(efd);
       if(bad || pos != esize) {
@@ -4909,6 +4990,10 @@ rar_extract_local(const char *archive_path, const char *out_dir, int task_id,
                    esize);
       } else {
         extracted++;
+        ex_done += esize;
+        if(ex_done > ex_total) {
+          ex_done = ex_total;
+        }
       }
     }
   }

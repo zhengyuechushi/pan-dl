@@ -119,6 +119,17 @@ typedef struct {
    * 从头重解。仅内存，不写 downloads.txt。 */
   int standby_pause;
   int standby_reextract;
+  /* 0.23.1 解压进度（仅内存，/api/dl/list 输出给页面）：arc_extracting=1 表示
+   * 本任务正在解压（helper 或内置回退），arc_ex_total=0 表示总量未知；helper
+   * 的 PROGRESS 事件与内置解压的条目回调都写入这两个字节数。 */
+  int arc_extracting;
+  long long arc_ex_done;
+  long long arc_ex_total;
+  /* 0.23.1 分卷组峰值空间预检：本卷所在组已检查过（仅内存；空间不足暂停整组
+   * 时清掉，恢复后重新检查）。arc_space_pause 标记本任务是因空间不足被整组
+   * 暂停的，恢复任意一卷时据此把同组一卷带回队列。 */
+  int arc_space_checked;
+  int arc_space_pause;
 } dl_task;
 
 static dl_task g_task[DL_MAX];
@@ -2991,6 +3002,62 @@ clear_archive_secret(dl_task *t) {
   t->arc_split = 0;
   t->arc_split_ready = 0;
   t->arc_split_resume = 0;
+  t->arc_extracting = 0;
+  t->arc_ex_done = 0;
+  t->arc_ex_total = 0;
+  t->arc_space_pause = 0;
+}
+
+/* 0.23.1 解压进度：helper PROGRESS 回调（worker 线程同步调用）与内置回退解压
+ * 的条目回调（rarstream.c 调 rar_set_extract_progress 注册的函数）都只更新
+ * 内存字段，由 dl_json 输出给页面显示“解压中 xx%”。 */
+static void
+arc_extract_progress(void *ctx, unsigned long long done,
+                     unsigned long long total) {
+  dl_task *t = (dl_task *)ctx;
+
+  if(!t) {
+    return;
+  }
+  pthread_mutex_lock(&g_lock);
+  t->arc_ex_done = done > (unsigned long long)0x7fffffffffffffffULL
+                     ? 0x7fffffffffffffffLL
+                     : (long long)done;
+  t->arc_ex_total = total > (unsigned long long)0x7fffffffffffffffULL
+                      ? 0x7fffffffffffffffLL
+                      : (long long)total;
+  pthread_mutex_unlock(&g_lock);
+}
+
+static void
+arc_extract_progress_local(int task_id, long long done, long long total) {
+  int i;
+
+  pthread_mutex_lock(&g_lock);
+  for(i = 0; i < g_count; i++) {
+    if(g_task[i].id == task_id) {
+      g_task[i].arc_ex_done = done < 0 ? 0 : done;
+      g_task[i].arc_ex_total = total < 0 ? 0 : total;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+static void
+arc_extract_begin(dl_task *t) {
+  pthread_mutex_lock(&g_lock);
+  t->arc_extracting = 1;
+  t->arc_ex_done = 0;
+  t->arc_ex_total = 0;
+  pthread_mutex_unlock(&g_lock);
+}
+
+static void
+arc_extract_end(dl_task *t) {
+  pthread_mutex_lock(&g_lock);
+  t->arc_extracting = 0;
+  pthread_mutex_unlock(&g_lock);
 }
 
 /* ---- 0.17.8 分卷压缩包：分组成员检测、队列齐全检查、解压选举 ---- */
@@ -3388,6 +3455,324 @@ find_largest_pkg(const char *root, char *rel, size_t relcap,
   return rel[0] ? 0 : -1;
 }
 
+/* 0.23.1 分卷组峰值空间预检：下载前把整组各卷的直链/大小取齐，再用 HTTP Range
+ * 逐卷扫 RAR 文件头累计解压产物，按“剩余分卷 + 全部分卷解压产物 + 32 MiB”与
+ * 下载目录可用空间比较。空间不足时整组暂停，腾出空间后点继续会重新检查。 */
+typedef struct {
+  char name[512];
+  char url[QUARK_URL_MAX];
+  char fid[QUARK_FID_MAX];
+  char srcpath[BD_PATH_MAX];
+  int src;
+  int self;
+  long long total;
+} split_vol_ref;
+
+/* 整组暂停（保留 .part）并清掉 arc_space_checked，恢复后重新做空间预检。 */
+static void
+arc_split_pause_space(dl_task *t, const char *msg) {
+  arc_split_info me;
+  int i;
+
+  if(!t || !t->id) {
+    return;
+  }
+  pthread_mutex_lock(&g_lock);
+  if(arc_split_detect_locked(t, &me)) {
+    for(i = 0; i < g_count; i++) {
+      dl_task *e = &g_task[i];
+
+      if(!e->id || strcmp(e->dir, t->dir) != 0) {
+        continue;
+      }
+      if(!arc_split_same_group(&me, e->name, NULL)) {
+        continue;
+      }
+      if(e->state == DL_DONE || e->state == DL_INSTALLED ||
+         e->state == DL_CANCELED || e->state == DL_FAILED) {
+        continue;
+      }
+      e->arc_space_checked = 0;
+      e->arc_space_pause = 1;
+      e->pause = 1;
+      e->arc_split_resume = 0;
+      if(e->state == DL_RUNNING) {
+        e->cancel = 1;
+      }
+      snprintf(e->err, sizeof(e->err), "%s", msg);
+      if(e->state == DL_QUEUED) {
+        e->state = DL_PAUSED;
+      }
+    }
+  } else {
+    t->arc_space_checked = 0;
+    t->arc_space_pause = 1;
+    t->pause = 1;
+    if(t->state == DL_RUNNING) {
+      t->cancel = 1;
+    }
+    snprintf(t->err, sizeof(t->err), "%s", msg);
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+/* 返回 1 继续下载（通过或跳过预检）；-2 空间不足整组已暂停。 */
+static int
+dl_split_space_preflight(dl_task *t, long long own_total, const char *hdrs,
+                         const char *ua, int scan_rar,
+                         const rar_pkg_info *own_info, int own_info_ok) {
+  split_vol_ref *vols = NULL;
+  dl_task *tmp = NULL;
+  arc_split_info me;
+  int nvols = 0;
+  int i;
+  int scan_ok = 1;
+  int any_encrypted = 0;
+  long long remain = 0;
+  long long unp = 0;
+  long long max_pkg = 0;
+  long long free_b;
+  long long need;
+  char why[220];
+
+  if(!t || !t->id) {
+    return 1;
+  }
+  why[0] = 0;
+  pthread_mutex_lock(&g_lock);
+  if(t->arc_space_checked || !arc_split_detect_locked(t, &me)) {
+    pthread_mutex_unlock(&g_lock);
+    return 1;
+  }
+  for(i = 0; i < g_count; i++) {
+    dl_task *e = &g_task[i];
+
+    if(!e->id || strcmp(e->dir, t->dir) != 0) {
+      continue;
+    }
+    if(!arc_split_same_group(&me, e->name, NULL)) {
+      continue;
+    }
+    if(e->arc_space_checked) {
+      pthread_mutex_unlock(&g_lock);
+      return 1;
+    }
+  }
+  vols = (split_vol_ref *)calloc((size_t)DL_MAX, sizeof(*vols));
+  if(!vols) {
+    pthread_mutex_unlock(&g_lock);
+    return 1;
+  }
+  for(i = 0; i < g_count && nvols < DL_MAX; i++) {
+    dl_task *e = &g_task[i];
+    split_vol_ref *v;
+
+    if(!e->id || strcmp(e->dir, t->dir) != 0) {
+      continue;
+    }
+    if(!arc_split_same_group(&me, e->name, NULL)) {
+      continue;
+    }
+    v = &vols[nvols++];
+    snprintf(v->name, sizeof(v->name), "%s", e->name);
+    snprintf(v->url, sizeof(v->url), "%s", e->url);
+    snprintf(v->fid, sizeof(v->fid), "%s", e->fid);
+    snprintf(v->srcpath, sizeof(v->srcpath), "%s", e->srcpath);
+    v->src = task_src(e);
+    v->self = (e == t);
+    v->total = e->total;
+    e->arc_space_checked = 1;
+  }
+  pthread_mutex_unlock(&g_lock);
+  if(nvols < 2) {
+    free(vols);
+    return 1;
+  }
+  tmp = (dl_task *)calloc(1, sizeof(*tmp));
+  if(!tmp) {
+    free(vols);
+    return 1;
+  }
+
+  for(i = 0; i < nvols; i++) {
+    split_vol_ref *v = &vols[i];
+    char vhdrs[QUARK_COOKIE_MAX + 96];
+    const char *vua;
+    char fresh[QUARK_URL_MAX];
+    char qerr[300];
+    char final[1024];
+    char part[1024];
+    struct stat st;
+    long long present = 0;
+    long long vtotal = v->total;
+
+    if(t->cancel || t->pause) {
+      scan_ok = 0;
+      break;
+    }
+    memset(tmp, 0, sizeof(*tmp));
+    snprintf(tmp->name, sizeof(tmp->name), "%s", v->name);
+    snprintf(tmp->url, sizeof(tmp->url), "%s", v->url);
+    snprintf(tmp->fid, sizeof(tmp->fid), "%s", v->fid);
+    snprintf(tmp->srcpath, sizeof(tmp->srcpath), "%s", v->srcpath);
+    tmp->src = v->src;
+
+    if(v->self) {
+      snprintf(vhdrs, sizeof(vhdrs), "%s", hdrs ? hdrs : "");
+      vua = ua;
+      if(own_total > 0) {
+        vtotal = own_total;
+      }
+    } else {
+      qerr[0] = 0;
+      fresh[0] = 0;
+      if(v->src == DL_SRC_BAIDU && v->srcpath[0]) {
+        int dlna = 0;
+        int classic = 0;
+
+        if(bd_mint_link(tmp, &dlna, &classic, qerr, sizeof(qerr)) != 0) {
+          scan_ok = 0;
+          snprintf(why, sizeof(why), "分卷 %s 取直链失败（%.80s）", v->name,
+                   qerr[0] ? qerr : "百度接口失败");
+          break;
+        }
+      } else if(v->fid[0]) {
+        if(quark_direct_fresh(v->fid, fresh, sizeof(fresh), qerr,
+                              sizeof(qerr))) {
+          scan_ok = 0;
+          snprintf(why, sizeof(why), "分卷 %s 取直链失败（%.80s）", v->name,
+                   qerr[0] ? qerr : "夸克接口失败");
+          break;
+        }
+        snprintf(tmp->url, sizeof(tmp->url), "%s", fresh);
+        dl_set_cookie(quark_download_cookie());
+      } else if(!tmp->url[0]) {
+        scan_ok = 0;
+        snprintf(why, sizeof(why), "分卷 %s 没有可用直链", v->name);
+        break;
+      }
+      vua = task_ua(tmp);
+      hdr_snapshot_for(tmp, vhdrs, sizeof(vhdrs));
+    }
+
+    if(vtotal <= 0) {
+      long long pt = -1;
+
+      if(dl_probe_total(tmp, vhdrs, vua, &pt) < 0 || pt <= 0) {
+        scan_ok = 0;
+        snprintf(why, sizeof(why), "分卷 %s 取大小失败（%.80s）", v->name,
+                 tmp->err[0] ? tmp->err : "Range 探测失败");
+        break;
+      }
+      vtotal = pt;
+    }
+    if(path_join(final, sizeof(final), t->dir, v->name, "") == 0 &&
+       stat(final, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+      present = (long long)st.st_size;
+    } else if(path_join(part, sizeof(part), t->dir, v->name, ".part") == 0 &&
+              stat(part, &st) == 0 && S_ISREG(st.st_mode) &&
+              st.st_size > 0) {
+      present = (long long)st.st_size;
+    }
+    remain += vtotal > present ? vtotal - present : 0;
+
+    if(scan_rar) {
+      rar_pkg_info vinfo;
+      char rsn[160];
+      int src_rc;
+
+      memset(&vinfo, 0, sizeof(vinfo));
+      rsn[0] = 0;
+      if(v->self && own_info && own_info_ok) {
+        vinfo = *own_info;
+        src_rc = RAR_PICK_OK;
+      } else {
+        zip_http_rd rd;
+
+        memset(&rd, 0, sizeof(rd));
+        rd.url = tmp->url;
+        rd.hdrs = vhdrs[0] ? vhdrs : NULL;
+        rd.ua = vua;
+        rd.cancel = &t->cancel;
+        src_rc = rar_split_scan_volume(zip_http_range_read, &rd, vtotal,
+                                       &vinfo, rsn, sizeof(rsn));
+      }
+      if(src_rc != RAR_PICK_OK) {
+        scan_ok = 0;
+        snprintf(why, sizeof(why), "分卷 %s 头部扫描失败（%.80s）", v->name,
+                 rsn[0] ? rsn : (t->cancel ? "已取消" : "读取失败"));
+        break;
+      }
+      if(vinfo.all_unp_size > 0) {
+        unp += vinfo.all_unp_size;
+      }
+      if(vinfo.pkg_size > max_pkg) {
+        max_pkg = vinfo.pkg_size;
+      }
+      if(vinfo.any_encrypted) {
+        any_encrypted = 1;
+      }
+    }
+  }
+  free(tmp);
+
+  if(!scan_ok || t->cancel || t->pause) {
+    if(why[0]) {
+      boot_trace("下载完成后安装（分卷）%s：跳过分卷峰值空间预检（%s）；"
+                 "空间不足仍会在解压时由 helper 报错",
+                 t->name, why);
+    }
+    /* 预检没做成：清掉标记，下次重试/恢复还能再查一次。 */
+    pthread_mutex_lock(&g_lock);
+    for(i = 0; i < g_count; i++) {
+      dl_task *e = &g_task[i];
+
+      if(!e->id || strcmp(e->dir, t->dir) != 0) {
+        continue;
+      }
+      if(!arc_split_same_group(&me, e->name, NULL)) {
+        continue;
+      }
+      e->arc_space_checked = 0;
+    }
+    pthread_mutex_unlock(&g_lock);
+    free(vols);
+    return 1;
+  }
+
+  if(scan_rar && unp < max_pkg) {
+    unp = max_pkg;
+  }
+  need = remain + unp + (32LL << 20);
+  free_b = disk_free(t->dir);
+  if(free_b >= 0 && need > free_b) {
+    char msg[140];
+
+    snprintf(msg, sizeof(msg),
+             "空间不足：分卷先完整下载再全量解压约需 %lld MiB（可用 %lld MiB），"
+             "腾出空间后点继续",
+             need >> 20, free_b >> 20);
+    boot_trace("下载完成后安装（分卷）%s：空间不足，%d 卷峰值约需 %lld MiB"
+               "（剩余分卷 %lld + 解压产物 %lld%s + 余量 32），可用 %lld MiB，"
+               "整组暂停等待腾出空间",
+               t->name, nvols, need >> 20, remain >> 20, unp >> 20,
+               scan_rar ? (any_encrypted ? "（加密条目未计入）" : "")
+                        : "（非 RAR 分卷未计入）",
+               free_b >> 20);
+    arc_split_pause_space(t, msg);
+    free(vols);
+    return -2;
+  }
+  boot_trace("下载完成后安装（分卷）%s：峰值空间预检通过，%d 卷约需 %lld MiB"
+             "（剩余分卷 %lld + 解压产物 %lld%s + 余量 32），可用 %lld MiB",
+             t->name, nvols, need >> 20, remain >> 20, unp >> 20,
+             scan_rar ? (any_encrypted ? "（加密条目未计入）" : "")
+                      : "（非 RAR 分卷未计入）",
+             free_b >= 0 ? (free_b >> 20) : -1);
+  free(vols);
+  return 1;
+}
+
 /* 0.17.9：分卷 RAR 下载前预检。只读当前卷头（HTTP Range），识别：
  * - 头/文件名加密（RAR4 MHD_PASSWORD / RAR5 Crypt 头）或任一文件条目加密：
  *   还没有密码时暂停整组并要求先输入密码，输入后再下载；
@@ -3411,6 +3796,9 @@ dl_split_preflight(dl_task *t, long long total, int can_range, const char *hdrs,
   if(!rar_name_is_rar(t->name)) {
     boot_trace("下载完成后安装（分卷）%s：非 RAR 分卷（%s），跳过下载前头部预检，"
                "下载后由 helper 解压", t->name, t->name);
+    if(dl_split_space_preflight(t, total, hdrs, ua, 0, NULL, 0) != 1) {
+      return -2;
+    }
     return 1;
   }
   memset(&rd, 0, sizeof(rd));
@@ -3439,7 +3827,7 @@ dl_split_preflight(dl_task *t, long long total, int can_range, const char *hdrs,
     }
     boot_trace("下载完成后安装（分卷）%s：预检发现加密头，密码已提供，继续下载",
                t->name);
-    return 1;
+    goto split_space;
   }
   if(sprc == RAR_PICK_OK && (sinfo.encrypted || sinfo.any_encrypted)) {
     if(!t->pwd[0]) {
@@ -3451,7 +3839,7 @@ dl_split_preflight(dl_task *t, long long total, int can_range, const char *hdrs,
     }
     boot_trace("下载完成后安装（分卷）%s：预检发现加密条目，密码已提供，继续下载",
                t->name);
-    return 1;
+    goto split_space;
   }
   if(sprc == RAR_PICK_OK) {
     boot_trace("下载完成后安装（分卷）%s：预检到本卷 pkg %s（解压 %lld 字节，"
@@ -3462,6 +3850,11 @@ dl_split_preflight(dl_task *t, long long total, int can_range, const char *hdrs,
     boot_trace("下载完成后安装（分卷）%s：下载前预检未在本卷发现 pkg 头（%s），"
                "按分卷下载，完成后由 wfm-7zip-helper 从首卷解压",
                t->name, sreason[0] ? sreason : "无");
+  }
+split_space:
+  if(dl_split_space_preflight(t, total, hdrs, ua, 1, &sinfo,
+                              sprc == RAR_PICK_OK) != 1) {
+    return -2;
   }
   return 1;
 }
@@ -3999,6 +4392,10 @@ dl_attempt(dl_task *t) {
   t->arc_data_off = 0;
   t->arc_split = 0;
   t->arc_split_ready = 0;
+  t->arc_extracting = 0;
+  t->arc_ex_done = 0;
+  t->arc_ex_total = 0;
+  t->arc_space_pause = 0;
   if(path_join(part, sizeof(part), t->dir, t->name, ".part") ||
      path_join(final, sizeof(final), t->dir, t->name, "")) {
     snprintf(t->err, sizeof(t->err), "目标路径过长");
@@ -4856,10 +5253,12 @@ arc_extract_cancel(void *ctx) {
   return (t->cancel || t->pause) ? 1 : 0;
 }
 
+/* 解压成功：只记录结果，不在这里删原压缩包/分卷（0.23.1）。删除由 worker 在把
+ * DL_INSTALLED 写入 downloads.txt 之后调用 archive_remove_sources() 完成：
+ * “删包后、存状态前”掉电曾导致重启后任务仍是排队态、原包已没，于是整包重下。 */
 static int
-archive_finish_commit(dl_task *t, const char *final, const char *out_dir,
-                      const char *rel, long long out_size,
-                      long long arc_size) {
+archive_finish_commit(dl_task *t, const char *out_dir, const char *rel,
+                      long long out_size, long long arc_size) {
   char full[1800];
   const char *base;
   int n = snprintf(full, sizeof(full), "%s/%s", out_dir, rel);
@@ -4868,19 +5267,6 @@ archive_finish_commit(dl_task *t, const char *final, const char *out_dir,
     snprintf(t->err, sizeof(t->err), "解压出的 pkg 路径过长，无法安装");
     return -3;
   }
-  if(t->arc_split) {
-    int deleted = arc_split_remove_archives(t);
-
-    boot_trace("下载完成后安装（分卷）%s：全部文件已解压，删除 %d 个分卷压缩包",
-               t->name, deleted);
-  } else if(unlink(final) == 0) {
-    boot_trace("下载完成后安装（压缩包）%s：全部文件已解压，删除原压缩包 %s",
-               t->name, final);
-  } else if(errno != ENOENT) {
-    boot_trace("下载完成后安装（压缩包）%s：删除原压缩包失败：%s", t->name,
-               strerror(errno));
-  }
-  prune_empty_parents(t);
   snprintf(t->fallback_pkg, sizeof(t->fallback_pkg), "%s", full);
   t->fallback_is_after = 1;
   t->notkept = 1;
@@ -4896,21 +5282,56 @@ archive_finish_commit(dl_task *t, const char *final, const char *out_dir,
   base = strrchr(rel, '/');
   base = base ? base + 1 : rel;
   if(t->arc_split) {
-    arc_split_drop_siblings(t);
     snprintf(t->err, sizeof(t->err),
-             "分卷压缩包全部文件已解压并删除分卷，正在自动安装最大 pkg %s",
-             base);
+             "分卷压缩包全部文件已解压，正在自动安装最大 pkg %s", base);
     boot_trace("下载完成后安装（分卷）%s：全部文件解压完成 → 最大 pkg %s"
-               "（%lld 字节），分卷压缩包已删除，其它文件保留",
+               "（%lld 字节），保存状态后删除分卷压缩包，其它文件保留",
                t->name, full, out_size);
   } else {
     snprintf(t->err, sizeof(t->err),
-             "压缩包全部文件已解压并删除原包，正在自动安装最大 pkg %s", base);
+             "压缩包全部文件已解压，正在自动安装最大 pkg %s", base);
     boot_trace("下载完成后安装（压缩包）%s：全部文件解压完成 → 最大 pkg %s"
-               "（%lld 字节），原压缩包已删除，其它文件保留",
+               "（%lld 字节），保存状态后删除原压缩包，其它文件保留",
                t->name, full, out_size);
   }
   return 0;
+}
+
+/* 0.23.1：解压成功后的原压缩包/分卷删除。调用时机必须是 worker 已把任务状态
+ * （DL_INSTALLED）持久化到 downloads.txt 之后：此前删包随后掉电，重启后任务还是
+ * 排队态且原包已没，会整包重下。持久化后再删，最坏情况只是崩在删除前、留下
+ * 原压缩包/分卷（不会被重下）。分卷组顺带移除同组已完成卷的任务并再保存一次。 */
+static void
+archive_remove_sources(dl_task *t, int was_split) {
+  if(!t || !t->fallback_pkg[0] || !t->fallback_is_after) {
+    return;
+  }
+  if(was_split) {
+    int deleted = arc_split_remove_archives(t);
+
+    boot_trace("下载完成后安装（分卷）%s：全部文件已解压，删除 %d 个分卷压缩包",
+               t->name, deleted);
+    prune_empty_parents(t);
+    arc_split_drop_siblings(t);
+    pthread_mutex_lock(&g_lock);
+    save_locked();
+    pthread_mutex_unlock(&g_lock);
+    return;
+  }
+  {
+    char final[1024];
+
+    if(path_join(final, sizeof(final), t->dir, t->name, "") == 0) {
+      if(unlink(final) == 0) {
+        boot_trace("下载完成后安装（压缩包）%s：全部文件已解压，删除原压缩包 %s",
+                   t->name, final);
+      } else if(errno != ENOENT) {
+        boot_trace("下载完成后安装（压缩包）%s：删除原压缩包失败：%s", t->name,
+                   strerror(errno));
+      }
+    }
+    prune_empty_parents(t);
+  }
 }
 
 /* 0.17.5「下载完成后安装」压缩包收尾：普通下载完成、完整压缩包已落盘后，
@@ -5013,12 +5434,15 @@ dl_archive_after_finish_inner(dl_task *t) {
 
     memset(&cb, 0, sizeof(cb));
     cb.cancel = arc_extract_cancel;
+    cb.progress = arc_extract_progress;
     cb.ctx = t;
     boot_trace("下载完成后安装（压缩包）%s：调用 wfm-7zip-helper 解压到 %s%s",
                t->name, out_dir, overwrite ? "（覆盖已确认）" : "");
+    arc_extract_begin(t);
     hrc = wfm_helper_extract(final, out_dir, archive_job_id(), t->pwd,
                              overwrite, &cb, hcode, sizeof(hcode), hmsg,
                              sizeof(hmsg));
+    arc_extract_end(t);
     if(hrc == WFM_HLP_OK) {
       char rel[384];
       long long pkg_size = 0;
@@ -5054,7 +5478,7 @@ dl_archive_after_finish_inner(dl_task *t) {
       boot_trace("下载完成后安装（压缩包）%s：helper 解压完成，最大 pkg %s"
                  "（%lld 字节）",
                  t->name, rel, pkg_size);
-      return archive_finish_commit(t, final, out_dir, rel, pkg_size,
+      return archive_finish_commit(t, out_dir, rel, pkg_size,
                                    (long long)st.st_size);
     }
     if(hrc == WFM_HLP_PWD_REQUIRED || hrc == WFM_HLP_BAD_PWD) {
@@ -5140,6 +5564,7 @@ dl_archive_after_finish_inner(dl_task *t) {
                t->name);
     return -2;
   }
+  arc_extract_begin(t);
   if(zip_name_is_zip(t->name)) {
     rc = zip_extract_local(final, out_dir, t->id, out_name, sizeof(out_name),
                            &out_size, aerr, sizeof(aerr));
@@ -5147,6 +5572,7 @@ dl_archive_after_finish_inner(dl_task *t) {
     rc = rar_extract_local(final, out_dir, t->id, out_name, sizeof(out_name),
                            &out_size, aerr, sizeof(aerr));
   }
+  arc_extract_end(t);
   if(rc == RAR_RUN_NOPKG) {
     t->pause = 1;
     snprintf(t->err, sizeof(t->err), "压缩包内无pkg文件（无 .pkg/.fpkg）");
@@ -5161,7 +5587,7 @@ dl_archive_after_finish_inner(dl_task *t) {
                aerr[0] ? aerr : "未知原因");
     return -3;
   }
-  return archive_finish_commit(t, final, out_dir, out_name, out_size,
+  return archive_finish_commit(t, out_dir, out_name, out_size,
                                (long long)st.st_size);
 }
 
@@ -5207,6 +5633,7 @@ dl_worker(void *arg) {
   int done_id = 0;
   int done_notkept = 0;
   int done_is_after = 0;
+  int done_arc_split = 0;
   char done_dir[300];
   char done_name[512];
   char done_fb[1024];
@@ -5267,6 +5694,8 @@ dl_worker(void *arg) {
     t->state = t->notkept ? DL_INSTALLED : DL_DONE;
     t->standby_pause = 0;
     t->standby_reextract = 0;
+    /* clear_archive_secret 会清 arc_split，删源包前先记下本任务是否分卷成员。 */
+    done_arc_split = t->arc_split;
     clear_archive_secret(t);
     done_id = t->id;
     done_notkept = t->notkept;
@@ -5357,6 +5786,11 @@ dl_worker(void *arg) {
     int started_ok;
     int i;
 
+    /* 0.23.1：DL_INSTALLED 已经在上面的 save_locked 落到 downloads.txt；现在才删
+     * 原压缩包/分卷，避免“删包后、存状态前”掉电导致重启整包重下。 */
+    if(done_is_after) {
+      archive_remove_sources(t, done_arc_split);
+    }
     ierr[0] = 0;
     started_ok = inst_start_file(done_fb, fb_name, done_id, ierr,
                                  sizeof(ierr)) == 0;
@@ -5584,6 +6018,8 @@ dl_init(const char *data_dir) {
     snprintf(g_data, sizeof(g_data), "%s", data_dir);
   }
   mkdirs(g_data);
+  /* 0.23.1：内置解压回退也向页面回报进度（helper 走 PROGRESS 回调）。 */
+  rar_set_extract_progress(arc_extract_progress_local);
 
   override = getenv("QDL_DEFAULT_DIR");
   if(override && override[0] == '/') {
@@ -6119,14 +6555,49 @@ dl_resume(int id, int src) {
       continue;
     }
     if(t->state == DL_PAUSED) {
+      int was_space = t->arc_space_pause;
+
       t->state = DL_QUEUED;
       t->pause = 0;
       t->cancel = 0;
       t->arc_split_resume = 0;
+      t->arc_space_pause = 0;
       t->standby_pause = 0;
       t->standby_reextract = 0;
       t->err[0] = 0;
       n++;
+      /* 0.23.1：空间不足是整组一起暂停的，点任意一卷的「继续」就把同组其它
+       * 被空间暂停的卷一起带回队列并重做空间预检，不必逐卷点。 */
+      if(was_space) {
+        arc_split_info me;
+
+        if(arc_split_detect_locked(t, &me)) {
+          int j;
+
+          for(j = 0; j < g_count; j++) {
+            dl_task *e = &g_task[j];
+
+            if(!e->id || e == t || strcmp(e->dir, t->dir) != 0) {
+              continue;
+            }
+            if(!arc_split_same_group(&me, e->name, NULL)) {
+              continue;
+            }
+            if(e->state != DL_PAUSED || !e->arc_space_pause) {
+              continue;
+            }
+            e->state = DL_QUEUED;
+            e->pause = 0;
+            e->cancel = 0;
+            e->arc_split_resume = 0;
+            e->arc_space_pause = 0;
+            e->standby_pause = 0;
+            e->standby_reextract = 0;
+            e->err[0] = 0;
+            n++;
+          }
+        }
+      }
     }
   }
   if(n) {
@@ -6715,6 +7186,7 @@ dl_json(char *out, size_t cap) {
       if(app(out, cap, &used,
              "{\"id\":%d,\"state\":\"%s\",\"src\":\"%s\",\"attempts\":%d,"
              "\"done\":%lld,\"total\":%lld,\"speed\":%lld,\"exists\":%s,"
+             "\"extracting\":%s,\"ex_done\":%lld,\"ex_total\":%lld,"
              "\"name\":",
              t->id, state_name(t->state),
              task_src(t) == DL_SRC_DRIVE   ? "drive"
@@ -6722,7 +7194,9 @@ dl_json(char *out, size_t cap) {
                                            : "link",
              t->attempts,
              t->done, t->total,
-             speed, exists < 0 ? "null" : (exists ? "true" : "false")) < 0 ||
+             speed, exists < 0 ? "null" : (exists ? "true" : "false"),
+             t->arc_extracting ? "true" : "false",
+             t->arc_ex_done, t->arc_ex_total) < 0 ||
          jstr(out, cap, &used, t->name) < 0 ||
          app(out, cap, &used, ",\"dir\":") < 0 ||
          jstr(out, cap, &used, t->dir) < 0 ||

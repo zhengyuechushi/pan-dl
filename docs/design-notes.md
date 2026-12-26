@@ -167,6 +167,36 @@
 - ShadowMountPlus 的 14.00/14.10 TestKit ShellCore 偏移只服务它自己的游戏挂载/注册；Pan-DL
   不走 ShellCore，不引入这些偏移。
 
+## 压缩包解压与删除时机（0.23.1；红线）
+
+- **原压缩包/分卷只能在任务状态持久化之后删**：`archive_finish_commit()` 只记结果
+  （`fallback_pkg`、`fallback_is_after=1`），不碰文件；worker 在 `save_locked()` 写出
+  `DL_INSTALLED` 之后，才在安装分支调用 `archive_remove_sources(t, done_arc_split)`。旧顺序
+  「解压成功 → `unlink` 原包/删分卷 → 存状态」掉电重启后任务还在队列里、原包却没了，只能整包重下。
+  **不要为了“省一行”把删除挪回解压函数**；CI 断言 `archive_finish_commit` 里没有 `unlink` /
+  `arc_split_remove_archives`，且 `archive_remove_sources` 调用位于 worker 的 `save_locked()` 之后。
+- `clear_archive_secret()` 会清 `arc_split` / `arc_extracting` / `arc_ex_*` / `arc_space_pause`，
+  所以 worker 在调用前先把 `arc_split` 记到 `done_arc_split`，`archive_remove_sources()` 依赖它判断
+  走分卷清理（删全组 + `arc_split_drop_siblings()` + 再 `save_locked()` 一次）还是单包 `unlink`。
+- **分卷峰值空间预检**（`dl_split_space_preflight()`，只在 `dl_split_preflight()` 的 `can_range` 之后
+  调用）：RAR 分卷用 `rar_split_scan_volume()`（`rar_pick_pkg_mode(..., need_pkg=0)`，本卷无 pkg 也
+  算成功）逐卷累计解压产物。**跨卷条目只计末段**：RAR4 `SPLIT_AFTER`（`0x0002`）、RAR5
+  `HFL_SPLITAFTER`（`0x0010`）的段在 `rar_acc_unp` 里跳过，否则把所有分卷扫一遍会把中间段重复
+  计入。RAR 头加密的分卷扫不了，加密条目（本地不计数）与非 RAR 分卷（`.7z.001`/`.zip.001`）的解压
+  产物也不计入，只在日志注明；取链/探测/扫描失败记 `跳过分卷峰值空间预检（…）` 并清组内
+  `arc_space_checked`，**不能因为预检失败挡住下载**。预检通过/暂停后都会给组内成员置
+  `arc_space_checked=1`（或暂停时清 0），避免每卷各扫一遍/恢复后不复查。
+- 空间不足暂停整组用 `arc_split_pause_space()`（保留 `.part`，运行中的卷置 `pause+cancel` 由 worker
+  落暂停态），并给成员置 `arc_space_pause=1`；`dl_resume()` 看到该标记会把同组被空间暂停的卷一起
+  带回队列（`arc_space_checked` 已清 0，重新排队后会再预检），页面按单任务「继续」即可整组恢复。
+- **解压进度**（`/api/dl/list` 的 `extracting` / `ex_done` / `ex_total`）：helper 走
+  `cb.progress = arc_extract_progress`，内置 `zip_extract_local()` / `rar_extract_local()` 走
+  `rar_set_extract_progress()` 注册的回调（`dl_init()` 注册一次）；回调只更新内存字段并抢 `g_lock`，
+  由 `arc_extract_begin()` / `arc_extract_end()`（worker 线程，未持 `g_lock` 的时段）包住解压调用。
+  ZIP 的 `ex_total` 是会被尝试条目的 `file_size` 之和，RAR 用全包扫描 `all_unp_size`（至少按最大
+  pkg）；总量未知（0）时页面显示「解压中…」滑动条。**不要把这些回调改成在持有 `g_lock` 的路径里
+  调用**（解压发生在 worker 无锁段）；也不要让页面在 `extracting` 时继续显示「下载中」/速度。
+
 ## 安全边界（明确写下来，别猜）
 
 - 服务监听 `0.0.0.0`，**没有登录校验**。设计前提是「家用局域网里的可信设备」。

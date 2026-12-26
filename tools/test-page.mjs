@@ -1539,6 +1539,74 @@ check('永不休眠回显保留 2 并提示',
       /永不休眠/.test(nodeFor('standbyState').textContent),
       nodeFor('standbySel').value + ' / ' + nodeFor('standbyState').textContent);
 
+console.log('\n解压进度提示（0.23.1）');
+/* 0.23.1：下载完成后的解压阶段，任务状态仍是 running、done==total，页面原来只显示
+ * “下载中 100%”，用户没法判断后台是在解压还是卡住。现在按 extracting/ex_done/
+ * ex_total 单独显示“解压中 xx%”；总量未知（内置回退解压）显示“解压中…”和滑动条。 */
+function anyClass(node, want) {
+  if (!node) return false;
+  if (typeof node.className === 'string' && node.className.split(/\s+/).indexOf(want) >= 0) return true;
+  const kids = node.children || [];
+  for (let i = 0; i < kids.length; i++) {
+    if (anyClass(kids[i], want)) return true;
+  }
+  return false;
+}
+let exListAnswer = {
+  ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1, bd_conns: 8,
+  standby: 1, power_state: 1000, power_keep: 1, power_supported: 1,
+  tasks: [
+    { id: 70, state: 'running', src: 'drive', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '游戏.pkg.rar', dir: '/data/homebrew/Pandownload', exists: null,
+      extracting: true, ex_done: 420, ex_total: 1000, err: '' },
+  ],
+};
+route = (method, url, body) => {
+  if (url.split('?')[0] === '/api/dl/list') {
+    return { status: 200, text: JSON.stringify(exListAnswer) };
+  }
+  return { status: 200, text: '{}' };
+};
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+let exText = allText(nodeFor('tasks'));
+check('解压中卡片状态写「解压中」而不是「下载中」',
+      /解压中/.test(exText) && !/下载中/.test(exText), exText);
+check('解压进度显示百分比与已解压/总量',
+      /解压中 42%/.test(exText) && /420 B/.test(exText) && /1000 B/.test(exText), exText);
+check('解压进度条按 ex_done/ex_total 绘制',
+      anyClass(nodeFor('tasks'), 'bar') && !anyClass(nodeFor('tasks'), 'indet'),
+      exText);
+
+exListAnswer = Object.assign({}, exListAnswer, {
+  tasks: [
+    { id: 71, state: 'running', src: 'drive', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '内置解压.zip', dir: '/data/homebrew/Pandownload', exists: null,
+      extracting: true, ex_done: 0, ex_total: 0, err: '' },
+  ],
+});
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+exText = allText(nodeFor('tasks'));
+check('解压总量未知时显示「解压中…」与滑动条',
+      /解压中…/.test(exText) && anyClass(nodeFor('tasks'), 'indet'), exText);
+
+exListAnswer = Object.assign({}, exListAnswer, {
+  tasks: [
+    { id: 72, state: 'done', src: 'drive', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '完成.bin', dir: '/data/homebrew/Pandownload', exists: true,
+      extracting: false, ex_done: 0, ex_total: 0, err: '' },
+  ],
+});
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+exText = allText(nodeFor('tasks'));
+check('非解压任务不显示解压中',
+      /已完成/.test(exText) && !/解压中/.test(exText), exText);
+
 console.log('');
 if (failures) {
   console.log(`${failures} 项失败`);

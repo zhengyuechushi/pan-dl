@@ -136,6 +136,9 @@
   .bar > i { display: block; height: 100%; background: #4f8cff; width: 0; transition: width .4s; }
   .bar.done > i { background: #4ade80; }
   .bar.failed > i { background: #f87171; }
+  /* 0.23.1 解压进度：解压器还没回报总量（内置回退解压等）时显示来回滑动的条。 */
+  .bar.indet > i { width: 35%; animation: barslide 1.4s linear infinite; }
+  @keyframes barslide { from { transform: translateX(-100%); } to { transform: translateX(285%); } }
   /* A folder group in the queue: one collapsible header per top-level folder,
    * the files inside listed when opened. */
   .grp { border-top: 1px solid #232a33; }
@@ -570,7 +573,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.23.0';
+  var PAGE_V = '0.23.1';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -724,16 +727,28 @@
     name.textContent = t.name || '(未命名)';
     top.appendChild(name);
 
+    var extracting = !!t.extracting;
     var right = document.createElement('span');
     right.className = 'muted';
     right.style.fontSize = '12.5px';
-    right.textContent = STATE[t.state] || t.state;
+    right.textContent = extracting ? '解压中' : (STATE[t.state] || t.state);
     top.appendChild(right);
     box.appendChild(top);
 
     var meta = document.createElement('div');
     meta.className = 'meta';
     var line = fmtSize(t.done) + (t.total > 0 ? ' / ' + fmtSize(t.total) : '');
+    var exPct = -1;
+    if (extracting) {
+      /* 0.23.1：下载完成后的解压阶段单独显示进度，否则卡片停在“下载中 100%”，
+       * 看不出后台是在解压、等密码还是已经卡住。 */
+      if (t.ex_total > 0) {
+        exPct = Math.min(100, (t.ex_done / t.ex_total) * 100);
+        line = '解压中 ' + exPct.toFixed(0) + '% · ' + fmtSize(t.ex_done) + ' / ' + fmtSize(t.ex_total);
+      } else {
+        line = '解压中…';
+      }
+    }
     if (t.state === 'running' && t.attempts > 1) line += ' · 第 ' + t.attempts + ' 次尝试';
     /* The bytes are gone but the size is still known, so show that instead of
      * "0 / 285.8 MB", which reads like a download that failed at byte zero. */
@@ -743,14 +758,21 @@
       line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') +
         (t.err ? '已完成安装' : '已完成安装，安装包未保留');
     }
-    if (t.state === 'running') {
+    if (t.state === 'running' && !extracting) {
       var sp = fmtSpeed(t.speed);
       if (sp) line += ' · ' + sp;
     }
     meta.textContent = line + (t.err ? ' · ' + t.err : '');
     box.appendChild(meta);
 
-    if (t.state === 'running' || t.state === 'queued' || t.state === 'done' ||
+    if (extracting) {
+      var exbar = document.createElement('div');
+      exbar.className = 'bar' + (exPct >= 0 ? '' : ' indet');
+      var exfill = document.createElement('i');
+      if (exPct >= 0) exfill.style.width = exPct.toFixed(1) + '%';
+      exbar.appendChild(exfill);
+      box.appendChild(exbar);
+    } else if (t.state === 'running' || t.state === 'queued' || t.state === 'done' ||
         t.state === 'installed') {
       var bar = document.createElement('div');
       bar.className = 'bar' + (t.state === 'done' || t.state === 'installed' ? ' done' : '');
