@@ -1168,5 +1168,6 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   `save_locked()` 之后且 `archive_finish_commit` 内没有 `unlink` / `arc_split_remove_archives`；
   分卷两分支都接入峰值空间预检、`rar_split_scan_volume` 存在且跨卷前段不重复累计；helper/内置解压
   进度回调、JSON 字段与页面底部「解压中」提示都在位，且断言任务卡里不再出现 `extracting`。
+- 窄屏（≤640px）侧栏折叠为顶部导航时，底部状态行不再隐藏，改显示在顶部导航末尾（右对齐）。
 - 版本号升至 0.23.1（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）；本次按约定只提交
   本地，未推送 GitHub，等下次发版一起上传。
