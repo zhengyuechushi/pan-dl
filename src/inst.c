@@ -193,7 +193,7 @@ inst_pkg_name(const char *name) {
   return 0;
 }
 
-/* ------------------------------------- 0.23.1 pkg 类型与 TITLE_ID 解析（ps5upload 同款）
+/* ------------------------------------- 0.24.0 pkg 类型与 TITLE_ID 解析（ps5upload 同款）
  *
  * 判定方式照 ps5upload payload/src/pkg_info.c 的 pkg_info_read / pkg_info_kind：
  *   - \x7FCNT 容器（PS4 pkg、PS5 普通包）：读条目表找 0x1000 PARAM.SFO，

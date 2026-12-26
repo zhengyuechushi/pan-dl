@@ -98,7 +98,7 @@ int rar_pick_pkg(rar_range_read_fn rd, void *ctx, long long file_size,
  * 加密头/加密文件名等仍返回 RAR_PICK_ERR，reason 含“加密”。 */
 int rar_split_pick_pkg(rar_range_read_fn rd, void *ctx, long long file_size,
                        rar_pkg_info *best, char *reason, size_t reason_cap);
-/* 0.23.1 分卷组峰值空间预检：扫描单卷的全部文件头，累计“在本卷结束/完整”的
+/* 0.24.0 分卷组峰值空间预检：扫描单卷的全部文件头，累计“在本卷结束/完整”的
  * 非目录、非加密条目的解压字节数（跨卷条目只计入最后一段，其头里记录的是整
  * 文件解压大小；中间段不重复计入），不要求本卷含 pkg。返回 RAR_PICK_OK 并填
  * best（无 pkg 时 all_unp_size 仍有效、pkg_name 为空）；加密头/结构损坏/读取
@@ -217,7 +217,7 @@ int rar_extract_local(const char *archive_path, const char *out_dir, int task_id
                       char *out_name, size_t name_cap, long long *out_size,
                       char *err, size_t errcap);
 
-/* 0.23.1 内置解压进度回调：dl.c 注册后，zip_extract_local / rar_extract_local
+/* 0.24.0 内置解压进度回调：dl.c 注册后，zip_extract_local / rar_extract_local
  * 在每处理一个条目时回报 (已处理解压字节, 预计总解压字节)，与 helper 的
  * PROGRESS 事件一起供页面显示“解压中 xx%”。回调在调用线程内同步执行。 */
 void rar_set_extract_progress(void (*cb)(int task_id, long long done,

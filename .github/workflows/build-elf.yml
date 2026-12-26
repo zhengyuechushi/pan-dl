@@ -564,7 +564,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.23.1' in mk, 'version is not 0.23.1'
+          assert 'APP_VERSION := 0.24.0' in mk, 'version is not 0.24.0'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -719,7 +719,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.23.1\'' in page, 'page version is not 0.23.1'
+          assert 'PAGE_V = \'0.24.0\'' in page, 'page version is not 0.24.0'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -727,7 +727,7 @@ jobs:
           assert 'dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0' in dockerfile and \
                  'case 0x14420000' in dockerfile, \
               'SDK is not built from a commit with the 14.42 crt offsets'
-          # 0.23.1: 三处修复都要留痕，防止回退——
+          # 0.24.0: 三处修复都要留痕，防止回退——
           # (a) 解压成功后先保存 DL_INSTALLED、再由 worker 删除原压缩包/分卷，
           #     避免“删包后、存状态前”掉电导致重启整包重下；
           # (b) 分卷组下载前峰值空间预检（剩余分卷 + 各卷解压产物 + 32 MiB），
@@ -792,7 +792,7 @@ jobs:
           assert 't->archive_after = 0;' in hwin and 'return 0;' in hwin and \
                  't->pause = 1' not in hwin and 'return -2' not in hwin, \
               'helper no-pkg still pauses the finished archive'
-          # 0.23.1: 自动安装门禁——按 ps5upload pkg_info_kind 判定 pkg 类型
+          # 0.24.0: 自动安装门禁——按 ps5upload pkg_info_kind 判定 pkg 类型
           # （PS4/PS5 \x7FCNT 条目表 0x1000 PARAM.SFO CATEGORY；PS5 \x7FFIH 头
           # type/flags；PS5 \x7FLIH 增量补丁），只自动安装游戏本体 INST_PKG_GAME，
           # 补丁/更新包、DLC、应用、其它与无法识别一律跳过自动安装。

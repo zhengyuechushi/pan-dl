@@ -41,7 +41,7 @@
 #define O_BINARY 0
 #endif
 
-/* 0.23.1 内置解压进度回调（dl.c 注册，见 rarstream.h）。 */
+/* 0.24.0 内置解压进度回调（dl.c 注册，见 rarstream.h）。 */
 static void (*g_extract_progress_cb)(int task_id, long long done,
                                      long long total);
 
@@ -585,7 +585,7 @@ scan_rar4(const unsigned char *buf, size_t len, long long abs_off,
       if(acc && (flags & 0x0004u)) {
         acc->any_encrypted = 1;
       }
-      /* 0.23.1：跨卷条目只有最后一段的头记录整文件解压大小，中间/首段带
+      /* 0.24.0：跨卷条目只有最后一段的头记录整文件解压大小，中间/首段带
        * SPLIT_AFTER（0x0002）不累计，避免把所有分卷扫一遍时重复计入。 */
       rar_acc_unp(acc, unp,
                   is_dir || (flags & 0x0004u) || (flags & 0x0002u));
@@ -902,7 +902,7 @@ scan_rar5(const unsigned char *buf, size_t len, long long abs_off,
       if(acc && encrypted) {
         acc->any_encrypted = 1;
       }
-      /* 0.23.1：HFL_SPLITAFTER（0x0010）的段不累计（整文件大小记在末段头）。 */
+      /* 0.24.0：HFL_SPLITAFTER（0x0010）的段不累计（整文件大小记在末段头）。 */
       rar_acc_unp(acc, unp,
                   (fflags & 0x1u) || encrypted || (hflags & 0x10u));
       if(!(fflags & 0x1u) &&
@@ -1060,7 +1060,7 @@ rar_scan_at(const unsigned char *buf, size_t len, long long abs_off,
  * 解压后字节数最大的 .pkg/.fpkg。返回 RAR_PICK_OK / RAR_PICK_NOPKG / RAR_PICK_ERR；
  * 结构损坏或加密头等无法遍历且尚未找到 pkg 时返回 ERR；已找到候选后遇到尾部
  * 结构异常则保留已选候选返回 OK。
- * need_pkg=0（0.23.1 分卷整卷扫描）：本卷没有 pkg 也算扫描成功，返回 OK 并
+ * need_pkg=0（0.24.0 分卷整卷扫描）：本卷没有 pkg 也算扫描成功，返回 OK 并
  * 填 all_unp_size/any_encrypted；只有结构损坏/加密头/读取失败才返回 ERR。 */
 static int
 rar_pick_pkg_mode(rar_range_read_fn rd, void *ctx, long long file_size,
@@ -4433,7 +4433,7 @@ zip_extract_local(const char *archive_path, const char *out_dir, int task_id,
     ret = RAR_RUN_IO;
     goto done;
   }
-  /* 0.23.1：预计总解压字节用于页面进度百分比（只累计将被尝试的条目）。 */
+  /* 0.24.0：预计总解压字节用于页面进度百分比（只累计将被尝试的条目）。 */
   for(i = 0; i < entry_count; i++) {
     const zip_arc_entry *e = &entries[i];
 
@@ -4719,7 +4719,7 @@ rar_extract_local(const char *archive_path, const char *out_dir, int task_id,
     close(fd);
     return RAR_RUN_FORMAT;
   }
-  /* 0.23.1：预计总解压字节（全包扫描累计值，至少按最大 pkg 计）。 */
+  /* 0.24.0：预计总解压字节（全包扫描累计值，至少按最大 pkg 计）。 */
   ex_total = info.all_unp_size > 0 ? info.all_unp_size : info.pkg_size;
   if(ex_total < 0) {
     ex_total = 0;

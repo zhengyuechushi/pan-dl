@@ -167,7 +167,7 @@
 - ShadowMountPlus 的 14.00/14.10 TestKit ShellCore 偏移只服务它自己的游戏挂载/注册；Pan-DL
   不走 ShellCore，不引入这些偏移。
 
-## 压缩包解压与删除时机（0.23.1；红线）
+## 压缩包解压与删除时机（0.24.0；红线）
 
 - **原压缩包/分卷只能在任务状态持久化之后删**：`archive_finish_commit()` 只记结果
   （`fallback_pkg`、`fallback_is_after=1`），不碰文件；worker 在 `save_locked()` 写出
@@ -193,7 +193,7 @@
   `dl_archive_after_finish_inner()` 内置 `RAR_RUN_NOPKG` 与 helper 解压后 `find_largest_pkg()` 找不到
   三处）：都清 `archive_after = 0` 按普通下载完成（不解压/不安装/保留原压缩包与分卷）。**不要改回
   暂停**：继续后重新预检仍是同样结果，任务会卡死；CI 断言这三处没有 `pause = 1` / `return -2`。
-- **只自动安装游戏本体**（0.23.1）：类型判定照 ps5upload `payload/src/pkg_info.c` 的
+- **只自动安装游戏本体**（0.24.0）：类型判定照 ps5upload `payload/src/pkg_info.c` 的
   `pkg_info_read` / `pkg_info_kind`——`inst_pkg_scan()` 解析 `\x7FCNT` 条目表（头 0x10 条目数、
   0x18 偏移，每项 0x20）→ 0x1000 `PARAM.SFO` 的 `CATEGORY`（gd=本体、gp/dp=补丁、ac=DLC、
   gde/gda/gdc=应用、其余=其它）；`\x7FFIH`（PS5 finalized，0x58 小端 u64 → 内嵌 CNT）在 SFO 没写

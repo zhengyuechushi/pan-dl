@@ -119,18 +119,18 @@ typedef struct {
    * 从头重解。仅内存，不写 downloads.txt。 */
   int standby_pause;
   int standby_reextract;
-  /* 0.23.1 解压进度（仅内存，/api/dl/list 输出给页面）：arc_extracting=1 表示
+  /* 0.24.0 解压进度（仅内存，/api/dl/list 输出给页面）：arc_extracting=1 表示
    * 本任务正在解压（helper 或内置回退），arc_ex_total=0 表示总量未知；helper
    * 的 PROGRESS 事件与内置解压的条目回调都写入这两个字节数。 */
   int arc_extracting;
   long long arc_ex_done;
   long long arc_ex_total;
-  /* 0.23.1 分卷组峰值空间预检：本卷所在组已检查过（仅内存；空间不足暂停整组
+  /* 0.24.0 分卷组峰值空间预检：本卷所在组已检查过（仅内存；空间不足暂停整组
    * 时清掉，恢复后重新检查）。arc_space_pause 标记本任务是因空间不足被整组
    * 暂停的，恢复任意一卷时据此把同组一卷带回队列。 */
   int arc_space_checked;
   int arc_space_pause;
-  /* 0.23.1 自动安装门禁：只自动安装基本游戏本体（pkg 类型 game，按 ps5upload
+  /* 0.24.0 自动安装门禁：只自动安装基本游戏本体（pkg 类型 game，按 ps5upload
    * pkg_info_kind 判定）。补丁/更新包、DLC、应用、其它与无法识别的包一律跳过
    * 自动安装（下载文件/原压缩包/解压产物照常保留）；基本游戏已安装也跳过。
    * inst_skip=1 表示已明确跳过（inst_skip_why 存原因，如「非游戏本体（补丁包）」
@@ -2874,7 +2874,7 @@ zip_http_range_read(void *vctx, long long off, size_t len, unsigned char *dst) {
   return 1;
 }
 
-/* 0.23.1 自动安装门禁：远程/压缩包内嵌 pkg 解析的读取回调。base 为 pkg 在远程
+/* 0.24.0 自动安装门禁：远程/压缩包内嵌 pkg 解析的读取回调。base 为 pkg 在远程
  * 文件（普通 pkg 为 0，压缩包内嵌 pkg 为包内 pkg 数据绝对偏移）中的起点。 */
 typedef struct {
   zip_http_rd *rd;
@@ -3076,7 +3076,7 @@ dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
       return 0;
     }
     if(!owned && t->inst_no_stream) {
-      /* 0.23.1 预检读不到内嵌 pkg 类型：本次没有发起流式安装，压缩包已完整
+      /* 0.24.0 预检读不到内嵌 pkg 类型：本次没有发起流式安装，压缩包已完整
        * 落盘。保留 arc_store_direct 与内嵌偏移记录，交给 worker 的
        * dl_store_direct_install 本地判定类型后按偏移映射安装或跳过（不解压）。 */
       t->archive_after = 0;
@@ -3140,7 +3140,7 @@ clear_archive_secret(dl_task *t) {
   t->arc_space_pause = 0;
 }
 
-/* 0.23.1 解压进度：helper PROGRESS 回调（worker 线程同步调用）与内置回退解压
+/* 0.24.0 解压进度：helper PROGRESS 回调（worker 线程同步调用）与内置回退解压
  * 的条目回调（rarstream.c 调 rar_set_extract_progress 注册的函数）都只更新
  * 内存字段，由 dl_json 输出给页面显示“解压中 xx%”。 */
 static void
@@ -3587,7 +3587,7 @@ find_largest_pkg(const char *root, char *rel, size_t relcap,
   return rel[0] ? 0 : -1;
 }
 
-/* 0.23.1 分卷组峰值空间预检：下载前把整组各卷的直链/大小取齐，再用 HTTP Range
+/* 0.24.0 分卷组峰值空间预检：下载前把整组各卷的直链/大小取齐，再用 HTTP Range
  * 逐卷扫 RAR 文件头累计解压产物，按“剩余分卷 + 全部分卷解压产物 + 32 MiB”与
  * 下载目录可用空间比较。空间不足时整组暂停，腾出空间后点继续会重新检查。 */
 typedef struct {
@@ -4001,7 +4001,7 @@ split_space:
  * 原压缩包（及直装时是否删除）由「省空间」开关决定：压缩包解压后总会删除
  * 原压缩包，偏移映射直装/边下边装在省空间开启时于安装数据拉完后删除原压缩包。
  * 本函数只在下载前做轻量预检（读 ZIP 中央目录 / RAR 头块，不拉整包）：包内
- * 无 pkg 不阻断（0.23.1 起按普通文件下载，不解压不安装，原压缩包保留）；最大
+ * 无 pkg 不阻断（0.24.0 起按普通文件下载，不解压不安装，原压缩包保留）；最大
  * pkg 加密/分卷/超字典上限等明确暂停；并按「剩余压缩包 + 全部解压产物 + 余量」
  * 一次性检查磁盘峰值（存储直装只算剩余压缩包）。
  * 返回值：1 转普通下载（正常路径，走完由 worker 调 dl_archive_after_finish 本地
@@ -4115,7 +4115,7 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
   if(prc == RAR_PICK_NOPKG) {
     free(entries);
     entries = NULL;
-    /* 0.23.1：包内没有 pkg 不应阻断下载。勾选自动安装只表示“有 pkg 时解压安装”，
+    /* 0.24.0：包内没有 pkg 不应阻断下载。勾选自动安装只表示“有 pkg 时解压安装”，
      * 无 pkg 就按普通文件完整下载、不解压不安装、原压缩包保留；以前这里暂停，
      * 点继续后重新预检又暂停，任务永远下不了。 */
     t->archive_after = 0;
@@ -4382,7 +4382,7 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
     }
   }
 
-  /* 0.23.1 只自动安装基本游戏本体：单卷存储模式压缩包在预检阶段用 Range 读
+  /* 0.24.0 只自动安装基本游戏本体：单卷存储模式压缩包在预检阶段用 Range 读
    * 内嵌 pkg 头（包内偏移 info.data_off）判定类型与安装状态：
    *   - 非游戏本体（补丁/更新包、DLC、应用、其它）或基本游戏已安装 → 不偏移
    *     映射直装也不解压，按普通文件完整下载并保留原压缩包；
@@ -4798,7 +4798,7 @@ dl_attempt(dl_task *t) {
       }
       /* 返回 1：改为普通下载，完成后由 worker 本地解压并安装。 */
     }
-    /* 0.23.1 只自动安装基本游戏本体：大 pkg 开启边下边装前，先用 Range 读
+    /* 0.24.0 只自动安装基本游戏本体：大 pkg 开启边下边装前，先用 Range 读
      * pkg 头（条目表 + PARAM.SFO）判定类型与安装状态：
      *   - 补丁/更新包、DLC、应用、其它或基本游戏已安装 → 本次不发起流式安装，
      *     完成后也不调安装器，按普通文件下载并保留安装包；
@@ -5418,7 +5418,7 @@ dl_store_direct_install(dl_task *t) {
                t->name);
     return -1;
   }
-  /* 0.23.1 只自动安装基本游戏本体：完整下载后本地读内嵌 pkg（偏移
+  /* 0.24.0 只自动安装基本游戏本体：完整下载后本地读内嵌 pkg（偏移
    * t->arc_data_off，长度 t->arc_pkg_size）判定类型与安装状态；补丁/更新包、
    * DLC、应用、其它、无法识别或基本游戏已安装 → 不解压、不发安装器、原压缩包保留。 */
   {
@@ -5470,7 +5470,7 @@ arc_extract_cancel(void *ctx) {
   return (t->cancel || t->pause) ? 1 : 0;
 }
 
-/* 解压成功：只记录结果，不在这里删原压缩包/分卷（0.23.1）。删除由 worker 在把
+/* 解压成功：只记录结果，不在这里删原压缩包/分卷（0.24.0）。删除由 worker 在把
  * DL_INSTALLED 写入 downloads.txt 之后调用 archive_remove_sources() 完成：
  * “删包后、存状态前”掉电曾导致重启后任务仍是排队态、原包已没，于是整包重下。 */
 static int
@@ -5484,7 +5484,7 @@ archive_finish_commit(dl_task *t, const char *out_dir, const char *rel,
     snprintf(t->err, sizeof(t->err), "解压出的 pkg 路径过长，无法安装");
     return -3;
   }
-  /* 0.23.1 只自动安装基本游戏本体：解压出的最大 pkg 本地判定类型与安装状态；
+  /* 0.24.0 只自动安装基本游戏本体：解压出的最大 pkg 本地判定类型与安装状态；
    * 非游戏本体（补丁/更新包、DLC、应用、其它）、无法识别或基本游戏已安装 →
    * 不自动安装；解压文件与原压缩包/分卷都保留，任务按普通下载完成。 */
   {
@@ -5537,7 +5537,7 @@ archive_finish_commit(dl_task *t, const char *out_dir, const char *rel,
   return 0;
 }
 
-/* 0.23.1：解压成功后的原压缩包/分卷删除。调用时机必须是 worker 已把任务状态
+/* 0.24.0：解压成功后的原压缩包/分卷删除。调用时机必须是 worker 已把任务状态
  * （DL_INSTALLED）持久化到 downloads.txt 之后：此前删包随后掉电，重启后任务还是
  * 排队态且原包已没，会整包重下。持久化后再删，最坏情况只是崩在删除前、留下
  * 原压缩包/分卷（不会被重下）。分卷组顺带移除同组已完成卷的任务并再保存一次。 */
@@ -5706,7 +5706,7 @@ dl_archive_after_finish_inner(dl_task *t) {
       }
       if(!rel[0]) {
         if(find_largest_pkg(out_dir, rel, sizeof(rel), &pkg_size) != 0) {
-          /* 0.23.1：下载/解压已成功，只是包内没有 pkg；不再暂停（否则点继续
+          /* 0.24.0：下载/解压已成功，只是包内没有 pkg；不再暂停（否则点继续
            * 重走一遍也无法变出 pkg），任务按普通下载完成并保留解压文件。 */
           t->archive_after = 0;
           t->err[0] = 0;
@@ -5815,7 +5815,7 @@ dl_archive_after_finish_inner(dl_task *t) {
   }
   arc_extract_end(t);
   if(rc == RAR_RUN_NOPKG) {
-    /* 0.23.1：同预检——没有 pkg 的压缩包按普通文件下载完成，不解压不安装，
+    /* 0.24.0：同预检——没有 pkg 的压缩包按普通文件下载完成，不解压不安装，
      * 原压缩包保留；不再暂停等用户继续后重复暂停。 */
     t->archive_after = 0;
     t->err[0] = 0;
@@ -5928,7 +5928,7 @@ dl_worker(void *arg) {
     }
   }
 
-  /* 0.23.1 只自动安装基本游戏本体：普通 .pkg/.fpkg 下载完成（含“文件已存在，
+  /* 0.24.0 只自动安装基本游戏本体：普通 .pkg/.fpkg 下载完成（含“文件已存在，
    * 跳过”）后按本地文件头再判定一次类型与安装状态。已由本次流式安装接手的
    * 不再复查，避免 PS5 装完把“已安装”误报成跳过。 */
   if(rc == 0 && !t->inst_skip && !t->notkept && auto_install_on() &&
@@ -6056,7 +6056,7 @@ dl_worker(void *arg) {
     int started_ok;
     int i;
 
-    /* 0.23.1：DL_INSTALLED 已经在上面的 save_locked 落到 downloads.txt；现在才删
+    /* 0.24.0：DL_INSTALLED 已经在上面的 save_locked 落到 downloads.txt；现在才删
      * 原压缩包/分卷，避免“删包后、存状态前”掉电导致重启整包重下。 */
     if(done_is_after) {
       archive_remove_sources(t, done_arc_split);
@@ -6129,7 +6129,7 @@ dl_worker(void *arg) {
       /* 边下边装：安装器在下载过程中就已发起并在读这个文件，不再调第二次。 */
       boot_trace("边下边装: 下载完成 %s，安装器由流式安装接手", done_name);
     } else if(done_skip) {
-      /* 0.23.1：非游戏本体、基本游戏已安装或无法识别类型：下载已完成，
+      /* 0.24.0：非游戏本体、基本游戏已安装或无法识别类型：下载已完成，
        * 跳过自动安装并保留安装包。 */
       boot_trace("下载完成后自动安装: %s，跳过 %s 安装，安装包保留",
                  done_why[0] ? done_why : "已跳过自动安装", done_name);
@@ -6293,7 +6293,7 @@ dl_init(const char *data_dir) {
     snprintf(g_data, sizeof(g_data), "%s", data_dir);
   }
   mkdirs(g_data);
-  /* 0.23.1：内置解压回退也向页面回报进度（helper 走 PROGRESS 回调）。 */
+  /* 0.24.0：内置解压回退也向页面回报进度（helper 走 PROGRESS 回调）。 */
   rar_set_extract_progress(arc_extract_progress_local);
 
   override = getenv("QDL_DEFAULT_DIR");
@@ -6841,7 +6841,7 @@ dl_resume(int id, int src) {
       t->standby_reextract = 0;
       t->err[0] = 0;
       n++;
-      /* 0.23.1：空间不足是整组一起暂停的，点任意一卷的「继续」就把同组其它
+      /* 0.24.0：空间不足是整组一起暂停的，点任意一卷的「继续」就把同组其它
        * 被空间暂停的卷一起带回队列并重做空间预检，不必逐卷点。 */
       if(was_space) {
         arc_split_info me;

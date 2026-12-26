@@ -136,7 +136,7 @@
   .bar > i { display: block; height: 100%; background: #4f8cff; width: 0; transition: width .4s; }
   .bar.done > i { background: #4ade80; }
   .bar.failed > i { background: #f87171; }
-  /* 0.23.1 解压进度：解压器还没回报总量（内置回退解压等）时显示来回滑动的条。 */  /* A folder group in the queue: one collapsible header per top-level folder,
+  /* 0.24.0 解压进度：解压器还没回报总量（内置回退解压等）时显示来回滑动的条。 */  /* A folder group in the queue: one collapsible header per top-level folder,
    * the files inside listed when opened. */
   .grp { border-top: 1px solid #232a33; }
   .grp:first-child { border-top: 0; }
@@ -574,7 +574,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.23.1';
+  var PAGE_V = '0.24.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1150,7 +1150,7 @@
       }
     }
   }
-  /* 0.23.1：解压提示跟安装提示一样放在队列最下面，不占压缩包任务卡；
+  /* 0.24.0：解压提示跟安装提示一样放在队列最下面，不占压缩包任务卡；
    * 只显示本页正在解压的任务，多个并发时用分号连起来。 */
   function renderExtractNotes(tasks) {
     var nodes = document.querySelectorAll('.ext-state');
@@ -1191,7 +1191,7 @@
         hideAllInstNotes();
         return;
       }
-      /* 0.23.1：这次安装所属的任务已被清出队列（本页/别的设备/刷新前清掉），
+      /* 0.24.0：这次安装所属的任务已被清出队列（本页/别的设备/刷新前清掉），
        * 后端状态仍可能停在 called，旧安装提示不应再画出来；只隐藏显示，不动后台供数。 */
       if (queueLoaded && d.id > 0) {
         var taskAlive = false;

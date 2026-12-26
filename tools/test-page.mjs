@@ -1358,9 +1358,9 @@ check('新一次安装（gen 变化）自动恢复显示进度',
 instStatusAnswer = { ok: true, state: 'idle' };
 runPollTick();
 
-/* 0.23.1：旧任务被清出队列后，即使后端安装状态还停在 called（刷新/别的设备清除），
+/* 0.24.0：旧任务被清出队列后，即使后端安装状态还停在 called（刷新/别的设备清除），
  * 安装提示也不能再画出来；任务还在队列里时照常显示。 */
-console.log('\n安装提示随任务清出队列消失（0.23.1）');
+console.log('\n安装提示随任务清出队列消失（0.24.0）');
 listTasks.length = 0;
 listTasks.push({ id: 501, name: 'X.pkg', dir: '/dl-x', src: 'drive', state: 'installed' });
 instStatusAnswer = {
@@ -1571,8 +1571,8 @@ check('永不休眠回显保留 2 并提示',
       /永不休眠/.test(nodeFor('standbyState').textContent),
       nodeFor('standbySel').value + ' / ' + nodeFor('standbyState').textContent);
 
-console.log('\n解压进度提示（0.23.1）');
-/* 0.23.1：下载完成后的解压阶段，任务状态仍是 running、done==total，页面原来只显示
+console.log('\n解压进度提示（0.24.0）');
+/* 0.24.0：下载完成后的解压阶段，任务状态仍是 running、done==total，页面原来只显示
  * “下载中 100%”，用户没法判断后台是在解压还是卡住。按 extracting/ex_done/ex_total
  * 在队列底部（与安装提示同一位置）显示“解压（文件名）：解压中 xx% · 已解压 / 总量”；
  * 总量未知显示“解压中…”。提示不占用压缩包任务卡。 */

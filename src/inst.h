@@ -19,7 +19,7 @@
 /* 文件名是否是 Sony 安装包（.pkg 或 .fpkg，不区分大小写）。 */
 int inst_pkg_name(const char *name);
 
-/* 0.23.1：pkg 类型（与 ps5upload pkg_info_kind 同一套分类）。只有 INST_PKG_GAME
+/* 0.24.0：pkg 类型（与 ps5upload pkg_info_kind 同一套分类）。只有 INST_PKG_GAME
  * 是基本游戏本体；PATCH 含补丁/更新包（gp/dp 与 PS5 LIH 增量补丁），DLC 为 ac，
  * APP 为 gde/gda/gdc 等，OTHER 为未知 CATEGORY，UNKNOWN 表示没解析出来。 */
 #define INST_PKG_UNKNOWN 0
@@ -30,7 +30,7 @@ int inst_pkg_name(const char *name);
 #define INST_PKG_OTHER 5
 const char *inst_pkg_kind_label(int kind);
 
-/* 0.23.1：解析 pkg 判定类型并取 9 位 TITLE_ID。判定方式照 ps5upload
+/* 0.24.0：解析 pkg 判定类型并取 9 位 TITLE_ID。判定方式照 ps5upload
  * payload/src/pkg_info.c 的 pkg_info_read / pkg_info_kind：
  *   - \x7FCNT 容器（PS4 pkg、PS5 普通包）：读条目表（头 0x10 条目数、0x18 偏移，
  *     每项 0x20 字节）找 0x1000 PARAM.SFO，按 CATEGORY 分类（gd=本体、gp/dp=
