@@ -216,9 +216,14 @@
   `dl_store_direct_install()`（本地按 `arc_data_off`/`arc_pkg_size` 读内嵌 pkg）、
   `archive_finish_commit()`（解压出的最大 pkg 本地判定）以及 worker 对普通 `.pkg/.fpkg` 的本地复核
   （`!inst_stream_owned(t->id)` 守卫：已由本次流式安装接手的不要复查，否则 PS5 装完会把“已安装”
-  误报成跳过）。**跳过时绝不能删原压缩包/解压产物**：清 `archive_after` / `fallback_pkg` / `notkept`，
-  按 `DL_DONE` 完成并在状态里写「<原因>，已跳过自动安装，下载文件保留」。CI 断言把守类型字段、三种头、
-  门禁与提示文案。
+  误报成跳过）。**跳过时的文件处理按是否已解压区分**：未解压的（普通 `.pkg`、预检阶段就跳过/单卷存储
+  模式直装包）保留下载文件/原压缩包；`archive_finish_commit()` 解压成功后发现要跳过时，**原压缩包/分卷
+  仍按正常收尾删掉，只保留解压出的最大 pkg 与其它解压产物**。实现上跳过分支同样设 `fallback_pkg` +
+  `fallback_is_after=1`、`notkept=0`，worker 在状态（`DL_DONE`）落盘后调用 `archive_remove_sources()`，
+  再由 `done_skip` 分支直接返回、不调 `inst_start_file()`。不要把删包挪回 `archive_finish_commit()`（掉电
+  窗口红线），也不要清掉 `fallback_pkg`——清了 worker 就不知道要删原压缩包/分卷。任务状态写
+  「<原因>，已跳过自动安装，下载文件保留」（解压跳过为「…，解压出的安装包保留」）。CI 断言把守类型
+  字段、三种头、门禁与提示文案。
 - **密码校验时机**：预检（`rar_pick_pkg` / `rar_split_pick_pkg` / `zip_pick_pkg`）只读头判断“是否
   加密”，**不校验密码正确性**；没有密码时暂停要求输入，已有密码（即使错误）也会放行下载。密码在
   解压阶段由 wfm-7zip-helper 校验：返回 `WFM_HLP_BAD_PWD` / `WFM_HLP_PWD_REQUIRED` 时清空 `pwd`、

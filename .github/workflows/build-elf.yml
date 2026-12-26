@@ -831,10 +831,32 @@ jobs:
                  'inst_pkg_name(t->name) && !inst_stream_owned(t->id)) {' in dl, \
               'local pkg-kind skip checks are missing'
           assert 'kind != INST_PKG_GAME' in dl and \
-                 '%s，已跳过自动安装，下载文件保留' in dl and \
+                 '%s，已跳过自动安装，%s' in dl and \
+                 '解压出的安装包保留' in dl and \
                  '} else if(done_skip) {' in dl and \
                  '只自动安装游戏本体' in dl, \
               'worker does not skip the installer for non-base/installed pkgs'
+          # 0.24.0: 解压成功后跳过的压缩包仍要删原压缩包/分卷、只保留解压出的 pkg：
+          # archive_finish_commit 跳过分支保留 fallback_pkg/fallback_is_after 交给
+          # worker 的 archive_remove_sources，worker 在删除后由 done_skip 直接返回。
+          ak = dl.index('archive_finish_commit(dl_task *t')
+          aend = dl.index('archive_remove_sources(dl_task *t', ak)
+          commit_skip = dl[dl.index('if(dl_pkg_skip_local(full, 0, 0, why', ak):aend]
+          assert 't->fallback_pkg[0] = 0;' not in commit_skip and \
+                 't->fallback_pkg, sizeof(t->fallback_pkg), "%s", full' in commit_skip and \
+                 't->fallback_is_after = 1;' in commit_skip and \
+                 't->notkept = 0;' in commit_skip and \
+                 'unlink(' not in commit_skip and \
+                 'archive_remove_sources(' not in commit_skip, \
+              'extracted archive skip must keep fallback_pkg for deferred source removal'
+          wk = dl.index('if(done_id && done_fb[0]) {')
+          wend = dl.index('if(done_id && inst_pkg_name(done_name)) {', wk)
+          wblock = dl[wk:wend]
+          rm = wblock.index('if(done_is_after) {')
+          sk = wblock.index('if(done_skip) {')
+          assert rm < sk and 'archive_remove_sources(t, done_arc_split);' in wblock[rm:sk] and \
+                 'return NULL;' in wblock[sk:], \
+              'worker does not remove the source archive before skipping the install'
           # 0.24.0: PS5 PKG 安装的游戏目录里是 app.json + app.pkg，没有 eboot.bin /
           # sce_sys；已安装判定必须认 app.json/app.pkg，否则装好的本体重下仍会安装。
           a0 = inst.index('inst_app_dir_ready(const char *dir)')

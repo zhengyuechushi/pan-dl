@@ -132,7 +132,8 @@ typedef struct {
   int arc_space_pause;
   /* 0.24.0 自动安装门禁：只自动安装基本游戏本体（pkg 类型 game，按 ps5upload
    * pkg_info_kind 判定）。补丁/更新包、DLC、应用、其它与无法识别的包一律跳过
-   * 自动安装（下载文件/原压缩包/解压产物照常保留）；基本游戏已安装也跳过。
+   * 自动安装（未解压的按普通文件保留原压缩包；压缩包已解压成功的在状态落盘
+   * 后删除原压缩包/分卷、保留解压出的 pkg 及产物）；基本游戏已安装也跳过。
    * inst_skip=1 表示已明确跳过（inst_skip_why 存原因，如「非游戏本体（补丁包）」
    * 或「游戏已安装（TITLE_ID）」）；inst_no_stream=1 表示预检读不到 pkg 类型，
    * 本次不发起边下边装/省空间分块，等下载完成后本地判定再决定是否安装。仅内存。 */
@@ -5486,23 +5487,32 @@ archive_finish_commit(dl_task *t, const char *out_dir, const char *rel,
   }
   /* 0.24.0 只自动安装基本游戏本体：解压出的最大 pkg 本地判定类型与安装状态；
    * 非游戏本体（补丁/更新包、DLC、应用、其它）、无法识别或基本游戏已安装 →
-   * 不自动安装；解压文件与原压缩包/分卷都保留，任务按普通下载完成。 */
+   * 不自动安装，但压缩包已经成功解压：解压出的最大 pkg 及其它解压产物保留，
+   * 原压缩包/分卷仍按正常收尾在任务状态落盘后删除（复用 worker 的
+   * archive_remove_sources()，不在解压函数里直接删）。 */
   {
     char why[160];
 
     if(dl_pkg_skip_local(full, 0, 0, why, sizeof(why))) {
       t->inst_skip = 1;
       snprintf(t->inst_skip_why, sizeof(t->inst_skip_why), "%.40s", why);
-      t->fallback_pkg[0] = 0;
-      t->fallback_is_after = 0;
+      snprintf(t->fallback_pkg, sizeof(t->fallback_pkg), "%s", full);
+      t->fallback_is_after = 1;
       t->notkept = 0;
+      t->need_pwd = 0;
+      t->need_overwrite = 0;
+      t->overwrite = 0;
       t->archive_after = 0;
       t->arc_needs_helper = 0;
       t->arc_pkg_rel[0] = 0;
       t->arc_pkg_size = 0;
       wipe_secret(t->pwd, sizeof(t->pwd));
+      if(t->total <= 0) {
+        t->total = arc_size;
+      }
+      t->done = t->total;
       boot_trace("下载完成后安装（压缩包）%s：%s，解压出的最大 pkg %s 保留但"
-                 "跳过自动安装（只自动安装游戏本体；原压缩包保留）",
+                 "跳过自动安装（只自动安装游戏本体；保存状态后删除原压缩包/分卷）",
                  t->name, why, full);
       return 0;
     }
@@ -5959,8 +5969,9 @@ dl_worker(void *arg) {
     t->standby_pause = 0;
     t->standby_reextract = 0;
     if(t->inst_skip && t->inst_skip_why[0]) {
-      snprintf(t->err, sizeof(t->err), "%s，已跳过自动安装，下载文件保留",
-               t->inst_skip_why);
+      snprintf(t->err, sizeof(t->err), "%s，已跳过自动安装，%s",
+               t->inst_skip_why,
+               t->fallback_is_after ? "解压出的安装包保留" : "下载文件保留");
     }
     /* clear_archive_secret 会清 arc_split，删源包前先记下本任务是否分卷成员。 */
     done_arc_split = t->arc_split;
@@ -6060,6 +6071,14 @@ dl_worker(void *arg) {
      * 原压缩包/分卷，避免“删包后、存状态前”掉电导致重启整包重下。 */
     if(done_is_after) {
       archive_remove_sources(t, done_arc_split);
+    }
+    if(done_skip) {
+      /* 0.24.0：解压出的 pkg 判为非游戏本体或基本游戏已安装。原压缩包/分卷
+       * 已按正常收尾在状态落盘后删除，解压出的 pkg 保留，不再调安装器。 */
+      boot_trace("下载完成后安装（%s）%s：%s，已跳过自动安装，解压出的 %s 保留",
+                 done_arc_split ? "分卷" : "压缩包", done_tname,
+                 done_why[0] ? done_why : "已跳过自动安装", done_fb);
+      return NULL;
     }
     ierr[0] = 0;
     started_ok = inst_start_file(done_fb, fb_name, done_id, ierr,
