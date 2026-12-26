@@ -1186,8 +1186,8 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   自动安装（不发起流式/省空间边下边装、下载完成后不调安装器），下载文件/原压缩包/解压产物保留，
   任务落 `DL_DONE` 并提示「非游戏本体（补丁包）／游戏已安装（TITLE_ID）／无法识别 pkg 类型，
   已跳过自动安装，下载文件保留」。基本游戏本体用 `inst_title_installed()` 检查
-  `/user/app/<TITLE_ID>`、`/mnt/ext0|ext1/app/<TITLE_ID>`（经 `storage_io`）下确有 `eboot.bin` /
-  `sce_sys/param.sfo` / `sce_sys/param.json`，已安装同样跳过。接入点：大 pkg 边下边装前 Range 预读
+  `/user/app/<TITLE_ID>`、`/mnt/ext0|ext1/app/<TITLE_ID>`（经 `storage_io`）下确有 `app.json` /
+  `app.pkg` / `eboot.bin` / `sce_sys/param.sfo` / `sce_sys/param.json`，已安装同样跳过。接入点：大 pkg 边下边装前 Range 预读
   （`inst_skip` 同时压住流式与 `use_trim`；读不到头记 `inst_no_stream`，本次不流式、下载后本地判定）、
   单卷存储模式压缩包预检 Range 预读内嵌 pkg（跳过则按普通文件下载；读不到则不边下边装，完整下载后
   本地判定）、`dl_store_direct_install()` 与 `archive_finish_commit()` 本地判定、worker 对普通
@@ -1197,4 +1197,10 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   任务永远下不了。0.24.0 起三处都改为清 `archive_after` 并按普通文件完成：不解压、不自动安装，
   原压缩包（或分卷）保留。CI 断言这三处分支里没有 `pause = 1` / `return -2`。
 - 窄屏（≤640px）侧栏折叠为顶部导航时，底部状态行不再隐藏，改显示在顶部导航末尾（右对齐）。
+- **修复已安装的 PS5 PKG 游戏仍触发安装**：`inst_app_dir_ready()` 原来只认 `eboot.bin` / `sce_sys/param.*`，
+  而 PS5 用 `sceAppInstUtilInstallByPackage` 安装的游戏目录 `/user/app/<TITLE_ID>/` 里是 `app.json` +
+  `app.pkg`（+ `app.crc`），没有 `eboot.bin` / `sce_sys/param.*`，于是装好的本体被判成“未安装”，
+  重下后解压出的 `PPSA30553.pkg`（本体，类型判定正确）仍被拉起安装。现在把 `app.json` / `app.pkg`
+  也作为已安装标记（与 singleDPI `is_installed` 的 `/user/app/<TITLE_ID>/app.json` 一致），
+  `eboot.bin` / `sce_sys/param.*` 继续覆盖 PS4 PKG/fPKG 与文件夹/TitleDir 安装。CI 补断言。
 - 版本号升至 **0.24.0**（原计划 0.23.1，因新增功能与行为变化升为次要版本；Makefile / `assets/index.html` `PAGE_V` / README / 本文件）；本次按约定只提交本地，未推送 GitHub，等下次发版一起上传。

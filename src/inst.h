@@ -52,8 +52,9 @@ int inst_pkg_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
 /* 从本地文件 path 的 off 偏移处（pkg 起始）解析；pkg_size<=0 表示到文件末尾。 */
 int inst_pkg_file_at(const char *path, long long off, long long pkg_size,
                      char title_id[10], int *kind);
-/* 主机是否已安装该 TITLE_ID（检查 /user/app/<id> 等目录内是否有 eboot.bin /
- * sce_sys/param.sfo 等实际文件，仅目录存在不算）。返回 1 已安装，0 未装/无效。 */
+/* 主机是否已安装该 TITLE_ID（检查 /user/app/<id> 等目录内是否有 app.json /
+ * app.pkg / eboot.bin / sce_sys/param.sfo 等实际文件，仅目录存在不算）。
+ * PS5 PKG 安装的游戏目录里是 app.json + app.pkg，不含 eboot.bin / sce_sys。 */
 int inst_title_installed(const char *title_id);
 
 /* 开始一次安装调用测试。task_id 只用于页面把状态对应回任务（0 表示无）。

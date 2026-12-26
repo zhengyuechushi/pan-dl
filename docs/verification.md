@@ -83,7 +83,8 @@
 7. **只自动安装游戏本体 / 已安装跳过（0.24.0）**：保持自动安装开启，分别下载：
    - **未安装的基本游戏本体** `.pkg/.fpkg`（或含它的压缩包）：照常自动安装（边下边装/解压安装），
      与 0.23.0 一致；
-   - **已安装的基本游戏本体**（确认主机已有 `/user/app/<TITLE_ID>/eboot.bin` 或 `sce_sys/param.*`）：
+   - **已安装的基本游戏本体**（确认主机已有 `/user/app/<TITLE_ID>/app.json`（PS5 PKG 安装）或
+     `eboot.bin` / `sce_sys/param.*`（PS4 / 文件夹安装））：
      下载照常完成、文件/解压产物保留，但任务为已完成且未触发安装器，状态提示
      `游戏已安装（<TITLE_ID>），已跳过自动安装，下载文件保留`；省空间开启时也不会删除原文件；
    - **补丁/更新包（`gp`/`dp`、PS5 `\x7FLIH`）、DLC（`ac`）、应用/其它（`gde/gda/gdc` 等）与无法识别
@@ -94,8 +95,9 @@
      类日志，且对应任务没有新的 `已对本机文件 … 发起安装`（未安装本体正常安装的除外）；
    - 验收口径：补丁/DLC/应用被装了 → 查 `boot.log` 类型判定是否为 `游戏本体`（应是 `非游戏本体`+类型），
      以及该文件头是否符合 PS4 `PARAM.SFO CATEGORY` / PS5 `\x7FFIH` / `\x7FLIH` 标准布局；已安装的本体仍被
-     安装 → 看 `/user/app/<TITLE_ID>` 下是否真有 `eboot.bin`/`sce_sys/param.*`（仅空目录不算），以及外置盘
-     路径是否为 `/mnt/ext0/app/<TITLE_ID>` / `/mnt/ext1/app/<TITLE_ID>`；正常本体没自动装 → 看是否
+     安装 → 看 `/user/app/<TITLE_ID>` 下是否真有 `app.json`（PS5 PKG 安装）/ `app.pkg` / `eboot.bin` /
+     `sce_sys/param.*`（仅空目录不算；PS5 PKG 安装的游戏没有 `eboot.bin` 和 `sce_sys`，不要只看这两个），
+     以及外置盘路径是否为 `/mnt/ext0/app/<TITLE_ID>` / `/mnt/ext1/app/<TITLE_ID>`；正常本体没自动装 → 看是否
      被误判为 `未知/其它`（解析失败按非本体跳过，文件仍保留可手动安装），并把该 pkg 的头信息发给开发者。
 
 ## 0.23.0 14.xx 固件支持验收（0.24.0 起沿用）

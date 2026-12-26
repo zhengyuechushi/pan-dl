@@ -835,6 +835,15 @@ jobs:
                  '} else if(done_skip) {' in dl and \
                  '只自动安装游戏本体' in dl, \
               'worker does not skip the installer for non-base/installed pkgs'
+          # 0.24.0: PS5 PKG 安装的游戏目录里是 app.json + app.pkg，没有 eboot.bin /
+          # sce_sys；已安装判定必须认 app.json/app.pkg，否则装好的本体重下仍会安装。
+          a0 = inst.index('inst_app_dir_ready(const char *dir)')
+          a1 = inst.index('inst_title_installed(const char *title_id)')
+          apprdy = inst[a0:a1]
+          assert '"app.json", "app.pkg"' in apprdy and \
+                 '"eboot.bin"' in apprdy and '"sce_sys/param.json"' in apprdy and \
+                 'singleDPI' in inst, \
+              'PS5 PKG-installed markers (app.json/app.pkg) are missing'
           print('ok')
           PY
 

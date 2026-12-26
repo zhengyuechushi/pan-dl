@@ -606,12 +606,19 @@ inst_pkg_file_at(const char *path, long long off, long long pkg_size,
   return rc;
 }
 
-/* 安装目录里必须真有可执行/参数文件才算已安装：只看到空目录（失败安装残留）
- * 不算，避免误跳过。 */
+/* 安装目录里必须真有安装记录/可执行文件才算已安装：只看到空目录（失败安装残留）
+ * 不算，避免误跳过。
+ * 0.24.0 修复：PS5 用 PKG 安装（sceAppInstUtilInstallByPackage / 系统安装器）的
+ * 游戏，/user/app/<TITLE_ID> 里是 app.json + app.pkg（+ app.crc），没有 eboot.bin
+ * 也没有 sce_sys/param.json；原来只认 eboot.bin / sce_sys/param.*，导致装好的 PS5
+ * 游戏永远判成未安装、重下后仍被拉起安装。singleDPI 的已安装判定同样以
+ * /user/app/<TITLE_ID>/app.json 为准。eboot.bin / sce_sys/param.* 保留给 PS4
+ * PKG、fPKG 与文件夹/TitleDir 安装（homebrew）形式。 */
 static int
 inst_app_dir_ready(const char *dir) {
   static const char *marks[] = {
-    "eboot.bin", "sce_sys/param.sfo", "sce_sys/param.json"
+    "app.json", "app.pkg", "eboot.bin", "sce_sys/param.sfo",
+    "sce_sys/param.json"
   };
   char p[512];
   struct stat st;

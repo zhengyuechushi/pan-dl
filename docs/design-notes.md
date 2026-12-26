@@ -202,7 +202,11 @@
   **只有 `INST_PKG_GAME` 才自动安装**，补丁/更新包、DLC、应用、其它与解析失败（UNKNOWN）一律跳过
   自动安装——宁可漏装（文件保留，用户可手动装）也不把补丁/DLC 装到主机或装到不兼容的本体上。
   `inst_title_installed()` 仍要求 `/user/app/<TITLE_ID>`（或 `/mnt/ext0|ext1/app/<TITLE_ID>`，先经
-  `storage_io`）里真有 `eboot.bin` / `sce_sys/param.sfo` / `sce_sys/param.json`，只有空目录不算。
+  `storage_io`）里真有 `app.json` / `app.pkg` / `eboot.bin` / `sce_sys/param.sfo` / `sce_sys/param.json`，
+  只有空目录不算。**PS5 PKG 安装的游戏目录里是 `app.json` + `app.pkg`（+ `app.crc`），没有 `eboot.bin`
+  也未必有 `sce_sys/param.*`**——0.24.0 曾只认后者，导致装好的 PS5 游戏永远判成未安装、重下仍被拉起
+  安装（`PPSA30553.pkg` 实测踩到）。`eboot.bin` / `sce_sys/param.*` 保留给 PS4 PKG/fPKG 与文件夹/TitleDir
+  安装（homebrew）。已安装记录以 `/user/app/<TITLE_ID>/app.json` 为准（与 singleDPI `is_installed` 一致）。
   任务字段：`inst_skip`（已明确跳过）+ `inst_skip_why`（原因，写进 `t->err`）、`inst_no_stream`
   （预检读不到类型，本次不发起流式安装）。**预检读不到头不能当成 skip**——那样会把正常本体包
   误跳；必须记 `inst_no_stream` 让下载照常完成，再由本地读头决定装或跳过。接入点：
