@@ -777,6 +777,21 @@ jobs:
                  'if (queueLoaded && d.id > 0)' in page and \
                  'if (!taskAlive)' in page, \
               'stale install note is not hidden after its task is cleared from the queue'
+          nopkg = dl[dl.index('if(prc == RAR_PICK_NOPKG)'):
+                     dl.index('if(prc != RAR_PICK_OK)')]
+          assert 't->archive_after = 0;' in nopkg and 'return 1;' in nopkg and \
+                 't->pause = 1' not in nopkg and 'return -2' not in nopkg, \
+              'no-pkg preview still pauses the archive instead of downloading it'
+          runn = dl[dl.index('if(rc == RAR_RUN_NOPKG)'):
+                    dl.index('if(rc != RAR_RUN_OK)')]
+          assert 't->archive_after = 0;' in runn and 'return 0;' in runn and \
+                 't->pause = 1' not in runn and 'return -2' not in runn, \
+              'builtin no-pkg still pauses the finished archive'
+          hstart = dl.index('if(!rel[0])')
+          hwin = dl[hstart:dl.index('helper 解压完成，最大 pkg', hstart)]
+          assert 't->archive_after = 0;' in hwin and 'return 0;' in hwin and \
+                 't->pause = 1' not in hwin and 'return -2' not in hwin, \
+              'helper no-pkg still pauses the finished archive'
           print('ok')
           PY
 

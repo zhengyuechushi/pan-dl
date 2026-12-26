@@ -3869,8 +3869,9 @@ split_space:
  * 原压缩包（及直装时是否删除）由「省空间」开关决定：压缩包解压后总会删除
  * 原压缩包，偏移映射直装/边下边装在省空间开启时于安装数据拉完后删除原压缩包。
  * 本函数只在下载前做轻量预检（读 ZIP 中央目录 / RAR 头块，不拉整包）：包内
- * 无 pkg 主动暂停；最大 pkg 加密/分卷/超字典上限等明确暂停；并按「剩余压缩
- * 包 + 全部解压产物 + 余量」一次性检查磁盘峰值（存储直装只算剩余压缩包）。
+ * 无 pkg 不阻断（0.23.1 起按普通文件下载，不解压不安装，原压缩包保留）；最大
+ * pkg 加密/分卷/超字典上限等明确暂停；并按「剩余压缩包 + 全部解压产物 + 余量」
+ * 一次性检查磁盘峰值（存储直装只算剩余压缩包）。
  * 返回值：1 转普通下载（正常路径，走完由 worker 调 dl_archive_after_finish 本地
  * 解压并安装，或按 arc_store_direct 偏移映射直装）；-1 可重试网络失败；
  * -2 暂停/取消；-3 永久失败（不支持/空间不足）。 */
@@ -3981,16 +3982,20 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
   }
   if(prc == RAR_PICK_NOPKG) {
     free(entries);
-    close(fd);
-    if(have == 0) {
-      unlink(part);
-    }
-    prune_empty_parents(t);
-    t->pause = 1; /* 让 worker 把任务落为 DL_PAUSED，保留用户可见提示 */
-    snprintf(t->err, sizeof(t->err), "压缩包内无pkg文件（无 .pkg/.fpkg）");
-    boot_trace("下载完成后安装（压缩包）%s：预检确认无pkg文件，任务已暂停",
+    entries = NULL;
+    /* 0.23.1：包内没有 pkg 不应阻断下载。勾选自动安装只表示“有 pkg 时解压安装”，
+     * 无 pkg 就按普通文件完整下载、不解压不安装、原压缩包保留；以前这里暂停，
+     * 点继续后重新预检又暂停，任务永远下不了。 */
+    t->archive_after = 0;
+    t->arc_needs_helper = 0;
+    t->arc_store_direct = 0;
+    t->arc_data_off = 0;
+    t->arc_pkg_rel[0] = 0;
+    t->arc_pkg_size = 0;
+    boot_trace("下载完成后安装（压缩包）%s：预检确认包内无 .pkg/.fpkg，按普通文件"
+               "下载（不解压、不自动安装，原压缩包保留）",
                t->name);
-    return -2;
+    return 1;
   }
   if(prc != RAR_PICK_OK) {
     int enc_hdr = 0;
@@ -5466,13 +5471,14 @@ dl_archive_after_finish_inner(dl_task *t) {
       }
       if(!rel[0]) {
         if(find_largest_pkg(out_dir, rel, sizeof(rel), &pkg_size) != 0) {
-          t->pause = 1;
-          snprintf(t->err, sizeof(t->err),
-                   "压缩包内无pkg文件（无 .pkg/.fpkg）");
+          /* 0.23.1：下载/解压已成功，只是包内没有 pkg；不再暂停（否则点继续
+           * 重走一遍也无法变出 pkg），任务按普通下载完成并保留解压文件。 */
+          t->archive_after = 0;
+          t->err[0] = 0;
           boot_trace("下载完成后安装（压缩包）%s：helper 解压完成但目录内未找到"
-                     " .pkg/.fpkg，任务已暂停",
+                     " .pkg/.fpkg，不自动安装（解压文件与原压缩包保留）",
                      t->name);
-          return -2;
+          return 0;
         }
       }
       boot_trace("下载完成后安装（压缩包）%s：helper 解压完成，最大 pkg %s"
@@ -5574,11 +5580,14 @@ dl_archive_after_finish_inner(dl_task *t) {
   }
   arc_extract_end(t);
   if(rc == RAR_RUN_NOPKG) {
-    t->pause = 1;
-    snprintf(t->err, sizeof(t->err), "压缩包内无pkg文件（无 .pkg/.fpkg）");
-    boot_trace("下载完成后安装（压缩包）%s：本地解压前检查确认无pkg文件，任务已暂停",
+    /* 0.23.1：同预检——没有 pkg 的压缩包按普通文件下载完成，不解压不安装，
+     * 原压缩包保留；不再暂停等用户继续后重复暂停。 */
+    t->archive_after = 0;
+    t->err[0] = 0;
+    boot_trace("下载完成后安装（压缩包）%s：内置解压检查确认包内无 .pkg/.fpkg，"
+               "不自动安装（原压缩包保留）",
                t->name);
-    return -2;
+    return 0;
   }
   if(rc != RAR_RUN_OK) {
     snprintf(t->err, sizeof(t->err), "解压压缩包失败：%.100s",

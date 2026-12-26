@@ -189,6 +189,15 @@
 - 空间不足暂停整组用 `arc_split_pause_space()`（保留 `.part`，运行中的卷置 `pause+cancel` 由 worker
   落暂停态），并给成员置 `arc_space_pause=1`；`dl_resume()` 看到该标记会把同组被空间暂停的卷一起
   带回队列（`arc_space_checked` 已清 0，重新排队后会再预检），页面按单任务「继续」即可整组恢复。
+- **不含 pkg 的压缩包不阻断下载**（`dl_archive_after_attempt()` 的 `RAR_PICK_NOPKG`、
+  `dl_archive_after_finish_inner()` 内置 `RAR_RUN_NOPKG` 与 helper 解压后 `find_largest_pkg()` 找不到
+  三处）：都清 `archive_after = 0` 按普通下载完成（不解压/不安装/保留原压缩包与分卷）。**不要改回
+  暂停**：继续后重新预检仍是同样结果，任务会卡死；CI 断言这三处没有 `pause = 1` / `return -2`。
+- **密码校验时机**：预检（`rar_pick_pkg` / `rar_split_pick_pkg` / `zip_pick_pkg`）只读头判断“是否
+  加密”，**不校验密码正确性**；没有密码时暂停要求输入，已有密码（即使错误）也会放行下载。密码在
+  解压阶段由 wfm-7zip-helper 校验：返回 `WFM_HLP_BAD_PWD` / `WFM_HLP_PWD_REQUIRED` 时清空 `pwd`、
+  置 `need_pwd + pause`，已下载的压缩包/分卷保留不动；重新提交密码后 `dl_attempt()` 命中「文件已
+  存在，跳过」直接再次走解压，不重新下载。改动这里时注意保留该行为。
 - **解压进度**（`/api/dl/list` 的 `extracting` / `ex_done` / `ex_total`）：helper 走
   `cb.progress = arc_extract_progress`，内置 `zip_extract_local()` / `rar_extract_local()` 走
   `rar_set_extract_progress()` 注册的回调（`dl_init()` 注册一次）；回调只更新内存字段并抢 `g_lock`，
