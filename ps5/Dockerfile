@@ -17,11 +17,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 
-ARG SDK_URL=https://github.com/ps5-payload-dev/sdk/releases/download/v0.43/ps5-payload-sdk.zip
-ARG SDK_SHA256=a9cc9929f21b2b2c5d5b309f3bab4997067c45281c0622cf4838b1aecba66fcb
-RUN curl -fsSL --proto =https --retry 3 "$SDK_URL" -o /tmp/sdk.zip \
-    && echo "$SDK_SHA256  /tmp/sdk.zip" | sha256sum -c - \
-    && unzip -q /tmp/sdk.zip -d /opt && rm /tmp/sdk.zip \
+# Firmware 14.00-14.42 support lives in the SDK's crt/kernel.c firmware table:
+# v0.43 stops at 13.60 and v0.50 at 14.22, so crt returns -ENOSYS at startup on
+# newer firmware. The 14.42 offsets landed in dfcd88c5 and no upstream release
+# has been cut since, so build the SDK from that pinned commit instead of a zip.
+# Only the C toolchain is needed (libcxx.sh is for C++ payloads).
+ARG SDK_COMMIT=dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
+RUN mkdir -p /tmp/sdk-src \
+    && curl -fsSL --proto =https --retry 3 \
+       "https://github.com/ps5-payload-dev/sdk/archive/${SDK_COMMIT}.tar.gz" \
+       -o /tmp/sdk-src.tar.gz \
+    && tar -xzf /tmp/sdk-src.tar.gz --strip-components=1 -C /tmp/sdk-src \
+    && grep -q 'case 0x14420000' /tmp/sdk-src/crt/kernel.c \
+    && grep -q '0x28D9EA0' /tmp/sdk-src/crt/kernel.c \
+    && make -C /tmp/sdk-src DESTDIR="$PS5_PAYLOAD_SDK" install \
+    && rm -rf /tmp/sdk-src /tmp/sdk-src.tar.gz \
     && test -x "$PS5_PAYLOAD_SDK/bin/prospero-clang"
 
 # prospero-clang -> bin/clang -> prospero-llvm -> $(llvm-config --bindir)/clang.

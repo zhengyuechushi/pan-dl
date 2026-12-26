@@ -4,20 +4,27 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.22.3**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.22.3.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
+- 当前版本：**0.23.0**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.23.0.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.22.3.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.22.3 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.23.0.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.23.0 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
 > 装过 0.11.0 的磁贴？先删掉 `/data/homebrew/QDLK85200/` 再重启，否则会有两个同名图标。
+
+**固件支持（0.23.0 起）**：构建改用 ps5-payload-sdk 提交 `dfcd88c5` 从源码编译，`crt` 的固件偏移表
+已含 14.00–14.42（旧版 v0.43 只认到 13.60，在 14.xx 上启动即返回 `-ENOSYS` 退出，所以 0.22.3 及更早
+不支持 14.xx）。14.42 目前只做了构建级适配（与 ps5-web-file-manager v1.18 同一套 SDK 偏移），
+尚未真机验证：需要该固件上可用的越狱链与 elfldr（9021 加载），解压 helper 也要换成用新 SDK 重编的
+`wfm-7zip-helper.elf`（WFM v26.06-1 及以后），否则 helper 在 14.xx 上同样起不来（Pan-DL 会回退
+内置解压）。
 
 详细的实机验收步骤（含每条失败现象怎么读）在 [docs/verification.md](docs/verification.md)。
 
@@ -233,7 +240,7 @@ pan-dl/
 bash ps5/build.sh          # 产物 Pan-DL_v<版本>.elf，无其他副产品
 ```
 
-镜像里做三件事：装 ps5-payload-sdk v0.43、交叉编译 libmicrohttpd、交叉编译 mbedTLS 2.28.8。
+镜像里做三件事：从提交 `dfcd88c5` 源码编译 ps5-payload-sdk（含 14.00–14.42 启动偏移；上游 v0.43/v0.50 均不含 14.40/14.42）、交叉编译 libmicrohttpd、交叉编译 mbedTLS 2.28.8。
 `push` 会自动触发 CI，产物在对应 run 的 artifacts 里；发版时附到 Release 上。
 
 在 Linux 上跑同一份代码（CI 就是这么测的）：
@@ -292,7 +299,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.22.3 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.23.0 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

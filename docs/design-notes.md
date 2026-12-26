@@ -147,6 +147,26 @@
   `accept`；休眠/网络切换后端口会在但不再响应请求。
 - 真机前提：PS5 设置里打开「保持网络连接」，否则主机仍会在后台切断网络。
 
+## 固件兼容（0.23.0；红线）
+
+- payload 启动先走 SDK 的 `crt/kernel.c::__kernel_init()`：它按固件号（`sce_proc_param->sdk_ps5_ver`）
+  查表填 `KERNEL_ADDRESS_*` 与内核读写字。**表里没有的固件号直接 `return -ENOSYS`，进程在 `main`
+  之前就退出**，表现是没通知、没端口、`boot.log` 没有本次 `main 进入`。
+- v0.43 的 SDK 只到 13.60，v0.50 只到 14.22；14.23/14.40/14.42 是后来提交的
+  （上游 `dfcd88c5` 含全部 14.00–14.42，14.40 与 14.42 共用一套偏移）。所以
+  `ps5/Dockerfile` 固定从该提交源码编译 SDK，不下载旧 zip；**不要退回 v0.43/v0.50 的 zip**，
+  否则 14.xx 支持立刻消失。构建时与 CI 都断言 SDK 源码含 `case 0x14420000`、ELF 含 14.42 的
+  偏移常量。
+- Pan-DL 自己不用裸内核地址：`kernel_set_ucred_*` / `kernel_dynlib_*` 都在 SDK 里，随 SDK 一起
+  拿到 14.xx 支持。`find_pid()` 的 sysctl 进程表偏移（72/447）与 `AppInstallTitleDir` 注册方式
+  和参考项目一致，14.xx 未改；若 14.xx 上图标注册失败，看 `注册条目失败 0x...`，服务本身不受影响。
+- 14.xx 的越狱链可能只把 elfldr 绑在 `127.0.0.1:9021`：从电脑 `nc <PS5-IP> 9021` 不通是链路
+  限制，不是 payload 问题，改用主机上的 Payload Manager 加载。
+- 解压 helper 是独立 ELF，同样受 SDK 固件表限制；14.xx 要配用新 SDK 编的
+  `wfm-7zip-helper.elf`（WFM v26.06-1 及以后），旧 helper 起不来时 Pan-DL 回退内置解压。
+- ShadowMountPlus 的 14.00/14.10 TestKit ShellCore 偏移只服务它自己的游戏挂载/注册；Pan-DL
+  不走 ShellCore，不引入这些偏移。
+
 ## 安全边界（明确写下来，别猜）
 
 - 服务监听 `0.0.0.0`，**没有登录校验**。设计前提是「家用局域网里的可信设备」。
