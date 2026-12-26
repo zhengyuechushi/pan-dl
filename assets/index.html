@@ -72,8 +72,9 @@
   }
   .inst-mode-opt:hover { background: #1f2630; }
   .inst-mode-opt input[type=checkbox] { width: 24px; height: 24px; min-width: 24px; }
-  /* 0.22.0：安装方式卡片底部黄色小字——压缩包解压依赖 wfm-7zip-helper.elf */
-  .helper-note { margin: 8px 0 0; padding: 0 10px; font-size: 12px; line-height: 1.55; color: #fbbf24; }
+  /* 0.24.0：安装方式卡片底部黄色提示（两行）：压缩包解压依赖 wfm-7zip-helper.elf；
+   * 只安装游戏本体 pkg，更新补丁、DLC 建议手动安装。 */
+  .helper-note { margin: 8px 0 0; padding: 0 10px; font-size: 12px; line-height: 1.7; color: #fbbf24; }
   @media (pointer: coarse), (max-width: 640px) {
     .inst-mode-opt input[type=checkbox] { width: 32px; height: 32px; min-width: 32px; }
   }
@@ -212,9 +213,7 @@
       <div class="card">
         <h2>运行状态</h2>
         <div class="row"><span class="k">进程名（进程列表显示）</span><span class="v" id="name">—</span></div>
-        <div class="row"><span class="k">PID / 父进程</span><span class="v" id="pid">—</span></div>
-        <div class="row"><span class="k">端口</span><span class="v" id="port">—</span></div>
-        <div class="row"><span class="k">地址</span><span class="v" id="host">—</span></div>
+        <div class="row"><span class="k">地址端口</span><span class="v" id="host">—</span></div>
         <div class="row"><span class="k">已运行</span><span class="v" id="uptime">—</span></div>
       </div>
 
@@ -240,7 +239,7 @@
           </label>
           <p class="note opt-note" id="trimState">正在读取设置…</p>
         </div>
-        <p class="note helper-note" id="helperNote">压缩包解压依赖wfm-7zip-helper.elf！</p>
+        <p class="note helper-note" id="helperNote">1、压缩包解压依赖wfm-7zip-helper.elf<br>2、只安装游戏本体pkg，更新补丁、dlc建议手动安装</p>
       </div>
 
       <!-- 0.19.0 待机休眠模式（0.22.3 起自动/永不休眠允许系统自动待机到 500 后保持）：
@@ -664,8 +663,6 @@
     } else {
       el('stale').style.display = 'none';
     }
-    text('pid', (d.pid || '—') + ' / ' + (d.ppid || '—'));
-    text('port', d.port || '—');
     text('host', d.host || '—');
     text('uptime', fmtUptime(d.uptime_ms));
 

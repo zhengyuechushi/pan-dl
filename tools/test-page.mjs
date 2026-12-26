@@ -1194,12 +1194,17 @@ pollInstallSettings();
         cardHtml.indexOf('id="streamOpt"') < cardHtml.indexOf('id="instAfterOpt"') &&
         cardHtml.indexOf('id="instAfterOn"') < rowEnd &&
         rowEnd < cardHtml.indexOf('id="instModeState"'));
-  /* 0.22.0：卡片底部一行黄色小字——压缩包解压依赖 wfm-7zip-helper.elf */
-  check('安装方式卡片底部黄色小字提示压缩包解压依赖 wfm-7zip-helper.elf',
+  /* 0.24.0：卡片底部两行黄色提示——helper 依赖 + 只自动安装游戏本体、补丁/DLC 手动装 */
+  check('安装方式卡片底部黄色提示为两行（helper 依赖 / 只安装游戏本体）',
         cardHtml.indexOf('id="helperNote"') > cardHtml.indexOf('id="trimState"') &&
-        /id="helperNote">压缩包解压依赖wfm-7zip-helper\.elf！</.test(cardHtml) &&
+        /id="helperNote">1、压缩包解压依赖wfm-7zip-helper\.elf<br>2、只安装游戏本体pkg，更新补丁、dlc建议手动安装</.test(cardHtml) &&
         /\.helper-note\s*\{[^}]*color:\s*#fbbf24/.test(htmlSrc),
-        cardHtml.slice(cardHtml.indexOf('helperNote') - 24, cardHtml.indexOf('helperNote') + 50));
+        cardHtml.slice(cardHtml.indexOf('helperNote') - 24, cardHtml.indexOf('helperNote') + 120));
+  /* 运行状态：去掉 PID/父进程与端口两行，地址改名地址端口 */
+  check('运行状态不显示 PID/父进程与端口，标签为地址端口',
+        htmlSrc.indexOf('id="pid"') < 0 && htmlSrc.indexOf('id="port"') < 0 &&
+        htmlSrc.indexOf('PID / 父进程') < 0 &&
+        /<span class="k">地址端口<\/span><span class="v" id="host">/.test(htmlSrc));
   /* 省空间整行放在一个可隐藏的容器里（0.22.0） */
   check('省空间开关带可隐藏容器且默认 display:none',
         /id="trimItem"[^>]*style="display:none"/.test(cardHtml) &&

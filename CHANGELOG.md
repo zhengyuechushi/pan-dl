@@ -1205,4 +1205,5 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   重下后解压出的 `PPSA30553.pkg`（本体，类型判定正确）仍被拉起安装。现在把 `app.json` / `app.pkg`
   也作为已安装标记（与 singleDPI `is_installed` 的 `/user/app/<TITLE_ID>/app.json` 一致），
   `eboot.bin` / `sce_sys/param.*` 继续覆盖 PS4 PKG/fPKG 与文件夹/TitleDir 安装。CI 补断言。
+- **页面文案调整**：安装方式卡片底部黄色提示改为两行——「1、压缩包解压依赖wfm-7zip-helper.elf」「2、只安装游戏本体pkg，更新补丁、dlc建议手动安装」；运行状态去掉「PID / 父进程」「端口」两行，原「地址」行改名为「地址端口」。
 - 版本号升至 **0.24.0**（原计划 0.23.1，因新增功能与行为变化升为次要版本；Makefile / `assets/index.html` `PAGE_V` / README / 本文件）；本次按约定只提交本地，未推送 GitHub，等下次发版一起上传。
