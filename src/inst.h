@@ -19,20 +19,39 @@
 /* 文件名是否是 Sony 安装包（.pkg 或 .fpkg，不区分大小写）。 */
 int inst_pkg_name(const char *name);
 
-/* 0.23.1：解析 pkg 头部取 9 位 TITLE_ID 与是否基本游戏（非补丁/DLC/主题等）。
- * 同时兼容 PS4 pkg（\x7FCNT 头）、PS5 普通/尚未 finalize 的 \x7FCNT 容器，以及
- * PS5 finalized 镜像（\x7FFIH 头 → 0x58 小端 u64 指向内嵌 \x7FCNT 容器）。
- * rd(ctx, off, buf, len) 按 pkg 起始坐标随机读取（本地 pkg 传 off=0；压缩包内
- * 嵌的 pkg 由调用方在 ctx 里加压缩包内偏移）。成功返回 0 并填 title_id（9 位
- * 大写字母数字 + NUL）、is_base（1=基本游戏，0=补丁/DLC/非游戏/无法确定）；
- * 不是 pkg、头不完整或 TITLE_ID 不合法返回 -1（调用方应保守地不跳过安装）。 */
+/* 0.23.1：pkg 类型（与 ps5upload pkg_info_kind 同一套分类）。只有 INST_PKG_GAME
+ * 是基本游戏本体；PATCH 含补丁/更新包（gp/dp 与 PS5 LIH 增量补丁），DLC 为 ac，
+ * APP 为 gde/gda/gdc 等，OTHER 为未知 CATEGORY，UNKNOWN 表示没解析出来。 */
+#define INST_PKG_UNKNOWN 0
+#define INST_PKG_GAME 1
+#define INST_PKG_PATCH 2
+#define INST_PKG_DLC 3
+#define INST_PKG_APP 4
+#define INST_PKG_OTHER 5
+const char *inst_pkg_kind_label(int kind);
+
+/* 0.23.1：解析 pkg 判定类型并取 9 位 TITLE_ID。判定方式照 ps5upload
+ * payload/src/pkg_info.c 的 pkg_info_read / pkg_info_kind：
+ *   - \x7FCNT 容器（PS4 pkg、PS5 普通包）：读条目表（头 0x10 条目数、0x18 偏移，
+ *     每项 0x20 字节）找 0x1000 PARAM.SFO，按 CATEGORY 分类（gd=本体、gp/dp=
+ *     补丁、ac=DLC、gde/gda/gdc=应用、其它=other）；
+ *   - \x7FFIH（PS5 finalized 镜像，0x58 小端 u64 指向内嵌 \x7FCNT）：PARAM.SFO
+ *     没写 CATEGORY 时看头部 content_flags(0x78) 的 0x00100000|0x40000000 →
+ *     补丁，content_type(0x74) 0x21/0x1B/0x1C → DLC，其余 → 本体；
+ *   - \x7FLIH（PS5 增量补丁，0x30 小端 u64 指向 \x7FCNT）：一律补丁。
+ * TITLE_ID 优先 PARAM.SFO 的 TITLE_ID，没有则取 content_id（0x40 起 36 字节）
+ * 第一个 '-' 之后到 '_' 前的 9 位。
+ * rd(ctx, off, buf, len) 按 pkg 坐标随机读取（本地 pkg 传 off=0；压缩包内嵌
+ * pkg 由调用方在 ctx 里加压缩包内偏移）；pkg_size 为 pkg 字节数（越界检查）。
+ * 成功返回 0 并填 title_id（9 位大写 + NUL，解析不到为空串）、kind（INST_PKG_*）；
+ * 不是 pkg、头不完整或读取失败返回 -1，kind 记 INST_PKG_UNKNOWN。 */
 typedef int (*inst_pkg_read_fn)(void *ctx, long long off, unsigned char *buf,
                                 size_t len);
-int inst_pkg_title_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
-                        char title_id[10], int *is_base);
-/* 从本地文件 path 的 off 偏移处（pkg 起始）解析，字段含义同上。 */
-int inst_pkg_title_file_at(const char *path, long long off, char title_id[10],
-                           int *is_base);
+int inst_pkg_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
+                  long long pkg_size, char title_id[10], int *kind);
+/* 从本地文件 path 的 off 偏移处（pkg 起始）解析；pkg_size<=0 表示到文件末尾。 */
+int inst_pkg_file_at(const char *path, long long off, long long pkg_size,
+                     char title_id[10], int *kind);
 /* 主机是否已安装该 TITLE_ID（检查 /user/app/<id> 等目录内是否有 eboot.bin /
  * sce_sys/param.sfo 等实际文件，仅目录存在不算）。返回 1 已安装，0 未装/无效。 */
 int inst_title_installed(const char *title_id);

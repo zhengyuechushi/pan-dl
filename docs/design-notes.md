@@ -193,18 +193,28 @@
   `dl_archive_after_finish_inner()` 内置 `RAR_RUN_NOPKG` 与 helper 解压后 `find_largest_pkg()` 找不到
   三处）：都清 `archive_after = 0` 按普通下载完成（不解压/不安装/保留原压缩包与分卷）。**不要改回
   暂停**：继续后重新预检仍是同样结果，任务会卡死；CI 断言这三处没有 `pause = 1` / `return -2`。
-- **已安装的基本游戏跳过自动安装**（0.23.1）：`inst_pkg_title_scan()` 解析 pkg 头 TITLE_ID
-  （PS4/PS5 `\x7FCNT` 大端 content_id@0x40 / type@0x74 / flags@0x78；PS5 finalized `\x7FFIH` 小端
-  0x58 u64 → 内嵌 CNT），**只有确定是基本游戏**（type 为 GD 且 flags 不含 `0x46300000` 的补丁/
-  DLC/非游戏位）才允许跳过；补丁、DLC、主题、解析失败或类型未知一律照常安装（保守）。已安装判定
-  `inst_title_installed()` 必须看到 `/user/app/<TITLE_ID>`（或 `/mnt/ext0|ext1/app/<TITLE_ID>`，先经
+- **只自动安装游戏本体**（0.23.1）：类型判定照 ps5upload `payload/src/pkg_info.c` 的
+  `pkg_info_read` / `pkg_info_kind`——`inst_pkg_scan()` 解析 `\x7FCNT` 条目表（头 0x10 条目数、
+  0x18 偏移，每项 0x20）→ 0x1000 `PARAM.SFO` 的 `CATEGORY`（gd=本体、gp/dp=补丁、ac=DLC、
+  gde/gda/gdc=应用、其余=其它）；`\x7FFIH`（PS5 finalized，0x58 小端 u64 → 内嵌 CNT）在 SFO 没写
+  CATEGORY 时看 content_flags(0x78) `0x00100000|0x40000000` → 补丁、content_type(0x74)
+  `0x21/0x1B/0x1C` → DLC、其余 → 本体；`\x7FLIH`（PS5 增量补丁，0x30 小端 u64 → CNT）固定补丁。
+  **只有 `INST_PKG_GAME` 才自动安装**，补丁/更新包、DLC、应用、其它与解析失败（UNKNOWN）一律跳过
+  自动安装——宁可漏装（文件保留，用户可手动装）也不把补丁/DLC 装到主机或装到不兼容的本体上。
+  `inst_title_installed()` 仍要求 `/user/app/<TITLE_ID>`（或 `/mnt/ext0|ext1/app/<TITLE_ID>`，先经
   `storage_io`）里真有 `eboot.bin` / `sce_sys/param.sfo` / `sce_sys/param.json`，只有空目录不算。
-  四处都要接入：`dl_attempt()` 大 pkg 流式安装前（`inst_skip` 同时压住 `use_trim` 与
-  `dl_run_segmented` 的流式分支）、`dl_archive_after_attempt()` 单卷存储模式包预检（`store_direct &&
-  can_range` 时 Range 预读内嵌 pkg 头，命中就把 `store_direct`/`store_stream` 全清并按普通文件下载）、
-  `dl_store_direct_install()`（本地按 `arc_data_off` 读内嵌头）、`archive_finish_commit()`（解压出的最大
-  pkg 本地读头）以及 worker 对普通 `.pkg/.fpkg` 的本地复核。**跳过时绝不能删原压缩包/解压产物**：清
-  `archive_after` / `fallback_pkg` / `notkept`，按 `DL_DONE` 完成并在状态里写明「跳过自动安装」。
+  任务字段：`inst_skip`（已明确跳过）+ `inst_skip_why`（原因，写进 `t->err`）、`inst_no_stream`
+  （预检读不到类型，本次不发起流式安装）。**预检读不到头不能当成 skip**——那样会把正常本体包
+  误跳；必须记 `inst_no_stream` 让下载照常完成，再由本地读头决定装或跳过。接入点：
+  `dl_attempt()` 大 pkg 边下边装前（`inst_skip`/`inst_no_stream` 同时压住 `use_trim` 与
+  `dl_segmented()` 流式分支）、`dl_archive_after_attempt()` 单卷存储模式包预检（跳过则清
+  `store_direct`/`store_stream` 按普通文件下载；读不到则完整下载后交给 `dl_store_direct_install()`）、
+  `dl_store_direct_install()`（本地按 `arc_data_off`/`arc_pkg_size` 读内嵌 pkg）、
+  `archive_finish_commit()`（解压出的最大 pkg 本地判定）以及 worker 对普通 `.pkg/.fpkg` 的本地复核
+  （`!inst_stream_owned(t->id)` 守卫：已由本次流式安装接手的不要复查，否则 PS5 装完会把“已安装”
+  误报成跳过）。**跳过时绝不能删原压缩包/解压产物**：清 `archive_after` / `fallback_pkg` / `notkept`，
+  按 `DL_DONE` 完成并在状态里写「<原因>，已跳过自动安装，下载文件保留」。CI 断言把守类型字段、三种头、
+  门禁与提示文案。
 - **密码校验时机**：预检（`rar_pick_pkg` / `rar_split_pick_pkg` / `zip_pick_pkg`）只读头判断“是否
   加密”，**不校验密码正确性**；没有密码时暂停要求输入，已有密码（即使错误）也会放行下载。密码在
   解压阶段由 wfm-7zip-helper 校验：返回 `WFM_HLP_BAD_PWD` / `WFM_HLP_PWD_REQUIRED` 时清空 `pwd`、

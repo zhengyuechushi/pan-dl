@@ -792,31 +792,49 @@ jobs:
           assert 't->archive_after = 0;' in hwin and 'return 0;' in hwin and \
                  't->pause = 1' not in hwin and 'return -2' not in hwin, \
               'helper no-pkg still pauses the finished archive'
-          # 0.23.1: 已安装的基本游戏跳过自动安装——pkg 头解析（PS4/PS5 \x7FCNT、
-          # PS5 finalized \x7FFIH -> 内嵌 CNT）、补丁/DLC 不跳过、安装目录检查，
-          # 以及流式/存储直装/压缩包解压/普通 pkg 四处自动安装入口都接入。
-          assert 'inst_pkg_title_scan(inst_pkg_read_fn rd' in inst and \
-                 'inst_pkg_title_file_at(const char *path' in inst and \
-                 '"\\x7F" "CNT"' in inst and '"\\x7F" "FIH"' in inst and \
-                 '0x46300000u' in inst and 'ctype == 0x20u' in inst and \
+          # 0.23.1: 自动安装门禁——按 ps5upload pkg_info_kind 判定 pkg 类型
+          # （PS4/PS5 \x7FCNT 条目表 0x1000 PARAM.SFO CATEGORY；PS5 \x7FFIH 头
+          # type/flags；PS5 \x7FLIH 增量补丁），只自动安装游戏本体 INST_PKG_GAME，
+          # 补丁/更新包、DLC、应用、其它与无法识别一律跳过自动安装。
+          inth = io.open('src/inst.h', encoding='utf-8').read()
+          assert '#define INST_PKG_UNKNOWN 0' in inth and \
+                 '#define INST_PKG_GAME 1' in inth and \
+                 '#define INST_PKG_PATCH 2' in inth and \
+                 '#define INST_PKG_DLC 3' in inth, \
+              'pkg kind enum is missing'
+          assert 'inst_pkg_scan(inst_pkg_read_fn rd' in inst and \
+                 'inst_pkg_file_at(const char *path' in inst and \
+                 'INST_PKG_MAGIC_CNT 0x7F434E54u' in inst and \
+                 'INST_PKG_MAGIC_FIH 0x7F464948u' in inst and \
+                 'INST_PKG_MAGIC_LIH 0x7F4C4948u' in inst and \
+                 'INST_ENTRY_PARAM_SFO 0x1000u' in inst and \
+                 '"CATEGORY"' in inst and '"TITLE_ID"' in inst and \
+                 '0x00100000u' in inst and '0x40000000u' in inst and \
+                 'type == 0x21u || type == 0x1Bu || type == 0x1Cu' in inst and \
+                 'lih = 1;' in inst and \
                  'inst_title_installed(const char *title_id)' in inst, \
-              'installed-title pkg header parsing is missing'
-          assert 'int inst_skip;' in dl and 'inst_skip_title[10]' in dl and \
-                 'dl_pkg_installed_remote' in dl and \
-                 'dl_pkg_installed_local' in dl, \
-              'already-installed skip helpers are missing'
-          assert '!t->inst_skip &&\n            (pool.map_pkg > 0' in dl and \
-                 '!had_part && !t->inst_skip' in dl, \
-              'streaming install is not gated by the installed-title skip'
-          assert 'if(store_direct && can_range) {' in dl and \
-                 'info.data_off, title, why' in dl, \
-              'store-mode archives do not check the installed title before streaming'
-          assert 'if(dl_pkg_installed_local(io, t->arc_data_off' in dl and \
-                 'if(dl_pkg_installed_local(full, 0, title, why' in dl, \
-              'store-direct/archive extraction skip checks are missing'
-          assert '} else if(done_skip) {' in dl and \
-                 '游戏已安装（%s），已跳过自动安装，下载文件保留' in dl, \
-              'worker does not skip the installer for an installed base game'
+              'ps5upload-style pkg kind parsing is missing'
+          assert 'int inst_skip;' in dl and 'int inst_no_stream;' in dl and \
+                 'inst_skip_why[48]' in dl and \
+                 'dl_pkg_decide_remote' in dl and 'dl_pkg_skip_local' in dl and \
+                 'inst_pkg_title' not in dl and 'inst_skip_title' not in dl, \
+              'base-game-only auto-install gate fields/helpers are missing'
+          assert 'if(dec == DL_PKG_DECIDE_SKIP) {' in dl and \
+                 'info.data_off, info.pkg_size' in dl and \
+                 't->inst_no_stream = 1;' in dl and \
+                 '!t->inst_skip && !t->inst_no_stream &&\n            (pool.map_pkg > 0' in dl and \
+                 '!had_part && !t->inst_skip && !t->inst_no_stream' in dl, \
+              'streaming/store-preview paths are not gated by pkg kind'
+          assert 'if(!owned && t->inst_no_stream) {' in dl and \
+                 'if(dl_pkg_skip_local(io, t->arc_data_off, t->arc_pkg_size, why' in dl and \
+                 'if(dl_pkg_skip_local(full, 0, 0, why, sizeof(why)))' in dl and \
+                 'inst_pkg_name(t->name) && !inst_stream_owned(t->id)) {' in dl, \
+              'local pkg-kind skip checks are missing'
+          assert 'kind != INST_PKG_GAME' in dl and \
+                 '%s，已跳过自动安装，下载文件保留' in dl and \
+                 '} else if(done_skip) {' in dl and \
+                 '只自动安装游戏本体' in dl, \
+              'worker does not skip the installer for non-base/installed pkgs'
           print('ok')
           PY
 

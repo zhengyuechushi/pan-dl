@@ -193,16 +193,37 @@ inst_pkg_name(const char *name) {
   return 0;
 }
 
-/* --------------------------------------------- 0.23.1 已安装检测：pkg 头解析
+/* ------------------------------------- 0.23.1 pkg 类型与 TITLE_ID 解析（ps5upload 同款）
  *
- * PS4 pkg 与 PS5 普通容器都以大端 \x7FCNT 开头（头前 0x100 字节已含 content_id
- * @0x40、content_type @0x74、content_flags @0x78）；PS5 finalized 镜像以
- * \x7FFIH 开头（小端），0x58 处 u64 指向内嵌的 \x7FCNT 容器。content_id 为
- * 36 字节字符串 "<6位发行商>-<9位TITLE_ID>_<2位版本>-<16位标签>"，TITLE_ID
- * 从 content_id 第 7 字节起共 9 位。
- *
- * 只有确定是基本游戏（content_type 为 GD 且 content_flags 不含补丁/DLC/
- * 非游戏位）才允许跳过安装；补丁、DLC、主题、类型未知一律不跳过（保守）。 */
+ * 判定方式照 ps5upload payload/src/pkg_info.c 的 pkg_info_read / pkg_info_kind：
+ *   - \x7FCNT 容器（PS4 pkg、PS5 普通包）：读条目表找 0x1000 PARAM.SFO，
+ *     CATEGORY 即类型（gd=本体、gp/dp=补丁、ac=DLC、gde/gda/gdc=应用…）；
+ *   - \x7FFIH 包（PS5 finalized 镜像，0x58 处小端 u64 指向内嵌 \x7FCNT）：
+ *     param.json 没有 CATEGORY，改用头部 content_type(0x74)/content_flags(0x78)：
+ *     flags 置 0x00100000 或 0x40000000 → 补丁，type 为 0x21/0x1B/0x1C → DLC，
+ *     其余 → 本体；
+ *   - \x7FLIH 包（PS5 增量补丁，0x30 处小端 u64 指向 \x7FCNT）：一律补丁。
+ * TITLE_ID 优先取 PARAM.SFO 的 TITLE_ID，否则取 content_id（0x40 起 36 字节）
+ * 第一个 '-' 之后到 '_' 前的 9 位。所有偏移都对照 pkg 大小做边界检查。 */
+#define INST_PKG_HEAD_LEN 0xA0
+#define INST_PKG_MAX_ENTRIES 1024u
+#define INST_PKG_MAX_META (256u * 1024u)
+#define INST_ENTRY_PARAM_SFO 0x1000u
+#define INST_PKG_MAGIC_CNT 0x7F434E54u
+#define INST_PKG_MAGIC_FIH 0x7F464948u
+#define INST_PKG_MAGIC_LIH 0x7F4C4948u
+
+static unsigned short
+le16_at(const unsigned char *p) {
+  return (unsigned short)((unsigned int)p[0] | ((unsigned int)p[1] << 8));
+}
+
+static unsigned int
+le32_at(const unsigned char *p) {
+  return (unsigned int)p[0] | ((unsigned int)p[1] << 8) |
+         ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
+}
+
 static unsigned int
 be32_at(const unsigned char *p) {
   return ((unsigned int)p[0] << 24) | ((unsigned int)p[1] << 16) |
@@ -211,24 +232,8 @@ be32_at(const unsigned char *p) {
 
 static unsigned long long
 le64_at(const unsigned char *p) {
-  unsigned long long v = 0;
-  int i;
-
-  for(i = 7; i >= 0; i--) {
-    v = (v << 8) | (unsigned long long)p[i];
-  }
-  return v;
-}
-
-static unsigned long long
-be64_at(const unsigned char *p) {
-  unsigned long long v = 0;
-  int i;
-
-  for(i = 0; i < 8; i++) {
-    v = (v << 8) | (unsigned long long)p[i];
-  }
-  return v;
+  return (unsigned long long)le32_at(p) |
+         ((unsigned long long)le32_at(p + 4) << 32);
 }
 
 static int
@@ -251,96 +256,295 @@ inst_title_id_valid(const char *s) {
   return nonzero;
 }
 
-#define INST_CF_PATCH_DLC_NONGAME 0x46300000u
-
 static int
-inst_pkg_parse_cnt(const unsigned char *h, size_t len, char title_id[10],
-                   int *is_base) {
-  char tid[10];
-  unsigned int ctype;
-  unsigned int flags;
-  int i;
-  int base = 0;
+inst_in_range(long long off, long long len, long long size) {
+  return off >= 0 && len >= 0 && size >= 0 && off <= size &&
+         len <= size - off;
+}
 
-  if(!h || len < 0x7Cu) {
-    return -1;
+static void
+inst_copy_text(char *out, size_t cap, const unsigned char *s, size_t len) {
+  size_t n = 0;
+
+  if(!cap) {
+    return;
   }
+  while(n < len && s[n]) {
+    n++;
+  }
+  while(n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' ||
+              s[n - 1] == '\n')) {
+    n--;
+  }
+  if(n >= cap) {
+    n = cap - 1;
+  }
+  memcpy(out, s, n);
+  out[n] = 0;
+}
+
+static void
+inst_title_norm(char tid[10]) {
+  int i;
+
   for(i = 0; i < 9; i++) {
-    unsigned char c = h[0x40 + 7 + i];
+    unsigned char c = (unsigned char)tid[i];
 
     if(c >= 'a' && c <= 'z') {
-      c = (unsigned char)(c - 'a' + 'A');
+      tid[i] = (char)(c - 'a' + 'A');
     }
-    tid[i] = (char)c;
   }
-  tid[9] = 0;
-  if(!inst_title_id_valid(tid)) {
-    return -1;
+}
+
+const char *
+inst_pkg_kind_label(int kind) {
+  switch(kind) {
+  case INST_PKG_GAME: return "游戏本体";
+  case INST_PKG_PATCH: return "补丁包";
+  case INST_PKG_DLC: return "DLC";
+  case INST_PKG_APP: return "应用";
+  case INST_PKG_OTHER: return "其它";
+  default: return "未知";
   }
-  ctype = be32_at(h + 0x74);
-  flags = be32_at(h + 0x78);
-  /* PS4: GD=0x1A（部分工具/旧包记 0x01）；PS5: GD=0x20。补丁/DLC/非游戏
-   * 位（FIRST_PATCH 0x00100000、PATCHGO 0x00200000、GD_AC 0x02000000、
-   * NON_GAME 0x04000000、SUBSEQUENT/DELTA/CUMULATIVE 0x40000000）任一置位
-   * 都不算基本游戏。 */
-  if(!(flags & INST_CF_PATCH_DLC_NONGAME) &&
-     (ctype == 0x20u || ctype == 0x1Au || ctype == 0x01u)) {
-    base = 1;
+}
+
+/* PARAM.SFO（\0PSF）：取 CATEGORY 与 TITLE_ID。头 20 字节（keys 表偏移 @8、
+ * data 表偏移 @12、条目数 @16），条目每项 16 字节：key 偏移 le16 @0、格式
+ * le16 @2、长度 le32 @4、数据偏移 le32 @12。只认字符串格式 0x0004 / 0x0204。 */
+static void
+inst_parse_sfo(const unsigned char *b, size_t n, char cat[8], char tid[10]) {
+  unsigned int keys, data, count, i;
+
+  if(n < 20 || memcmp(b, "\0PSF", 4) != 0) {
+    return;
   }
-  if(title_id) {
-    memcpy(title_id, tid, 10);
+  keys = le32_at(b + 8);
+  data = le32_at(b + 12);
+  count = le32_at(b + 16);
+  if((size_t)keys > n || (size_t)data > n || count > 256) {
+    return;
   }
-  if(is_base) {
-    *is_base = base;
+  for(i = 0; i < count; i++) {
+    size_t e = 20 + (size_t)i * 16;
+    unsigned short fmt, koff;
+    unsigned int len, doff;
+    size_t kabs, klen, dabs;
+    const char *key;
+
+    if(e + 16 > n) {
+      break;
+    }
+    koff = le16_at(b + e);
+    fmt = le16_at(b + e + 2);
+    len = le32_at(b + e + 4);
+    doff = le32_at(b + e + 12);
+    kabs = (size_t)keys + koff;
+    dabs = (size_t)data + doff;
+    if(kabs >= n ||
+       !inst_in_range((long long)dabs, (long long)len, (long long)n)) {
+      continue;
+    }
+    key = (const char *)b + kabs;
+    klen = strnlen(key, n - kabs);
+    if(klen == n - kabs) {
+      continue;
+    }
+    if(fmt != 0x0004 && fmt != 0x0204) {
+      continue;
+    }
+    if(strcmp(key, "CATEGORY") == 0 && !cat[0]) {
+      inst_copy_text(cat, 8, b + dabs, len);
+    } else if(strcmp(key, "TITLE_ID") == 0 && !tid[0]) {
+      inst_copy_text(tid, 10, b + dabs, len);
+    }
   }
-  return 0;
+}
+
+/* ps5upload pkg_info_kind：gp/dp→补丁、ac→DLC、gd→本体、gd*→应用、其余 other。 */
+static int
+inst_cat_kind(const char *cat) {
+  char c[8];
+  size_t i;
+
+  for(i = 0; i + 1 < sizeof(c) && cat[i]; i++) {
+    char ch = cat[i];
+
+    c[i] = (ch >= 'A' && ch <= 'Z') ? (char)(ch - 'A' + 'a') : ch;
+  }
+  c[i] = 0;
+  if(strcmp(c, "gp") == 0 || strcmp(c, "dp") == 0) {
+    return INST_PKG_PATCH;
+  }
+  if(strcmp(c, "ac") == 0) {
+    return INST_PKG_DLC;
+  }
+  if(strcmp(c, "gd") == 0) {
+    return INST_PKG_GAME;
+  }
+  if(c[0] == 'g' && c[1] == 'd') {
+    return INST_PKG_APP;
+  }
+  return INST_PKG_OTHER;
 }
 
 int
-inst_pkg_title_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
-                    char title_id[10], int *is_base) {
-  unsigned char hdr[0x100];
-  unsigned char chdr[0x100];
-  unsigned long long cand[2];
-  int i;
+inst_pkg_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
+              long long pkg_size, char title_id[10], int *kind) {
+  unsigned char outer[INST_PKG_HEAD_LEN];
+  unsigned char head[INST_PKG_HEAD_LEN];
+  unsigned char *table = NULL;
+  unsigned char *meta = NULL;
+  long long base = 0;
+  unsigned int magic, count, table_off;
+  unsigned int sfo_off = 0, sfo_len = 0;
+  size_t hint;
+  int have_sfo = 0;
+  int fih = 0, lih = 0;
+  int out_kind = INST_PKG_UNKNOWN;
+  char cat[8];
+  char tid[10];
+  char cid[40];
 
   if(title_id) {
     title_id[0] = 0;
   }
-  if(is_base) {
-    *is_base = 0;
+  if(kind) {
+    *kind = INST_PKG_UNKNOWN;
   }
-  if(!rd || start_off < 0) {
+  if(!rd || start_off < 0 || pkg_size < 0x60) {
     return -1;
   }
-  /* 头 0x100 字节足够覆盖 \x7FCNT 的 content_id / content_type /
-   * content_flags，也足够读到 \x7FFIH 的 0x58 偏移字段。 */
-  if(rd(ctx, start_off, hdr, sizeof(hdr)) != 0) {
-    return -1;
-  }
-  if(memcmp(hdr, "\x7F" "CNT", 4) == 0) {
-    return inst_pkg_parse_cnt(hdr, sizeof(hdr), title_id, is_base);
-  }
-  if(memcmp(hdr, "\x7F" "FIH", 4) != 0) {
-    return -1;
-  }
-  /* finalized 镜像头按小端读；顺手兼容一次大端，防止个别工具写反。 */
-  cand[0] = le64_at(hdr + 0x58);
-  cand[1] = be64_at(hdr + 0x58);
-  for(i = 0; i < 2; i++) {
-    unsigned long long off = cand[i];
+  memset(outer, 0, sizeof(outer));
+  memset(head, 0, sizeof(head));
+  memset(cat, 0, sizeof(cat));
+  memset(tid, 0, sizeof(tid));
+  memset(cid, 0, sizeof(cid));
 
-    if(off == 0 || off > (1ULL << 50)) {
-      continue;
+  hint = pkg_size < INST_PKG_HEAD_LEN ? (size_t)pkg_size : INST_PKG_HEAD_LEN;
+  if(rd(ctx, start_off, outer, hint) != 0) {
+    return -1;
+  }
+  magic = be32_at(outer);
+  if(magic == INST_PKG_MAGIC_FIH) {
+    unsigned long long b;
+
+    if(le16_at(outer + 6) != 3) {
+      return -1;
     }
-    if(rd(ctx, start_off + (long long)off, chdr, sizeof(chdr)) != 0) {
-      continue;
+    b = le64_at(outer + 0x58);
+    if(b > (unsigned long long)0x7fffffffffffffffLL ||
+       !inst_in_range((long long)b, INST_PKG_HEAD_LEN, pkg_size)) {
+      return -1;
     }
-    if(memcmp(chdr, "\x7F" "CNT", 4) == 0) {
-      return inst_pkg_parse_cnt(chdr, sizeof(chdr), title_id, is_base);
+    base = (long long)b;
+    fih = 1;
+    if(rd(ctx, start_off + base, head, INST_PKG_HEAD_LEN) != 0) {
+      return -1;
+    }
+  } else if(magic == INST_PKG_MAGIC_LIH) {
+    unsigned long long b = le64_at(outer + 0x30);
+
+    if(b > (unsigned long long)0x7fffffffffffffffLL ||
+       !inst_in_range((long long)b, INST_PKG_HEAD_LEN, pkg_size)) {
+      return -1;
+    }
+    base = (long long)b;
+    lih = 1;
+    if(rd(ctx, start_off + base, head, INST_PKG_HEAD_LEN) != 0) {
+      return -1;
+    }
+  } else if(magic == INST_PKG_MAGIC_CNT) {
+    if(pkg_size < INST_PKG_HEAD_LEN) {
+      return -1;
+    }
+    memcpy(head, outer, INST_PKG_HEAD_LEN);
+  } else {
+    return -1;
+  }
+  if(be32_at(head) != INST_PKG_MAGIC_CNT) {
+    return -1;
+  }
+  inst_copy_text(cid, sizeof(cid), head + 0x40, 36);
+  count = be32_at(head + 0x10);
+  table_off = be32_at(head + 0x18);
+  if(count > 0 && count <= INST_PKG_MAX_ENTRIES &&
+     inst_in_range(base + (long long)table_off, (long long)count * 0x20,
+                   pkg_size)) {
+    table = (unsigned char *)malloc((size_t)count * 0x20);
+    if(table &&
+       rd(ctx, start_off + base + (long long)table_off, table,
+          (size_t)count * 0x20) == 0) {
+      unsigned int i;
+
+      for(i = 0; i < count; i++) {
+        const unsigned char *e = table + (size_t)i * 0x20;
+
+        if(be32_at(e) == INST_ENTRY_PARAM_SFO && !have_sfo) {
+          sfo_off = be32_at(e + 0x10);
+          sfo_len = be32_at(e + 0x14);
+          have_sfo = 1;
+        }
+      }
+    }
+    free(table);
+  }
+  /* 只读 PARAM.SFO（PS4 的 CATEGORY 写在里头）；PS5 的 param.json 没有
+   * CATEGORY，类型由 FIH/LIH 头字段判定，不需要读它。 */
+  if(have_sfo && sfo_len > 0 && sfo_len <= INST_PKG_MAX_META &&
+     inst_in_range(base + (long long)sfo_off, (long long)sfo_len, pkg_size)) {
+    meta = (unsigned char *)malloc(sfo_len);
+    if(meta &&
+       rd(ctx, start_off + base + (long long)sfo_off, meta, sfo_len) == 0) {
+      inst_parse_sfo(meta, sfo_len, cat, tid);
+    }
+    free(meta);
+  }
+  if(lih) {
+    out_kind = INST_PKG_PATCH;
+  } else {
+    if(fih && !cat[0]) {
+      unsigned int type = be32_at(head + 0x74);
+      unsigned int flags = be32_at(head + 0x78);
+
+      if((flags & 0x00100000u) || (flags & 0x40000000u)) {
+        memcpy(cat, "gp", 3);
+      } else if(type == 0x21u || type == 0x1Bu || type == 0x1Cu) {
+        memcpy(cat, "ac", 3);
+      } else {
+        memcpy(cat, "gd", 3);
+      }
+    }
+    out_kind = inst_cat_kind(cat);
+  }
+  /* TITLE_ID：SFO 优先，否则从 content_id 第一个 '-' 之后取到 '_' 前 9 位。 */
+  if(!tid[0] && cid[0]) {
+    const char *d = strchr(cid, '-');
+
+    if(d) {
+      size_t k = 0;
+
+      for(d++; *d && *d != '_' && *d != '-' && k < 9; d++) {
+        tid[k++] = *d;
+      }
+      tid[k] = 0;
+      if(k != 9) {
+        tid[0] = 0;
+      }
     }
   }
-  return -1;
+  if(tid[0]) {
+    inst_title_norm(tid);
+    if(strlen(tid) != 9 || !inst_title_id_valid(tid)) {
+      tid[0] = 0;
+    }
+  }
+  if(title_id) {
+    memcpy(title_id, tid, 10);
+  }
+  if(kind) {
+    *kind = out_kind;
+  }
+  return 0;
 }
 
 static int
@@ -364,16 +568,17 @@ inst_fd_read_cb(void *ctx, long long off, unsigned char *buf, size_t len) {
 }
 
 int
-inst_pkg_title_file_at(const char *path, long long off, char title_id[10],
-                       int *is_base) {
+inst_pkg_file_at(const char *path, long long off, long long pkg_size,
+                 char title_id[10], int *kind) {
   int fd;
   int rc;
+  struct stat st;
 
   if(title_id) {
     title_id[0] = 0;
   }
-  if(is_base) {
-    *is_base = 0;
+  if(kind) {
+    *kind = INST_PKG_UNKNOWN;
   }
   if(!path || !path[0] || off < 0) {
     return -1;
@@ -382,7 +587,21 @@ inst_pkg_title_file_at(const char *path, long long off, char title_id[10],
   if(fd < 0) {
     return -1;
   }
-  rc = inst_pkg_title_scan(inst_fd_read_cb, &fd, off, title_id, is_base);
+  if(fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+    long long avail = (long long)st.st_size - off;
+
+    if(avail <= 0) {
+      close(fd);
+      return -1;
+    }
+    if(pkg_size <= 0 || pkg_size > avail) {
+      pkg_size = avail;
+    }
+  } else if(pkg_size <= 0) {
+    close(fd);
+    return -1;
+  }
+  rc = inst_pkg_scan(inst_fd_read_cb, &fd, off, pkg_size, title_id, kind);
   close(fd);
   return rc;
 }
