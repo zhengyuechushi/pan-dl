@@ -792,6 +792,31 @@ jobs:
           assert 't->archive_after = 0;' in hwin and 'return 0;' in hwin and \
                  't->pause = 1' not in hwin and 'return -2' not in hwin, \
               'helper no-pkg still pauses the finished archive'
+          # 0.23.1: 已安装的基本游戏跳过自动安装——pkg 头解析（PS4/PS5 \x7FCNT、
+          # PS5 finalized \x7FFIH -> 内嵌 CNT）、补丁/DLC 不跳过、安装目录检查，
+          # 以及流式/存储直装/压缩包解压/普通 pkg 四处自动安装入口都接入。
+          assert 'inst_pkg_title_scan(inst_pkg_read_fn rd' in inst and \
+                 'inst_pkg_title_file_at(const char *path' in inst and \
+                 '"\\x7F" "CNT"' in inst and '"\\x7F" "FIH"' in inst and \
+                 '0x46300000u' in inst and 'ctype == 0x20u' in inst and \
+                 'inst_title_installed(const char *title_id)' in inst, \
+              'installed-title pkg header parsing is missing'
+          assert 'int inst_skip;' in dl and 'inst_skip_title[10]' in dl and \
+                 'dl_pkg_installed_remote' in dl and \
+                 'dl_pkg_installed_local' in dl, \
+              'already-installed skip helpers are missing'
+          assert '!t->inst_skip &&\n            (pool.map_pkg > 0' in dl and \
+                 '!had_part && !t->inst_skip' in dl, \
+              'streaming install is not gated by the installed-title skip'
+          assert 'if(store_direct && can_range) {' in dl and \
+                 'info.data_off, title, why' in dl, \
+              'store-mode archives do not check the installed title before streaming'
+          assert 'if(dl_pkg_installed_local(io, t->arc_data_off' in dl and \
+                 'if(dl_pkg_installed_local(full, 0, title, why' in dl, \
+              'store-direct/archive extraction skip checks are missing'
+          assert '} else if(done_skip) {' in dl and \
+                 '游戏已安装（%s），已跳过自动安装，下载文件保留' in dl, \
+              'worker does not skip the installer for an installed base game'
           print('ok')
           PY
 

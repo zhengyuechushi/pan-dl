@@ -193,6 +193,253 @@ inst_pkg_name(const char *name) {
   return 0;
 }
 
+/* --------------------------------------------- 0.23.1 已安装检测：pkg 头解析
+ *
+ * PS4 pkg 与 PS5 普通容器都以大端 \x7FCNT 开头（头前 0x100 字节已含 content_id
+ * @0x40、content_type @0x74、content_flags @0x78）；PS5 finalized 镜像以
+ * \x7FFIH 开头（小端），0x58 处 u64 指向内嵌的 \x7FCNT 容器。content_id 为
+ * 36 字节字符串 "<6位发行商>-<9位TITLE_ID>_<2位版本>-<16位标签>"，TITLE_ID
+ * 从 content_id 第 7 字节起共 9 位。
+ *
+ * 只有确定是基本游戏（content_type 为 GD 且 content_flags 不含补丁/DLC/
+ * 非游戏位）才允许跳过安装；补丁、DLC、主题、类型未知一律不跳过（保守）。 */
+static unsigned int
+be32_at(const unsigned char *p) {
+  return ((unsigned int)p[0] << 24) | ((unsigned int)p[1] << 16) |
+         ((unsigned int)p[2] << 8) | (unsigned int)p[3];
+}
+
+static unsigned long long
+le64_at(const unsigned char *p) {
+  unsigned long long v = 0;
+  int i;
+
+  for(i = 7; i >= 0; i--) {
+    v = (v << 8) | (unsigned long long)p[i];
+  }
+  return v;
+}
+
+static unsigned long long
+be64_at(const unsigned char *p) {
+  unsigned long long v = 0;
+  int i;
+
+  for(i = 0; i < 8; i++) {
+    v = (v << 8) | (unsigned long long)p[i];
+  }
+  return v;
+}
+
+static int
+inst_title_id_valid(const char *s) {
+  int i;
+  int nonzero = 0;
+
+  for(i = 0; i < 9; i++) {
+    unsigned char c = (unsigned char)s[i];
+
+    if(c == '0') {
+      continue;
+    }
+    if((c >= 'A' && c <= 'Z') || (c >= '1' && c <= '9')) {
+      nonzero = 1;
+    } else {
+      return 0;
+    }
+  }
+  return nonzero;
+}
+
+#define INST_CF_PATCH_DLC_NONGAME 0x46300000u
+
+static int
+inst_pkg_parse_cnt(const unsigned char *h, size_t len, char title_id[10],
+                   int *is_base) {
+  char tid[10];
+  unsigned int ctype;
+  unsigned int flags;
+  int i;
+  int base = 0;
+
+  if(!h || len < 0x7Cu) {
+    return -1;
+  }
+  for(i = 0; i < 9; i++) {
+    unsigned char c = h[0x40 + 7 + i];
+
+    if(c >= 'a' && c <= 'z') {
+      c = (unsigned char)(c - 'a' + 'A');
+    }
+    tid[i] = (char)c;
+  }
+  tid[9] = 0;
+  if(!inst_title_id_valid(tid)) {
+    return -1;
+  }
+  ctype = be32_at(h + 0x74);
+  flags = be32_at(h + 0x78);
+  /* PS4: GD=0x1A（部分工具/旧包记 0x01）；PS5: GD=0x20。补丁/DLC/非游戏
+   * 位（FIRST_PATCH 0x00100000、PATCHGO 0x00200000、GD_AC 0x02000000、
+   * NON_GAME 0x04000000、SUBSEQUENT/DELTA/CUMULATIVE 0x40000000）任一置位
+   * 都不算基本游戏。 */
+  if(!(flags & INST_CF_PATCH_DLC_NONGAME) &&
+     (ctype == 0x20u || ctype == 0x1Au || ctype == 0x01u)) {
+    base = 1;
+  }
+  if(title_id) {
+    memcpy(title_id, tid, 10);
+  }
+  if(is_base) {
+    *is_base = base;
+  }
+  return 0;
+}
+
+int
+inst_pkg_title_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
+                    char title_id[10], int *is_base) {
+  unsigned char hdr[0x100];
+  unsigned char chdr[0x100];
+  unsigned long long cand[2];
+  int i;
+
+  if(title_id) {
+    title_id[0] = 0;
+  }
+  if(is_base) {
+    *is_base = 0;
+  }
+  if(!rd || start_off < 0) {
+    return -1;
+  }
+  /* 头 0x100 字节足够覆盖 \x7FCNT 的 content_id / content_type /
+   * content_flags，也足够读到 \x7FFIH 的 0x58 偏移字段。 */
+  if(rd(ctx, start_off, hdr, sizeof(hdr)) != 0) {
+    return -1;
+  }
+  if(memcmp(hdr, "\x7F" "CNT", 4) == 0) {
+    return inst_pkg_parse_cnt(hdr, sizeof(hdr), title_id, is_base);
+  }
+  if(memcmp(hdr, "\x7F" "FIH", 4) != 0) {
+    return -1;
+  }
+  /* finalized 镜像头按小端读；顺手兼容一次大端，防止个别工具写反。 */
+  cand[0] = le64_at(hdr + 0x58);
+  cand[1] = be64_at(hdr + 0x58);
+  for(i = 0; i < 2; i++) {
+    unsigned long long off = cand[i];
+
+    if(off == 0 || off > (1ULL << 50)) {
+      continue;
+    }
+    if(rd(ctx, start_off + (long long)off, chdr, sizeof(chdr)) != 0) {
+      continue;
+    }
+    if(memcmp(chdr, "\x7F" "CNT", 4) == 0) {
+      return inst_pkg_parse_cnt(chdr, sizeof(chdr), title_id, is_base);
+    }
+  }
+  return -1;
+}
+
+static int
+inst_fd_read_cb(void *ctx, long long off, unsigned char *buf, size_t len) {
+  int fd = *(int *)ctx;
+  size_t got = 0;
+
+  while(got < len) {
+    ssize_t n = pread(fd, buf + got, len - got,
+                      (off_t)(off + (long long)got));
+
+    if(n < 0 && errno == EINTR) {
+      continue;
+    }
+    if(n <= 0) {
+      return -1;
+    }
+    got += (size_t)n;
+  }
+  return 0;
+}
+
+int
+inst_pkg_title_file_at(const char *path, long long off, char title_id[10],
+                       int *is_base) {
+  int fd;
+  int rc;
+
+  if(title_id) {
+    title_id[0] = 0;
+  }
+  if(is_base) {
+    *is_base = 0;
+  }
+  if(!path || !path[0] || off < 0) {
+    return -1;
+  }
+  fd = open(path, O_RDONLY);
+  if(fd < 0) {
+    return -1;
+  }
+  rc = inst_pkg_title_scan(inst_fd_read_cb, &fd, off, title_id, is_base);
+  close(fd);
+  return rc;
+}
+
+/* 安装目录里必须真有可执行/参数文件才算已安装：只看到空目录（失败安装残留）
+ * 不算，避免误跳过。 */
+static int
+inst_app_dir_ready(const char *dir) {
+  static const char *marks[] = {
+    "eboot.bin", "sce_sys/param.sfo", "sce_sys/param.json"
+  };
+  char p[512];
+  struct stat st;
+  size_t i;
+
+  for(i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
+    int n = snprintf(p, sizeof(p), "%s/%s", dir, marks[i]);
+
+    if(n > 0 && (size_t)n < sizeof(p) && stat(p, &st) == 0 &&
+       S_ISREG(st.st_mode) && st.st_size > 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int
+inst_title_installed(const char *title_id) {
+  static const char *fmts[] = {
+    "/user/app/%s",
+    "/mnt/ext0/app/%s",
+    "/mnt/ext1/app/%s",
+    "/mnt/original_m2/app/%s"
+  };
+  char path[256];
+  char io[256];
+  size_t i;
+
+  if(!title_id || !title_id[0] || strlen(title_id) != 9 ||
+     !inst_title_id_valid(title_id)) {
+    return 0;
+  }
+  for(i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
+    const char *p;
+    int n = snprintf(path, sizeof(path), fmts[i], title_id);
+
+    if(n <= 0 || (size_t)n >= sizeof(path)) {
+      continue;
+    }
+    p = storage_io(path, io, sizeof(io));
+    if(p && inst_app_dir_ready(p)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* ------------------------------------------- 0.14.1 边下边装：就绪位图 */
 
 /* 0.15.0：拼一个分块文件路径 "<dir>/c00000"。 */

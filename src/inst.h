@@ -19,6 +19,24 @@
 /* 文件名是否是 Sony 安装包（.pkg 或 .fpkg，不区分大小写）。 */
 int inst_pkg_name(const char *name);
 
+/* 0.23.1：解析 pkg 头部取 9 位 TITLE_ID 与是否基本游戏（非补丁/DLC/主题等）。
+ * 同时兼容 PS4 pkg（\x7FCNT 头）、PS5 普通/尚未 finalize 的 \x7FCNT 容器，以及
+ * PS5 finalized 镜像（\x7FFIH 头 → 0x58 小端 u64 指向内嵌 \x7FCNT 容器）。
+ * rd(ctx, off, buf, len) 按 pkg 起始坐标随机读取（本地 pkg 传 off=0；压缩包内
+ * 嵌的 pkg 由调用方在 ctx 里加压缩包内偏移）。成功返回 0 并填 title_id（9 位
+ * 大写字母数字 + NUL）、is_base（1=基本游戏，0=补丁/DLC/非游戏/无法确定）；
+ * 不是 pkg、头不完整或 TITLE_ID 不合法返回 -1（调用方应保守地不跳过安装）。 */
+typedef int (*inst_pkg_read_fn)(void *ctx, long long off, unsigned char *buf,
+                                size_t len);
+int inst_pkg_title_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
+                        char title_id[10], int *is_base);
+/* 从本地文件 path 的 off 偏移处（pkg 起始）解析，字段含义同上。 */
+int inst_pkg_title_file_at(const char *path, long long off, char title_id[10],
+                           int *is_base);
+/* 主机是否已安装该 TITLE_ID（检查 /user/app/<id> 等目录内是否有 eboot.bin /
+ * sce_sys/param.sfo 等实际文件，仅目录存在不算）。返回 1 已安装，0 未装/无效。 */
+int inst_title_installed(const char *title_id);
+
 /* 开始一次安装调用测试。task_id 只用于页面把状态对应回任务（0 表示无）。
  * 返回 0 已启动；-1 失败，err 里是原因。 */
 int inst_start_file(const char *path, const char *name, int task_id, char *err,

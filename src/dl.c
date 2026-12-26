@@ -130,6 +130,12 @@ typedef struct {
    * 暂停的，恢复任意一卷时据此把同组一卷带回队列。 */
   int arc_space_checked;
   int arc_space_pause;
+  /* 0.23.1 已安装跳过：本次要安装的 pkg/fpkg 解析出的 TITLE_ID 若属于已安装的
+   * 基本游戏（/user/app/<TITLE_ID> 等目录有 eboot.bin / param 文件），则跳过
+   * 本次自动安装（边下边装不发起、下载完成后不调安装器、压缩包解压后不安装），
+   * 下载文件/解压产物照常保留。补丁、DLC、主题与类型未知的包不跳过。仅内存。 */
+  int inst_skip;
+  char inst_skip_title[10];
 } dl_task;
 
 static dl_task g_task[DL_MAX];
@@ -2097,8 +2103,9 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns,
                  (int)((total + 2 * SEG_BYTES - 1) / (2 * SEG_BYTES)));
     }
     dl_trim_arm(t->id, pool.url, pool.hdrs, ua);
-  } else if(pool.map_pkg > 0 ||
-            (g_stream_install && !g_inst_after && inst_pkg_name(t->name))) {
+  } else if(!t->inst_skip &&
+            (pool.map_pkg > 0 ||
+             (g_stream_install && !g_inst_after && inst_pkg_name(t->name)))) {
     int live = inst_stream_live(t->id);
 
     if(live) {
@@ -2860,6 +2867,93 @@ zip_http_range_read(void *vctx, long long off, size_t len, unsigned char *dst) {
   }
   if(!c->cancel || !*c->cancel) {
     c->net_fail = 1;
+  }
+  return 1;
+}
+
+/* 0.23.1 已安装跳过：远程/压缩包内嵌 pkg 头解析的读取回调。base 为 pkg 在远程
+ * 文件（普通 pkg 为 0，压缩包内嵌 pkg 为包内 pkg 数据绝对偏移）中的起点。 */
+typedef struct {
+  zip_http_rd *rd;
+  long long base;
+} dl_pkg_remote_ctx;
+
+static int
+dl_pkg_remote_read(void *vctx, long long off, unsigned char *buf, size_t len) {
+  dl_pkg_remote_ctx *c = (dl_pkg_remote_ctx *)vctx;
+
+  if(!c || !c->rd || off < 0 || c->base < 0) {
+    return -1;
+  }
+  return zip_http_range_read(c->rd, c->base + off, len, buf);
+}
+
+/* 通过 Range 读取 pkg 头（只取头 0x100 字节及 PS5 finalized 的内嵌 CNT 头），
+ * 若属于已安装的基本游戏返回 1 并填 title；网络/范围读取失败或不是基本游戏
+ * 返回 0（保守：照常安装）。 */
+static int
+dl_pkg_installed_remote(dl_task *t, const char *hdrs, const char *ua,
+                        long long base_off, char title[10], char *why,
+                        size_t cap) {
+  zip_http_rd rd;
+  dl_pkg_remote_ctx ctx;
+  int is_base = 0;
+
+  if(title) {
+    title[0] = 0;
+  }
+  if(!t || base_off < 0) {
+    return 0;
+  }
+  memset(&rd, 0, sizeof(rd));
+  rd.url = t->url;
+  rd.hdrs = hdrs;
+  rd.ua = ua;
+  rd.cancel = &t->cancel;
+  ctx.rd = &rd;
+  ctx.base = base_off;
+  if(inst_pkg_title_scan(dl_pkg_remote_read, &ctx, 0, title, &is_base) != 0) {
+    return 0;
+  }
+  if(!is_base) {
+    return 0;
+  }
+  if(!inst_title_installed(title)) {
+    return 0;
+  }
+  if(why && cap) {
+    snprintf(why, cap, "基本游戏 %s 已安装", title);
+  }
+  return 1;
+}
+
+/* 从本地文件（普通 pkg 的 off=0，或压缩包内嵌 pkg 的 arc_data_off）解析头并
+ * 核对主机已安装状态。返回 1 表示应跳过自动安装。 */
+static int
+dl_pkg_installed_local(const char *path, long long off, char title[10],
+                       char *why, size_t cap) {
+  char io[1200];
+  const char *p;
+  int is_base = 0;
+
+  if(!path || !path[0] || off < 0) {
+    return 0;
+  }
+  p = storage_io(path, io, sizeof(io));
+  if(!p || !p[0]) {
+    return 0;
+  }
+  if(inst_pkg_title_file_at(p, off, title, &is_base) != 0) {
+    return 0;
+  }
+  if(!is_base) {
+    return 0;
+  }
+  if(!inst_title_installed(title)) {
+    return 0;
+  }
+  if(why && cap) {
+    snprintf(why, cap, "基本游戏 %s 已安装", title);
   }
   return 1;
 }
@@ -4250,6 +4344,31 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
     }
   }
 
+  /* 0.23.1 已安装跳过：压缩包内嵌的基本游戏 pkg 若主机已安装，不做偏移映射
+   * 直装/边下边装，按普通文件完整下载并保留原压缩包（不解压不安装）。 */
+  if(store_direct && can_range) {
+    char title[10];
+    char why[140];
+
+    if(dl_pkg_installed_remote(t, hdrs, ua, info.data_off, title, why,
+                               sizeof(why))) {
+      free(entries);
+      entries = NULL;
+      t->inst_skip = 1;
+      snprintf(t->inst_skip_title, sizeof(t->inst_skip_title), "%s", title);
+      t->arc_store_direct = 0;
+      t->archive_after = 0;
+      t->arc_needs_helper = 0;
+      t->arc_data_off = 0;
+      t->arc_pkg_rel[0] = 0;
+      t->arc_pkg_size = 0;
+      boot_trace("下载完成后安装（压缩包·存储）%s：%s，跳过自动安装"
+                 "（按普通文件下载，不解压，原压缩包保留）",
+                 t->name, why);
+      return 1;
+    }
+  }
+
   /* 下载前一次性核对磁盘峰值。非存储直装路径：先完整下载再全量解压期间，
    * 原压缩包与全部解压产物同时存在（解压完才删原包）；解压总大小按全部非目录
    * 条目累计（ZIP 取预检条目表，RAR 取全包扫描累计），至少按最大 pkg 计。
@@ -4401,6 +4520,8 @@ dl_attempt(dl_task *t) {
   t->arc_ex_done = 0;
   t->arc_ex_total = 0;
   t->arc_space_pause = 0;
+  t->inst_skip = 0;
+  t->inst_skip_title[0] = 0;
   if(path_join(part, sizeof(part), t->dir, t->name, ".part") ||
      path_join(final, sizeof(final), t->dir, t->name, "")) {
     snprintf(t->err, sizeof(t->err), "目标路径过长");
@@ -4628,6 +4749,21 @@ dl_attempt(dl_task *t) {
       }
       /* 返回 1：改为普通下载，完成后由 worker 本地解压并安装。 */
     }
+    /* 0.23.1 已安装跳过：大 pkg 开启边下边装前，先读 pkg 头判断基本游戏是否
+     * 已安装；已装则本次不发起流式安装，也不在完成后安装（按普通文件下载）。 */
+    if(auto_install_on() && prc == 0 && total >= SEG_MIN_BYTES &&
+       !t->inst_skip && inst_pkg_name(t->name)) {
+      char title[10];
+      char why[140];
+
+      if(dl_pkg_installed_remote(t, hdrs, ua, 0, title, why, sizeof(why))) {
+        t->inst_skip = 1;
+        snprintf(t->inst_skip_title, sizeof(t->inst_skip_title), "%s", title);
+        boot_trace("下载完成后安装 %s：%s，跳过边下边装与下载后安装"
+                   "（按普通文件下载，安装包保留）",
+                   t->name, why);
+      }
+    }
     /* All three sources use the segmented engine: 8 connections for quark and
      * pasted links; baidu uses the configurable bd_conns (default 8, 1–16).
      * Baidu's CDN plays by Range as the probe just proved and the ranges share
@@ -4647,8 +4783,8 @@ dl_attempt(dl_task *t) {
       /* 0.22.0 省空间：只在自动选择（边下边装）且安装包足够大时启用。
        * 先下后装不在这里边下边装。预检已证明服务器支持 Range 且文件够大，
        * 这里先建空的分块目录。 */
-      if(!had_part && dl_stream_trim_enabled() && dl_stream_enabled() &&
-         !g_inst_after && inst_pkg_name(t->name)) {
+      if(!had_part && !t->inst_skip && dl_stream_trim_enabled() &&
+         dl_stream_enabled() && !g_inst_after && inst_pkg_name(t->name)) {
         char iodir[300];
 
         snprintf(trim_dir, sizeof(trim_dir), "%s/.pandl-trim-%d",
@@ -5224,6 +5360,23 @@ dl_store_direct_install(dl_task *t) {
                t->name);
     return -1;
   }
+  /* 0.23.1 已安装跳过：完整下载的压缩包内嵌基本游戏 pkg 若已安装，不解压、
+   * 不发安装器，原压缩包保留。 */
+  {
+    char title[10];
+    char why[140];
+
+    if(dl_pkg_installed_local(io, t->arc_data_off, title, why, sizeof(why))) {
+      t->inst_skip = 1;
+      snprintf(t->inst_skip_title, sizeof(t->inst_skip_title), "%s", title);
+      t->arc_pkg_rel[0] = 0;
+      t->arc_pkg_size = 0;
+      boot_trace("下载完成后安装（压缩包·存储）%s：%s，跳过自动安装"
+                 "（不解压，原压缩包保留）",
+                 t->name, why);
+      return 0;
+    }
+  }
   base = strrchr(t->arc_pkg_rel, '/');
   base = base ? base + 1 : t->arc_pkg_rel;
   snprintf(pkg_name, sizeof(pkg_name), "%s", base);
@@ -5271,6 +5424,29 @@ archive_finish_commit(dl_task *t, const char *out_dir, const char *rel,
   if(n <= 0 || (size_t)n >= sizeof(t->fallback_pkg)) {
     snprintf(t->err, sizeof(t->err), "解压出的 pkg 路径过长，无法安装");
     return -3;
+  }
+  /* 0.23.1 已安装跳过：解压出的最大 pkg 若属于已安装的基本游戏，不自动安装；
+   * 解压文件与原压缩包/分卷都保留，任务按普通下载完成。 */
+  {
+    char title[10];
+    char why[140];
+
+    if(dl_pkg_installed_local(full, 0, title, why, sizeof(why))) {
+      t->inst_skip = 1;
+      snprintf(t->inst_skip_title, sizeof(t->inst_skip_title), "%s", title);
+      t->fallback_pkg[0] = 0;
+      t->fallback_is_after = 0;
+      t->notkept = 0;
+      t->archive_after = 0;
+      t->arc_needs_helper = 0;
+      t->arc_pkg_rel[0] = 0;
+      t->arc_pkg_size = 0;
+      wipe_secret(t->pwd, sizeof(t->pwd));
+      boot_trace("下载完成后安装（压缩包）%s：%s，解压出的最大 pkg %s 保留但"
+                 "跳过自动安装（原压缩包保留）",
+                 t->name, why, full);
+      return 0;
+    }
   }
   snprintf(t->fallback_pkg, sizeof(t->fallback_pkg), "%s", full);
   t->fallback_is_after = 1;
@@ -5643,6 +5819,7 @@ dl_worker(void *arg) {
   int done_notkept = 0;
   int done_is_after = 0;
   int done_arc_split = 0;
+  int done_skip = 0;
   char done_dir[300];
   char done_name[512];
   char done_fb[1024];
@@ -5691,6 +5868,23 @@ dl_worker(void *arg) {
     }
   }
 
+  /* 0.23.1 已安装跳过：普通 .pkg/.fpkg 下载完成（含“文件已存在，跳过”）后按
+   * 本地文件头再核对一次；基本游戏已安装则本次不拉起安装器，安装包保留。 */
+  if(rc == 0 && !t->inst_skip && auto_install_on() &&
+     inst_pkg_name(t->name)) {
+    char full[1024];
+    char title[10];
+    char why[140];
+
+    if(path_join(full, sizeof(full), t->dir, t->name, "") == 0 &&
+       dl_pkg_installed_local(full, 0, title, why, sizeof(why))) {
+      t->inst_skip = 1;
+      snprintf(t->inst_skip_title, sizeof(t->inst_skip_title), "%s", title);
+      boot_trace("下载完成后自动安装 %s：%s，跳过自动安装（安装包保留）",
+                 t->name, why);
+    }
+  }
+
   done_dir[0] = 0;
   done_name[0] = 0;
   done_fb[0] = 0;
@@ -5703,11 +5897,17 @@ dl_worker(void *arg) {
     t->state = t->notkept ? DL_INSTALLED : DL_DONE;
     t->standby_pause = 0;
     t->standby_reextract = 0;
+    if(t->inst_skip && t->inst_skip_title[0]) {
+      snprintf(t->err, sizeof(t->err),
+               "游戏已安装（%s），已跳过自动安装，下载文件保留",
+               t->inst_skip_title);
+    }
     /* clear_archive_secret 会清 arc_split，删源包前先记下本任务是否分卷成员。 */
     done_arc_split = t->arc_split;
     clear_archive_secret(t);
     done_id = t->id;
     done_notkept = t->notkept;
+    done_skip = t->inst_skip;
     snprintf(done_dir, sizeof(done_dir), "%s", t->dir);
     snprintf(done_name, sizeof(done_name), "%s", t->name);
     snprintf(done_fb, sizeof(done_fb), "%s", t->fallback_pkg);
@@ -5867,6 +6067,10 @@ dl_worker(void *arg) {
     } else if(inst_stream_owned(done_id)) {
       /* 边下边装：安装器在下载过程中就已发起并在读这个文件，不再调第二次。 */
       boot_trace("边下边装: 下载完成 %s，安装器由流式安装接手", done_name);
+    } else if(done_skip) {
+      /* 0.23.1：基本游戏已安装，下载已完成，跳过自动安装并保留安装包。 */
+      boot_trace("下载完成后自动安装: 游戏已安装（%s），跳过 %s 安装，安装包保留",
+                 t->inst_skip_title, done_name);
     } else {
       char full[1024];
       char ierr[200];

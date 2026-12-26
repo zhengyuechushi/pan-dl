@@ -193,6 +193,18 @@
   `dl_archive_after_finish_inner()` 内置 `RAR_RUN_NOPKG` 与 helper 解压后 `find_largest_pkg()` 找不到
   三处）：都清 `archive_after = 0` 按普通下载完成（不解压/不安装/保留原压缩包与分卷）。**不要改回
   暂停**：继续后重新预检仍是同样结果，任务会卡死；CI 断言这三处没有 `pause = 1` / `return -2`。
+- **已安装的基本游戏跳过自动安装**（0.23.1）：`inst_pkg_title_scan()` 解析 pkg 头 TITLE_ID
+  （PS4/PS5 `\x7FCNT` 大端 content_id@0x40 / type@0x74 / flags@0x78；PS5 finalized `\x7FFIH` 小端
+  0x58 u64 → 内嵌 CNT），**只有确定是基本游戏**（type 为 GD 且 flags 不含 `0x46300000` 的补丁/
+  DLC/非游戏位）才允许跳过；补丁、DLC、主题、解析失败或类型未知一律照常安装（保守）。已安装判定
+  `inst_title_installed()` 必须看到 `/user/app/<TITLE_ID>`（或 `/mnt/ext0|ext1/app/<TITLE_ID>`，先经
+  `storage_io`）里真有 `eboot.bin` / `sce_sys/param.sfo` / `sce_sys/param.json`，只有空目录不算。
+  四处都要接入：`dl_attempt()` 大 pkg 流式安装前（`inst_skip` 同时压住 `use_trim` 与
+  `dl_run_segmented` 的流式分支）、`dl_archive_after_attempt()` 单卷存储模式包预检（`store_direct &&
+  can_range` 时 Range 预读内嵌 pkg 头，命中就把 `store_direct`/`store_stream` 全清并按普通文件下载）、
+  `dl_store_direct_install()`（本地按 `arc_data_off` 读内嵌头）、`archive_finish_commit()`（解压出的最大
+  pkg 本地读头）以及 worker 对普通 `.pkg/.fpkg` 的本地复核。**跳过时绝不能删原压缩包/解压产物**：清
+  `archive_after` / `fallback_pkg` / `notkept`，按 `DL_DONE` 完成并在状态里写明「跳过自动安装」。
 - **密码校验时机**：预检（`rar_pick_pkg` / `rar_split_pick_pkg` / `zip_pick_pkg`）只读头判断“是否
   加密”，**不校验密码正确性**；没有密码时暂停要求输入，已有密码（即使错误）也会放行下载。密码在
   解压阶段由 wfm-7zip-helper 校验：返回 `WFM_HLP_BAD_PWD` / `WFM_HLP_PWD_REQUIRED` 时清空 `pwd`、
