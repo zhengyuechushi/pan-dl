@@ -136,10 +136,7 @@
   .bar > i { display: block; height: 100%; background: #4f8cff; width: 0; transition: width .4s; }
   .bar.done > i { background: #4ade80; }
   .bar.failed > i { background: #f87171; }
-  /* 0.23.1 解压进度：解压器还没回报总量（内置回退解压等）时显示来回滑动的条。 */
-  .bar.indet > i { width: 35%; animation: barslide 1.4s linear infinite; }
-  @keyframes barslide { from { transform: translateX(-100%); } to { transform: translateX(285%); } }
-  /* A folder group in the queue: one collapsible header per top-level folder,
+  /* 0.23.1 解压进度：解压器还没回报总量（内置回退解压等）时显示来回滑动的条。 */  /* A folder group in the queue: one collapsible header per top-level folder,
    * the files inside listed when opened. */
   .grp { border-top: 1px solid #232a33; }
   .grp:first-child { border-top: 0; }
@@ -374,6 +371,7 @@
           文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
         </p>
         <div id="tasks"></div>
+        <p class="note ext-state" data-src="drive" style="display:none"></p>
         <p class="note inst-state" data-src="drive" style="display:none"></p>
       </div>
     </section>
@@ -486,6 +484,7 @@
         </div>
         <p class="note" id="q3Info"></p>
         <div id="tasks3"></div>
+        <p class="note ext-state" data-src="baidu" style="display:none"></p>
         <p class="note inst-state" data-src="baidu" style="display:none"></p>
       </div>
     </section>
@@ -535,6 +534,7 @@
         <!-- 直链任务只在这一页列出来；网盘页那份列表只放网盘任务。 -->
         <p class="note" id="q2Info"></p>
         <div id="tasks2"></div>
+        <p class="note ext-state" data-src="link" style="display:none"></p>
         <p class="note inst-state" data-src="link" style="display:none"></p>
       </div>
     </section>
@@ -727,28 +727,16 @@
     name.textContent = t.name || '(未命名)';
     top.appendChild(name);
 
-    var extracting = !!t.extracting;
     var right = document.createElement('span');
     right.className = 'muted';
     right.style.fontSize = '12.5px';
-    right.textContent = extracting ? '解压中' : (STATE[t.state] || t.state);
+    right.textContent = STATE[t.state] || t.state;
     top.appendChild(right);
     box.appendChild(top);
 
     var meta = document.createElement('div');
     meta.className = 'meta';
     var line = fmtSize(t.done) + (t.total > 0 ? ' / ' + fmtSize(t.total) : '');
-    var exPct = -1;
-    if (extracting) {
-      /* 0.23.1：下载完成后的解压阶段单独显示进度，否则卡片停在“下载中 100%”，
-       * 看不出后台是在解压、等密码还是已经卡住。 */
-      if (t.ex_total > 0) {
-        exPct = Math.min(100, (t.ex_done / t.ex_total) * 100);
-        line = '解压中 ' + exPct.toFixed(0) + '% · ' + fmtSize(t.ex_done) + ' / ' + fmtSize(t.ex_total);
-      } else {
-        line = '解压中…';
-      }
-    }
     if (t.state === 'running' && t.attempts > 1) line += ' · 第 ' + t.attempts + ' 次尝试';
     /* The bytes are gone but the size is still known, so show that instead of
      * "0 / 285.8 MB", which reads like a download that failed at byte zero. */
@@ -758,21 +746,14 @@
       line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') +
         (t.err ? '已完成安装' : '已完成安装，安装包未保留');
     }
-    if (t.state === 'running' && !extracting) {
+    if (t.state === 'running') {
       var sp = fmtSpeed(t.speed);
       if (sp) line += ' · ' + sp;
     }
     meta.textContent = line + (t.err ? ' · ' + t.err : '');
     box.appendChild(meta);
 
-    if (extracting) {
-      var exbar = document.createElement('div');
-      exbar.className = 'bar' + (exPct >= 0 ? '' : ' indet');
-      var exfill = document.createElement('i');
-      if (exPct >= 0) exfill.style.width = exPct.toFixed(1) + '%';
-      exbar.appendChild(exfill);
-      box.appendChild(exbar);
-    } else if (t.state === 'running' || t.state === 'queued' || t.state === 'done' ||
+    if (t.state === 'running' || t.state === 'queued' || t.state === 'done' ||
         t.state === 'installed') {
       var bar = document.createElement('div');
       bar.className = 'bar' + (t.state === 'done' || t.state === 'installed' ? ' done' : '');
@@ -1167,6 +1148,29 @@
       }
     }
   }
+  /* 0.23.1：解压提示跟安装提示一样放在队列最下面，不占压缩包任务卡；
+   * 只显示本页正在解压的任务，多个并发时用分号连起来。 */
+  function renderExtractNotes(tasks) {
+    var nodes = document.querySelectorAll('.ext-state');
+    for (var i = 0; i < nodes.length; i++) {
+      var srcKey = nodes[i].getAttribute('data-src');
+      var lines = [];
+      for (var j = 0; j < tasks.length; j++) {
+        var t = tasks[j];
+        if (!t.extracting || taskSrcKey(t) !== srcKey) continue;
+        var s = '解压（' + (t.name || '(未命名)') + '）：';
+        if (t.ex_total > 0) {
+          var pct = Math.min(100, Math.floor(t.ex_done * 100 / t.ex_total));
+          s += '解压中 ' + pct + '% · ' + fmtSize(t.ex_done) + ' / ' + fmtSize(t.ex_total);
+        } else {
+          s += '解压中…';
+        }
+        lines.push(s);
+      }
+      nodes[i].style.display = lines.length ? 'block' : 'none';
+      nodes[i].textContent = lines.join('；');
+    }
+  }
   function pollInstall() {
     if (instPollBusy) return;
     instPollBusy = true;
@@ -1281,6 +1285,7 @@
       renderQueue(el('tasks'), drive, '还没有网盘任务。');
       renderQueue(el('tasks2'), link, '还没有直链任务。');
       renderQueue(el('tasks3'), baidu, '还没有百度任务。');
+      renderExtractNotes(all);
       pollInstall();
       /* 按钮的文案和可用状态跟着本页列表走：全都完了就变灰，全停了就变「继续」。 */
       syncBulk('drive', el('pauseAll'), el('cancelAll'), drive);

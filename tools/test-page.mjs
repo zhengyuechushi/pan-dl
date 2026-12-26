@@ -116,6 +116,12 @@ const instStateNodes = ['drive', 'baidu', 'link'].map((key) => {
   n.setAttribute('data-src', key);
   return n;
 });
+const extStateNodes = ['drive', 'baidu', 'link'].map((key) => {
+  const n = makeNode('p');
+  n.style.display = 'none';
+  n.setAttribute('data-src', key);
+  return n;
+});
 
 const document = {
   title: '',
@@ -131,6 +137,7 @@ const document = {
    * than a real selector match. */
   querySelectorAll: (sel) => {
     if (sel === '.inst-state') return instStateNodes.slice();
+    if (sel === '.ext-state') return extStateNodes.slice();
     if (sel === '.nav-item') {
       const out = [];
       for (const name of ['status', 'drive', 'dl', 'log']) {
@@ -1541,16 +1548,11 @@ check('永不休眠回显保留 2 并提示',
 
 console.log('\n解压进度提示（0.23.1）');
 /* 0.23.1：下载完成后的解压阶段，任务状态仍是 running、done==total，页面原来只显示
- * “下载中 100%”，用户没法判断后台是在解压还是卡住。现在按 extracting/ex_done/
- * ex_total 单独显示“解压中 xx%”；总量未知（内置回退解压）显示“解压中…”和滑动条。 */
-function anyClass(node, want) {
-  if (!node) return false;
-  if (typeof node.className === 'string' && node.className.split(/\s+/).indexOf(want) >= 0) return true;
-  const kids = node.children || [];
-  for (let i = 0; i < kids.length; i++) {
-    if (anyClass(kids[i], want)) return true;
-  }
-  return false;
+ * “下载中 100%”，用户没法判断后台是在解压还是卡住。按 extracting/ex_done/ex_total
+ * 在队列底部（与安装提示同一位置）显示“解压（文件名）：解压中 xx% · 已解压 / 总量”；
+ * 总量未知显示“解压中…”。提示不占用压缩包任务卡。 */
+function extNode(key) {
+  return extStateNodes.find((n) => n.getAttribute('data-src') === key);
 }
 let exListAnswer = {
   ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1, bd_conns: 8,
@@ -1571,17 +1573,17 @@ requests.length = 0;
 nodeFor('clear').onclick();
 drain();
 let exText = allText(nodeFor('tasks'));
-check('解压中卡片状态写「解压中」而不是「下载中」',
-      /解压中/.test(exText) && !/下载中/.test(exText), exText);
-check('解压进度显示百分比与已解压/总量',
-      /解压中 42%/.test(exText) && /420 B/.test(exText) && /1000 B/.test(exText), exText);
-check('解压进度条按 ex_done/ex_total 绘制',
-      anyClass(nodeFor('tasks'), 'bar') && !anyClass(nodeFor('tasks'), 'indet'),
-      exText);
+check('解压提示不占用压缩包任务卡',
+      !/解压中/.test(exText) && /下载中/.test(exText), exText);
+check('解压进度显示在队列底部（含百分比与已解压/总量）',
+      extNode('drive').style.display === 'block' &&
+      /解压（游戏\.pkg\.rar）：解压中 42% · 420 B \/ 1000 B/.test(extNode('drive').textContent) &&
+      extNode('link').style.display === 'none' && extNode('baidu').style.display === 'none',
+      extNode('drive').textContent);
 
 exListAnswer = Object.assign({}, exListAnswer, {
   tasks: [
-    { id: 71, state: 'running', src: 'drive', done: 1000, total: 1000, attempts: 0,
+    { id: 71, state: 'running', src: 'link', done: 1000, total: 1000, attempts: 0,
       speed: 0, name: '内置解压.zip', dir: '/data/homebrew/Pandownload', exists: null,
       extracting: true, ex_done: 0, ex_total: 0, err: '' },
   ],
@@ -1589,9 +1591,12 @@ exListAnswer = Object.assign({}, exListAnswer, {
 requests.length = 0;
 nodeFor('clear').onclick();
 drain();
-exText = allText(nodeFor('tasks'));
-check('解压总量未知时显示「解压中…」与滑动条',
-      /解压中…/.test(exText) && anyClass(nodeFor('tasks'), 'indet'), exText);
+exText = allText(nodeFor('tasks2'));
+check('解压总量未知时底部显示「解压中…」并按来源显示',
+      extNode('link').style.display === 'block' &&
+      /解压（内置解压\.zip）：解压中…/.test(extNode('link').textContent) &&
+      extNode('drive').style.display === 'none' &&
+      !/解压中/.test(exText), extNode('link').textContent);
 
 exListAnswer = Object.assign({}, exListAnswer, {
   tasks: [
@@ -1604,8 +1609,10 @@ requests.length = 0;
 nodeFor('clear').onclick();
 drain();
 exText = allText(nodeFor('tasks'));
-check('非解压任务不显示解压中',
-      /已完成/.test(exText) && !/解压中/.test(exText), exText);
+check('非解压任务不显示解压提示',
+      /已完成/.test(exText) && !/解压中/.test(exText) &&
+      extNode('drive').style.display === 'none' && extNode('drive').textContent === '',
+      exText);
 
 console.log('');
 if (failures) {

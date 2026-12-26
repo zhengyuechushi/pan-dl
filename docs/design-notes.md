@@ -194,8 +194,9 @@
   `rar_set_extract_progress()` 注册的回调（`dl_init()` 注册一次）；回调只更新内存字段并抢 `g_lock`，
   由 `arc_extract_begin()` / `arc_extract_end()`（worker 线程，未持 `g_lock` 的时段）包住解压调用。
   ZIP 的 `ex_total` 是会被尝试条目的 `file_size` 之和，RAR 用全包扫描 `all_unp_size`（至少按最大
-  pkg）；总量未知（0）时页面显示「解压中…」滑动条。**不要把这些回调改成在持有 `g_lock` 的路径里
-  调用**（解压发生在 worker 无锁段）；也不要让页面在 `extracting` 时继续显示「下载中」/速度。
+  pkg）；总量未知（0）时页面显示「解压中…」。**不要把这些回调改成在持有 `g_lock` 的路径里
+  调用**（解压发生在 worker 无锁段）；页面提示固定放队列底部（`.ext-state`，与 `.inst-state` 安装
+  提示同位置），**不要把解压状态塞回压缩包任务卡**（CI 断言 `taskNode()` 内不含 `extracting`）。
 
 ## 安全边界（明确写下来，别猜）
 

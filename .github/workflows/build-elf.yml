@@ -763,9 +763,16 @@ jobs:
               'extract progress callbacks are not wired through helper/builtin'
           assert '\\"extracting\\":%s,\\"ex_done\\":%lld,\\"ex_total\\":%lld,' in dl, \
               'extract progress fields are missing from /api/dl/list'
-          assert '!!t.extracting' in page and "'解压中 '" in page and \
-                 '@keyframes barslide' in page, \
-              'page does not render the extracting progress state'
+          assert 'class="note ext-state" data-src="drive"' in page and \
+                 'class="note ext-state" data-src="baidu"' in page and \
+                 'class="note ext-state" data-src="link"' in page and \
+                 "renderExtractNotes(all);" in page and "'解压（'" in page and \
+                 "解压中 " in page, \
+              'extract progress note is not rendered at the bottom of the queue'
+          tnode = page[page.index('function taskNode(t)'):
+                       page.index('function topFolder(')]
+          assert 'extracting' not in tnode, \
+              'extracting progress leaked back into the archive task card'
           print('ok')
           PY
 
