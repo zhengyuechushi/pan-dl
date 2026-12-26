@@ -773,6 +773,10 @@ jobs:
                        page.index('function topFolder(')]
           assert 'extracting' not in tnode, \
               'extracting progress leaked back into the archive task card'
+          assert 'var queueLoaded = false;' in page and \
+                 'if (queueLoaded && d.id > 0)' in page and \
+                 'if (!taskAlive)' in page, \
+              'stale install note is not hidden after its task is cleared from the queue'
           print('ok')
           PY
 

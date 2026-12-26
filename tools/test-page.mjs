@@ -1358,6 +1358,31 @@ check('新一次安装（gen 变化）自动恢复显示进度',
 instStatusAnswer = { ok: true, state: 'idle' };
 runPollTick();
 
+/* 0.23.1：旧任务被清出队列后，即使后端安装状态还停在 called（刷新/别的设备清除），
+ * 安装提示也不能再画出来；任务还在队列里时照常显示。 */
+console.log('\n安装提示随任务清出队列消失（0.23.1）');
+listTasks.length = 0;
+listTasks.push({ id: 501, name: 'X.pkg', dir: '/dl-x', src: 'drive', state: 'installed' });
+instStatusAnswer = {
+  ok: true, state: 'called', state_text: '安装中', id: 501, gen: 31,
+  name: 'X.pkg', path: '/dl-x/X.pkg', total: 100, served: 100, requests: 3,
+  has_rc: true, rc_hex: '0x00000000',
+};
+runPollTick();
+runPollTick();
+check('安装所属任务仍在队列时显示安装提示',
+      instNodeBySrc('drive').style.display === 'block' &&
+      /安装（X\.pkg）：安装中/.test(instNodeBySrc('drive').textContent),
+      instNodeBySrc('drive').textContent);
+listTasks.length = 0;
+runPollTick();
+runPollTick();
+check('安装所属任务被清出队列后旧提示消失（未点本页清除、刷新后同样）',
+      instStateNodes.every((n) => n.style.display === 'none'),
+      instStateNodes.map((n) => n.style.display).join(','));
+instStatusAnswer = { ok: true, state: 'idle' };
+runPollTick();
+
 route = prevInstRoute;
 
 console.log('\n压缩包密码与覆盖确认（0.17.6）');

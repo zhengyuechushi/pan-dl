@@ -1103,6 +1103,7 @@
   var instLastKey = '';
   var instDismissedKey = '';
   var lastTasks = [];
+  var queueLoaded = false;
   function taskSrcKey(t) {
     if (t && t.src === 'link') return 'link';
     if (t && t.src === 'baidu') return 'baidu';
@@ -1190,6 +1191,19 @@
         hideAllInstNotes();
         return;
       }
+      /* 0.23.1：这次安装所属的任务已被清出队列（本页/别的设备/刷新前清掉），
+       * 后端状态仍可能停在 called，旧安装提示不应再画出来；只隐藏显示，不动后台供数。 */
+      if (queueLoaded && d.id > 0) {
+        var taskAlive = false;
+        for (var ti = 0; ti < lastTasks.length; ti++) {
+          if (lastTasks[ti].id === d.id) { taskAlive = true; break; }
+        }
+        if (!taskAlive) {
+          instLastKey = '';
+          hideAllInstNotes();
+          return;
+        }
+      }
       instLastErr = '';
       var srcKey = resolveInstSrc(d);
       if (srcKey) instLastSrc = srcKey;
@@ -1270,6 +1284,7 @@
       }
       var all = data.tasks || [];
       lastTasks = all;
+      queueLoaded = true;
       var drive = [], link = [], baidu = [], running = 0;
       for (var i = 0; i < all.length; i++) {
         if (all[i].src === 'link') {
