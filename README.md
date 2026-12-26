@@ -7,7 +7,8 @@
 - 当前版本：**0.24.1**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
 - 形态：`Pan-DL_v0.24.1.elf`，约 1.2 MB（其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
-  自己编译的产物在 Actions 的 artifacts 里
+  自己编译的产物在 Actions 的 artifacts 里；本机编译的 ELF 归档在 `dist/elf/`
+  （当前版本在 `dist/elf/`，历史版本在 `dist/elf/history/`，`dist/` 不入库）
 - 主屏幕图标：由 payload 自己注册，点图标直接开控制页
 
 ## 一分钟装机
