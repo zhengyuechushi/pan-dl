@@ -17,8 +17,6 @@
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
-> 装过 0.11.0 的磁贴？先删掉 `/data/homebrew/QDLK85200/` 再重启，否则会有两个同名图标。
-
 **固件支持（0.23.0 起）**：构建改用 ps5-payload-sdk 提交 `dfcd88c5` 从源码编译，`crt` 的固件偏移表
 已含 14.00–14.42（旧版 v0.43 只认到 13.60，在 14.xx 上启动即返回 `-ENOSYS` 退出，所以 0.22.3 及更早
 不支持 14.xx）。14.42 目前只做了构建级适配（与 ps5-web-file-manager v1.18 同一套 SDK 偏移），
@@ -304,6 +302,15 @@ CI 会比对，不一致直接失败。
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |
 | [docs/archive/plan-stage3.md](docs/archive/plan-stage3.md) | 历史归档：0.3.0 之前的方案稿，已过时 |
+
+## 致谢
+
+部分思路与功能参考了以下开源项目，感谢各位作者的分享：
+
+- **owendswang** — [ps5-web-file-manager](https://github.com/owendswang/ps5-web-file-manager)（服务框架、网页资源加载、启动序列与图标注册）、[wfm-7zip-helper](https://github.com/owendswang/wfm-7zip-helper)（压缩包解压 helper 协议）
+- **phantomptr** — [ps5upload](https://github.com/phantomptr/ps5upload)（pkg 安装链路与提权方式）
+- **helloxzp** — [ps5-baidupan](https://github.com/helloxzp/ps5-baidupan)（待机保活接口与 USB 待机守卫）
+- **strongt1me** — [ps5-cooling-system-center-pro](https://github.com/strongt1me/ps5-cooling-system-center-pro)
 
 ## 许可
 
