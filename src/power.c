@@ -4,6 +4,8 @@
  * 保持在 MAIN_ON_STANDBY；不能保活的盘（USB 等）由 dl_standby_guard() 在进入
  * 500 后 1 秒内暂停并关文件，唤醒、盘回来后自动续传。已经交给 Sony 安装器的
  * 任务（inst_active）无论文件在哪个盘都保活到装完——这是用户拍板的方案 A。
+ * 0.24.1 起，暂停等压缩包密码 / 覆盖确认的任务（waiting）在自动模式下也算
+ * 保活对象：主机停在 500 等用户提交，不然约 1 分钟后落 300 断网。
  *
  * 主机端（Linux 构建）三个接口是桩：状态恒为 1000、保持/计时返回 0，这样
  * `make linux` 与 CI 冒烟能跑通同一条线程与接口，不会碰任何 PS5 符号。 */
@@ -116,6 +118,7 @@ power_thread(void *arg) {
   int last_quiet = -1;
   int pinned = 0;
   int inst_prev = 0;
+  int wait_keep_prev = 0;
 
   (void)arg;
   while(!g_stop) {
@@ -128,10 +131,12 @@ power_thread(void *arg) {
     int inst;
     int safe = 0;
     int unsafe = 0;
+    int wait = 0;
     int pin;
     int tick;
     int mode;
     int want_keep;
+    int wait_keep;
 
     /* 主机睡过一觉：墙钟跳得比单调钟多；深度睡眠唤醒后还可能从 300/500 回到
      * 1000。两种情况都进入 15 秒唤醒宽限：这期间不恢复任务，等 USB/M.2 挂好。 */
@@ -170,35 +175,55 @@ power_thread(void *arg) {
 
     mode = dl_standby_mode();
     inst = inst_active();
-    dl_power_running(&safe, &unsafe);
+    dl_power_running(&safe, &unsafe, &wait);
     /* 0.22.3：自动/永不休眠不再一律用 PowerTick 把主机钉在 1000。
      *   - 只有安全盘任务或安装：不阻止系统自动待机，由系统计时器把 1000 送进
      *     500，我们随后用 RequestToKeepMainOnStandby 把主机保持在 500（息屏、
-     *     低功耗，下载/解压/安装继续）；任务结束停止续期，约 10 秒后落 300。
+     *     低功耗，下载/解压/安装继续）；任务结束停止续期后落 300（有保活残留时
+     *     实测约 1 分钟；无保活时系统自行待机 1000 -> 500 后约 10 秒）。
      *   - 存在 USB 等非安全盘的 RUNNING 任务：仍每 30 秒 PowerTick 保持 1000，
      *     因为进入 500 后守卫会先暂停 USB 任务，它没法在 500 下继续下载。
      *   - 关闭（0）：沿用旧行为（有任务/安装就 PowerTick），但不请求保持，手动/
      *     自动待机后按系统默认落 300。
-     * 永不休眠（2）没有任务也算 pin：自动待机到 500 后一直保持不落 300。 */
-    pin = inst || safe > 0 || unsafe > 0 || mode == 2;
+     * 永不休眠（2）没有任务也算 pin：自动待机到 500 后一直保持不落 300。
+     * 0.24.1：暂停等待用户输入（压缩包密码 / 覆盖确认）的任务在自动（1）下也
+     * 算 pin——不续期主机约 1 分钟就会落 300，页面断网、密码根本没机会提交。
+     * 只续保持请求让主机停在 500，不 PowerTick；关闭（0）保持现状不受影响。 */
+    pin = inst || safe > 0 || unsafe > 0 || mode == 2 ||
+          (mode != 0 && wait > 0);
     tick = pin && (unsafe > 0 || mode == 0);
     if(pin) {
       if(!pinned) {
-        if(mode == 2 && !inst && safe == 0 && unsafe == 0) {
+        if(mode == 2 && !inst && safe == 0 && unsafe == 0 && wait == 0) {
           boot_trace("待机保活：永不休眠，允许系统自动待机并在 500 保持主机在线");
+        } else if(wait > 0 && !inst && safe == 0 && unsafe == 0) {
+          boot_trace("待机保活：任务等待用户输入（等待输入=%d），"
+                     "不阻止自动待机，到 500 后保持在线等待操作", wait);
         } else if(tick) {
           boot_trace("待机保活：USB 任务/关闭模式进行中（任务 安全盘=%d 非安全盘=%d，"
-                     "安装=%d），PowerTick 保持 1000", safe, unsafe, inst);
+                     "等待输入=%d 安装=%d），PowerTick 保持 1000",
+                     safe, unsafe, wait, inst);
         } else {
           boot_trace("待机保活：安全盘任务/安装进行中（安全盘=%d 非安全盘=%d，"
-                     "安装=%d），不阻止自动待机，到 500 后保持在线",
-                     safe, unsafe, inst);
+                     "等待输入=%d 安装=%d），不阻止自动待机，到 500 后保持在线",
+                     safe, unsafe, wait, inst);
         }
       }
     } else if(pinned) {
-      boot_trace("待机保活：没有进行中的任务/安装，停止保活");
+      boot_trace("待机保活：没有进行中的任务/安装/等待输入，停止保活");
     }
     pinned = pin;
+
+    wait_keep = (mode == 1 && wait > 0) ? 1 : 0;
+    if(wait_keep != wait_keep_prev) {
+      if(wait_keep) {
+        boot_trace("待机保活：等待输入保活开始（等待输入=%d，压缩包等密码/覆盖确认）",
+                   wait);
+      } else {
+        boot_trace("待机保活：等待输入保活结束（等待输入=%d）", wait);
+      }
+      wait_keep_prev = wait_keep;
+    }
 
     if(tick) {
       if(last_tick == 0 || mono - last_tick >= POWER_TICK_MS) {
@@ -220,25 +245,26 @@ power_thread(void *arg) {
       inst_prev = inst;
     }
 
-    /* 自动（1）：安全盘/非安全盘上有 RUNNING 任务就续请求（非安全盘会被守卫
-     * 在 1 秒内暂停，暂停落地后 unsafe 归零才停止续请求，这样暂停过程中不会
-     * 掉进深度睡眠）；安装进行中则无论文件在哪个盘都保活到装完。永不休眠（2）
-     * 不依赖任务，一直续请求。请求在 1000 时就已开始续，系统自动待机进入 500
-     * 的瞬间就能接住。关闭（0）不请求保持。 */
+    /* 自动（1）：安全盘/非安全盘上有 RUNNING 任务、或有任务在等用户输入
+     * （压缩包密码/覆盖确认），就续请求（非安全盘会被守卫在 1 秒内暂停，暂停
+     * 落地后 unsafe 归零才停止续请求，这样暂停过程中不会掉进深度睡眠）；安装
+     * 进行中则无论文件在哪个盘都保活到装完。永不休眠（2）不依赖任务，一直续
+     * 请求。请求在 1000 时就已开始续，系统自动待机进入 500 的瞬间就能接住。
+     * 关闭（0）不请求保持。 */
     want_keep = g_keep_supported != 0 &&
                 (mode == 2 ||
-                 (mode == 1 && (safe > 0 || unsafe > 0 || inst)));
+                 (mode == 1 && (safe > 0 || unsafe > 0 || wait > 0 || inst)));
     if(!want_keep) {
       if(g_keeping) {
-        boot_trace("待机保活：停止请求保持（模式=%d 任务=%d 安装=%d 支持=%d）",
-                   mode, safe + unsafe, inst, g_keep_supported);
+        boot_trace("待机保活：停止请求保持（模式=%d 任务=%d 等待输入=%d 安装=%d 支持=%d）",
+                   mode, safe + unsafe, wait, inst, g_keep_supported);
         g_keeping = 0;
       }
       last_keep = 0;
     } else {
       if(!g_keeping) {
-        boot_trace("待机保活：开始请求保持在待机准备态（模式=%d 任务=%d 安装=%d）",
-                   mode, safe + unsafe, inst);
+        boot_trace("待机保活：开始请求保持在待机准备态（模式=%d 任务=%d 等待输入=%d 安装=%d）",
+                   mode, safe + unsafe, wait, inst);
         g_keeping = 1;
       }
       if(last_keep == 0 || mono - last_keep >= POWER_KEEP_MS) {

@@ -205,9 +205,12 @@ int dl_set_standby_mode(int mode);
  * 自动恢复名单里由待机暂停的任务。只处理自己暂停的，不碰用户手动暂停的。 */
 void dl_standby_guard(int quiet);
 
-/* 当前 RUNNING 任务数：*safe 安全盘（/data、M.2 原始挂载），*unsafe 非安全盘
- * （USB 等）。任一非 0 时电源线程会请求保活并阻止自动待机。 */
-void dl_power_running(int *safe, int *unsafe);
+/* 当前任务数：*safe 安全盘（/data、M.2 原始挂载）上的 RUNNING 任务，*unsafe
+ * 非安全盘（USB 等）上的 RUNNING 任务，*waiting 暂停等待用户输入的任务
+ * （压缩包密码 need_pwd / 覆盖确认 need_overwrite；0.24.1 起）。safe/unsafe
+ * 任一非 0 时电源线程按原策略保活；waiting 非 0 时自动模式也保持 500 在线，
+ * 等用户提交输入，避免等待期间主机落 300 断网。 */
+void dl_power_running(int *safe, int *unsafe, int *waiting);
 
 /* 0.19.0 百度单文件分片连接数（settings.txt 的 bd_conns=，默认 8、范围 1–16）。
  * 只影响百度任务的 dl_segmented 工作线程数；夸克与直链仍固定 SEG_CONNS(8)。 */

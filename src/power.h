@@ -3,8 +3,9 @@
 /* 0.19.0 待机保持（参照 ps5-baidupan 真机验证过的三个系统调用；0.22.3 起
  * 自动/永不休眠不再用 PowerTick 把主机钉在 1000，见下）。
  *
- * 按键待机或系统自动待机后先进入 MAIN_ON_STANDBY（500），约 10 秒后进入深度
- * 睡眠（300，断网、进程冻结）。sceSystemStateMgrRequestToKeepMainOnStandby(name)
+ * 按键待机或系统自动待机后先进入 MAIN_ON_STANDBY（500），之后进入深度
+ * 睡眠（300，断网、进程冻结）：没有保持请求时实测约 10 秒；有请求在续、
+ * 然后停续时约 1 分钟（最后一次请求过期）。sceSystemStateMgrRequestToKeepMainOnStandby(name)
  * 请求保持在 500，请求会自己过期，需要每 5 秒用两个名字轮流续；任务结束不再续，
  * 主机照常睡。sceSystemServicePowerTick() 重置自动待机计时（使系统不进 500）：
  * 0.22.3 起只在有 USB 等非安全盘 RUNNING 任务、或待机休眠模式为关闭且仍有任务/
@@ -14,7 +15,12 @@
  * 值里，仍传一个缓冲区兜底）。
  *
  * 只用这三个接口；不要凭名字去试别的系统调用（ps5-baidupan 实测
- * ExtendShutdownTimer 返回成功但无效，还会让主机卡在深度睡眠只能断电）。 */
+ * ExtendShutdownTimer 返回成功但无效，还会让主机卡在深度睡眠只能断电）。
+ *
+ * 0.24.1：等待用户输入（压缩包密码 / 覆盖确认）的暂停任务也保活——自动模式下
+ * 继续每 5 秒续 RequestToKeepMainOnStandby 停在 500，让页面可访问、等用户提交；
+ * 否则停止续期后实测约 1 分钟落 300 断网（无任何保活时系统自行待机 1000 -> 500
+ * 再约 10 秒落 300）。关闭（0）不因等待输入保活。 */
 
 #define POWER_STATE_WORKING 1000
 #define POWER_STATE_MAIN_ON_STANDBY 500

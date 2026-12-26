@@ -6655,16 +6655,27 @@ dl_set_standby_mode(int mode) {
 }
 
 void
-dl_power_running(int *safe, int *unsafe) {
+dl_power_running(int *safe, int *unsafe, int *waiting) {
   int s = 0;
   int u = 0;
+  int w = 0;
   int i;
 
   pthread_mutex_lock(&g_lock);
   for(i = 0; i < g_count; i++) {
     const dl_task *t = &g_task[i];
 
-    if(!t->id || t->state != DL_RUNNING) {
+    if(!t->id) {
+      continue;
+    }
+    /* 0.24.1：压缩包等密码 / 等覆盖确认的暂停任务也要保活——主机停在 500
+     * 页面才可访问，用户才来得及输入。它们不是 DL_RUNNING，不单独计数就会被
+     * 当成“没有进行中的任务”，约 1 分钟后落 300 断网。 */
+    if(t->state == DL_PAUSED && (t->need_pwd || t->need_overwrite)) {
+      w++;
+      continue;
+    }
+    if(t->state != DL_RUNNING) {
       continue;
     }
     if(storage_is_safe(t->dir)) {
@@ -6679,6 +6690,9 @@ dl_power_running(int *safe, int *unsafe) {
   }
   if(unsafe) {
     *unsafe = u;
+  }
+  if(waiting) {
+    *waiting = w;
   }
 }
 
