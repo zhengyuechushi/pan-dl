@@ -89,6 +89,12 @@ typedef int (*rar_range_read_fn)(void *ctx, long long off, size_t len,
 int zip_pick_pkg(zip_range_read_fn rd, void *ctx, long long file_size,
                  rar_pkg_info *best, zip_arc_entry **out_entries,
                  int *out_count, char *reason, size_t reason_cap);
+/* 0.26.0 分卷 ZIP 下载前加密预检：只读末卷尾部 EOCD 与中央目录（CD 完整落在
+ * 末卷内时）判断是否有加密条目。返回 1 已判定（*encrypted 0/1）；0 无法判定
+ * （非 ZIP/zip64/CD 跨卷/损坏，reason 说明）；-1 读取失败。 */
+int zip_split_tail_encrypted(zip_range_read_fn rd, void *ctx,
+                             long long end_vol_size, int *encrypted,
+                             char *reason, size_t reason_cap);
 int rar_pick_pkg(rar_range_read_fn rd, void *ctx, long long file_size,
                  rar_pkg_info *best, char *reason, size_t reason_cap);
 

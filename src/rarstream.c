@@ -2038,6 +2038,159 @@ out:
   return res;
 }
 
+/* 0.26.0：分卷 ZIP 下载前加密预检（WinZip 分卷 .z01…+.zip / 数字分卷 .zip.001…）。
+ * 只读末卷尾部：找 EOCD，若中央目录完整落在末卷内（标准布局紧邻 EOCD 之前的
+ * cd_size 字节）则扫描全部 CD 项判断是否有加密条目（通用标志位 bit0/bit6、
+ * 压缩方式 99 或 AES extra 0x9901）。返回 1 已判定（*encrypted 0/1）；0 无法
+ * 判定（非 ZIP/zip64/中央目录跨卷/损坏，reason 说明）；-1 读取失败。 */
+int
+zip_split_tail_encrypted(zip_range_read_fn rd, void *ctx,
+                         long long end_vol_size, int *encrypted, char *reason,
+                         size_t reason_cap) {
+  const size_t TAIL_CAP = 22u + 65535u;
+  unsigned char *tbuf = NULL;
+  unsigned char *cd = NULL;
+  long long tail_off;
+  size_t tlen;
+  long long epos = -1;
+  long long epass2 = -1;
+  long long eocd_abs;
+  uint64_t tot;
+  uint64_t cs;
+  uint64_t k;
+  size_t p;
+  int enc = 0;
+
+  if(reason && reason_cap) {
+    reason[0] = 0;
+  }
+  if(encrypted) {
+    *encrypted = 0;
+  }
+  if(!rd || !encrypted || end_vol_size < 22) {
+    return set_reason(0, reason, reason_cap, "末卷太小，不是 ZIP");
+  }
+  tlen = (end_vol_size < (long long)TAIL_CAP) ? (size_t)end_vol_size : TAIL_CAP;
+  tail_off = end_vol_size - (long long)tlen;
+  tbuf = (unsigned char *)malloc(tlen);
+  if(!tbuf) {
+    return set_reason(0, reason, reason_cap, "内存不足");
+  }
+  if(rd(ctx, tail_off, tlen, tbuf) != 0) {
+    free(tbuf);
+    return set_reason(-1, reason, reason_cap, "读取末卷尾部失败");
+  }
+  for(long long i = (long long)tlen - 22; i >= 0; i--) {
+    uint32_t sig = le32(tbuf + i);
+    size_t clen;
+
+    if(sig != ZIP_EOCD_SIG) {
+      continue;
+    }
+    clen = le16(tbuf + i + 20);
+    if(i + 22 + (long long)clen == (long long)tlen) {
+      epos = i;
+      break;
+    }
+    if(epass2 < 0 && i + 22 + (long long)clen <= (long long)tlen) {
+      epass2 = i;
+    }
+  }
+  if(epos < 0) {
+    epos = epass2;
+  }
+  if(epos < 0) {
+    free(tbuf);
+    return set_reason(0, reason, reason_cap, "未找到 ZIP 结束记录");
+  }
+  {
+    const unsigned char *e = tbuf + epos;
+    uint32_t tot16 = le16(e + 10);
+    uint32_t cs32 = le32(e + 12);
+    uint32_t co32 = le32(e + 16);
+
+    if(tot16 == 0xffffu || cs32 == 0xffffffffu || co32 == 0xffffffffu) {
+      free(tbuf);
+      return set_reason(0, reason, reason_cap, "ZIP64 分卷跳过加密预检");
+    }
+    tot = tot16;
+    cs = cs32;
+  }
+  if(tot == 0 || cs == 0) {
+    free(tbuf);
+    return set_reason(0, reason, reason_cap, "中央目录为空");
+  }
+  if(cs > (4ULL << 20)) {
+    free(tbuf);
+    return set_reason(0, reason, reason_cap, "中央目录过大，跳过加密预检");
+  }
+  eocd_abs = tail_off + epos;
+  if((uint64_t)eocd_abs < cs) {
+    free(tbuf);
+    return set_reason(0, reason, reason_cap, "中央目录跨卷，跳过加密预检");
+  }
+  free(tbuf);
+  cd = (unsigned char *)malloc((size_t)cs);
+  if(!cd) {
+    return set_reason(0, reason, reason_cap, "内存不足");
+  }
+  if(rd(ctx, eocd_abs - (long long)cs, (size_t)cs, cd) != 0) {
+    free(cd);
+    return set_reason(-1, reason, reason_cap, "读取中央目录失败");
+  }
+  p = 0;
+  for(k = 0; k < tot; k++) {
+    const unsigned char *h;
+    uint16_t flags;
+    uint16_t method;
+    size_t fn_len;
+    size_t ex_len;
+    size_t cm_len;
+    size_t rec_len;
+    size_t ep;
+    int has_aes = 0;
+
+    if(p + 46 > (size_t)cs || le32(cd + p) != ZIP_CDIR_SIG) {
+      free(cd);
+      return set_reason(0, reason, reason_cap, "中央目录项损坏");
+    }
+    h = cd + p;
+    flags = le16(h + 8);
+    method = le16(h + 10);
+    fn_len = le16(h + 28);
+    ex_len = le16(h + 30);
+    cm_len = le16(h + 32);
+    rec_len = 46 + fn_len + ex_len + cm_len;
+    if(rec_len > (size_t)cs - p) {
+      free(cd);
+      return set_reason(0, reason, reason_cap, "中央目录项字段不完整");
+    }
+    ep = 0;
+    while(ep + 4 <= ex_len) {
+      const unsigned char *xb = h + 46 + fn_len;
+      uint16_t eid = le16(xb + ep);
+      uint16_t esz = le16(xb + ep + 2);
+
+      if((size_t)esz > ex_len - ep - 4) {
+        break;
+      }
+      if(eid == 0x9901u) {
+        has_aes = 1;
+      }
+      ep += (size_t)esz + 4;
+    }
+    /* 目录条目不算加密内容 */
+    if(!(fn_len > 0 && h[46 + fn_len - 1] == '/') &&
+       ((flags & 1u) || (flags & 0x40u) || method == 99 || has_aes)) {
+      enc = 1;
+    }
+    p += rec_len;
+  }
+  free(cd);
+  *encrypted = enc;
+  return 1;
+}
+
 /* --------------------------------------------------- Path B 流式解压 -- */
 
 #define RAR_RING_BYTES (16u * 1024u * 1024u)

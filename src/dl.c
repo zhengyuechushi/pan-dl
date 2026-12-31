@@ -3216,6 +3216,26 @@ arc_split_same_group(const arc_split_info *me, const char *name,
   return 1;
 }
 
+/* 0.25.0 起流式相关大量用到；定义在文件后部（split_stream_fmt 前）。 */
+static int split_ci_ends(const char *s, const char *lit);
+
+/* 0.26.0：是否为 ZIP 分卷（WinZip 分卷 .z01…+.zip，或数字分卷 .zip.001…）。
+ * 普通单卷 .zip 解析为 ARC_SPLIT_ZIP number=0，是否真的是分卷另由
+ * arc_split_active_locked 按队列判断。 */
+static int
+arc_split_is_zip_kind(const arc_split_info *me) {
+  if(!me) {
+    return 0;
+  }
+  if(me->kind == ARC_SPLIT_ZIP) {
+    return 1;
+  }
+  if(me->kind == ARC_SPLIT_NUM && split_ci_ends(me->key, ".zip")) {
+    return 1;
+  }
+  return 0;
+}
+
 /* 是否为激活的分卷组：旧式 base.rar 只有队列里出现同组 .rNN 才算分卷；
  * 数字分卷 .NNN 只对常见压缩包 base 或存在同组其它编号时才算，避免把普通
  * foo.001 当压缩包。需持有 g_lock。 */
@@ -3945,6 +3965,186 @@ dl_split_space_preflight(dl_task *t, long long own_total, const char *hdrs,
   return 1;
 }
 
+/* 0.26.0：分卷 ZIP 下载前加密预检。读末卷（WinZip 分卷的 .zip / 数字分卷的
+ * .00N）尾部 EOCD 与中央目录标志位；发现加密且尚无密码时整组暂停要求先输入
+ * 密码（与 RAR 分卷预检一致），不再等整组下载完才由 helper 报需要密码。
+ * 返回 1 继续（未加密/已提供密码/无法判定），-2 已暂停等待密码。 */
+static int
+dl_split_zip_preflight(dl_task *t, const char *hdrs, const char *ua) {
+  arc_split_info me;
+  dl_task *tmp = NULL;
+  zip_http_rd rd;
+  char reason[160];
+  char vhdrs[QUARK_COOKIE_MAX + 96];
+  const char *vua = ua;
+  char fresh[QUARK_URL_MAX];
+  char qerr[300];
+  char end_name[512];
+  long long vend = 0;
+  int maxnum = -1;
+  int endnum;
+  int self = 0;
+  int i;
+  int enc = 0;
+  int zrc;
+
+  if(!t || !t->id || !t->name[0] || !arc_split_parse_name(t->name, &me)) {
+    return 1;
+  }
+  if(t->pwd[0] || !arc_split_is_zip_kind(&me)) {
+    return 1;
+  }
+  tmp = (dl_task *)calloc(1, sizeof(*tmp));
+  if(!tmp) {
+    return 1;
+  }
+  end_name[0] = 0;
+  reason[0] = 0;
+  pthread_mutex_lock(&g_lock);
+  if(!arc_split_detect_locked(t, &me)) {
+    pthread_mutex_unlock(&g_lock);
+    free(tmp);
+    return 1;
+  }
+  for(i = 0; i < g_count; i++) {
+    dl_task *e = &g_task[i];
+    arc_split_info it;
+
+    if(!e->id || strcmp(e->dir, t->dir) != 0) {
+      continue;
+    }
+    if(!arc_split_same_group(&me, e->name, &it)) {
+      continue;
+    }
+    if(it.number > maxnum) {
+      maxnum = it.number;
+    }
+  }
+  if(me.kind == ARC_SPLIT_ZIP) {
+    endnum = 0; /* WinZip 分卷 ZIP 的末卷 .zip（中央目录在它这里） */
+    if(maxnum < 1) {
+      pthread_mutex_unlock(&g_lock);
+      free(tmp);
+      return 1;
+    }
+  } else {
+    endnum = maxnum; /* 数字分卷的末卷 .00N */
+  }
+  if(endnum < 0) {
+    pthread_mutex_unlock(&g_lock);
+    free(tmp);
+    return 1;
+  }
+  for(i = 0; i < g_count; i++) {
+    dl_task *e = &g_task[i];
+    arc_split_info it;
+
+    if(!e->id || strcmp(e->dir, t->dir) != 0) {
+      continue;
+    }
+    if(!arc_split_same_group(&me, e->name, &it) || it.number != endnum) {
+      continue;
+    }
+    snprintf(tmp->name, sizeof(tmp->name), "%s", e->name);
+    snprintf(tmp->url, sizeof(tmp->url), "%s", e->url);
+    snprintf(tmp->fid, sizeof(tmp->fid), "%s", e->fid);
+    snprintf(tmp->srcpath, sizeof(tmp->srcpath), "%s", e->srcpath);
+    tmp->src = task_src(e);
+    self = (e == t);
+    vend = e->arc_vol_size > 0 ? e->arc_vol_size :
+           (e->total > 0 ? e->total : 0);
+    break;
+  }
+  if(tmp->name[0]) {
+    snprintf(end_name, sizeof(end_name), "%s", tmp->name);
+  }
+  pthread_mutex_unlock(&g_lock);
+  if(!tmp->name[0]) {
+    free(tmp);
+    return 1;
+  }
+  if(self) {
+    snprintf(vhdrs, sizeof(vhdrs), "%s", hdrs ? hdrs : "");
+    if(t->total > 0) {
+      vend = t->total;
+    }
+  } else {
+    qerr[0] = 0;
+    fresh[0] = 0;
+    if(tmp->src == DL_SRC_BAIDU && tmp->srcpath[0]) {
+      int dlna = 0;
+      int classic = 0;
+
+      if(bd_mint_link(tmp, &dlna, &classic, qerr, sizeof(qerr)) != 0) {
+        boot_trace("下载完成后安装（分卷）%s：分卷 ZIP 加密预检跳过（末卷 %s "
+                   "取直链失败：%.80s）",
+                   t->name, end_name, qerr[0] ? qerr : "百度接口失败");
+        free(tmp);
+        return 1;
+      }
+    } else if(tmp->fid[0]) {
+      if(quark_direct_fresh(tmp->fid, fresh, sizeof(fresh), qerr,
+                            sizeof(qerr))) {
+        boot_trace("下载完成后安装（分卷）%s：分卷 ZIP 加密预检跳过（末卷 %s "
+                   "取直链失败：%.80s）",
+                   t->name, end_name, qerr[0] ? qerr : "夸克接口失败");
+        free(tmp);
+        return 1;
+      }
+      snprintf(tmp->url, sizeof(tmp->url), "%s", fresh);
+      dl_set_cookie(quark_download_cookie());
+    } else if(!tmp->url[0]) {
+      free(tmp);
+      return 1;
+    }
+    vua = task_ua(tmp);
+    hdr_snapshot_for(tmp, vhdrs, sizeof(vhdrs));
+  }
+  if(vend <= 0) {
+    long long pt = -1;
+
+    if(dl_probe_total(tmp, vhdrs, vua, &pt) < 0 || pt <= 0) {
+      boot_trace("下载完成后安装（分卷）%s：分卷 ZIP 加密预检跳过（末卷 %s "
+                 "取大小失败）",
+                 t->name, end_name);
+      free(tmp);
+      return 1;
+    }
+    vend = pt;
+  }
+  memset(&rd, 0, sizeof(rd));
+  rd.url = tmp->url;
+  rd.hdrs = vhdrs[0] ? vhdrs : NULL;
+  rd.ua = vua;
+  rd.cancel = &t->cancel;
+  zrc = zip_split_tail_encrypted(zip_http_range_read, &rd, vend, &enc, reason,
+                                 sizeof(reason));
+  free(tmp);
+  if(t->cancel) {
+    return -2;
+  }
+  if(zrc == 1 && enc) {
+    arc_split_mark_need_pwd(t, "压缩包已加密，请输入密码");
+    boot_trace("下载完成后安装（分卷）%s：预检末卷 %s 中央目录发现加密条目，"
+               "下载前暂停等待输入密码",
+               t->name, end_name);
+    return -2;
+  }
+  if(zrc == 1) {
+    boot_trace("下载完成后安装（分卷）%s：预检末卷 %s 中央目录未发现加密，继续下载",
+               t->name, end_name);
+  } else if(zrc == 0) {
+    boot_trace("下载完成后安装（分卷）%s：无法在下载前判定加密（%s），"
+               "由流式解压按需要求密码",
+               t->name, reason[0] ? reason : "未知原因");
+  } else {
+    boot_trace("下载完成后安装（分卷）%s：读取末卷 %s 尾部失败（%s），"
+               "跳过加密预检",
+               t->name, end_name, rd.net_fail ? "网络错误" : "Range 读取失败");
+  }
+  return 1;
+}
+
 /* 0.17.9：分卷 RAR 下载前预检。只读当前卷头（HTTP Range），识别：
  * - 头/文件名加密（RAR4 MHD_PASSWORD / RAR5 Crypt 头）或任一文件条目加密：
  *   还没有密码时暂停整组并要求先输入密码，输入后再下载；
@@ -3966,10 +4166,18 @@ dl_split_preflight(dl_task *t, long long total, int can_range, const char *hdrs,
     return 1;
   }
   if(!rar_name_is_rar(t->name)) {
-    boot_trace("下载完成后安装（分卷）%s：非 RAR 分卷（%s），跳过下载前头部预检，"
-               "下载后由 helper 解压", t->name, t->name);
+    int zrc;
+
+    boot_trace("下载完成后安装（分卷）%s：非 RAR 分卷（%s），跳过 RAR 头部预检，"
+               "下载后由 wfm-7zip-helper 解压", t->name, t->name);
     if(dl_split_space_preflight(t, total, hdrs, ua, 0, NULL, 0) != 1) {
       return -2;
+    }
+    /* 0.26.0：分卷 ZIP 在下载前读末卷中央目录判定是否加密，加密且无密码时
+     * 第一阶段（末卷）就暂停要求输入密码，不必等整组下完由 helper 报错。 */
+    zrc = dl_split_zip_preflight(t, hdrs, ua);
+    if(zrc != 1) {
+      return zrc;
     }
     return 1;
   }
@@ -5513,11 +5721,12 @@ arc_extract_cancel(void *ctx) {
 
 /* ---------------- 0.25.0 分卷压缩包边下边解（B2 流式 helper） ----------------
  *
- * 满足条件的组（RAR 分卷 / 7z 数字分卷，且开启了自动安装）：
- *   - 下载按卷顺序进行：RAR 1..N，7z 先末卷再 1..N-1（helper 打开 7z 要先读
- *     末尾目录），由 pump_locked 里的 arc_split_stream_gate_locked 保证同组
- *     同时只下一卷；
- *   - 首卷（7z 还要等末卷）就绪后立即起后台线程调用 helper EXTRACT_STREAM，
+ * 满足条件的组（RAR 分卷 / 数字分卷 .7z.001、.zip.001 / WinZip 分卷 ZIP
+ * .z01…+.zip，且开启了自动安装）：
+ *   - 下载按卷顺序进行：RAR 1..N；7z/.zip.001 先末卷再 1..N-1；WinZip 分卷
+ *     ZIP 先末卷 .zip 再 .z01..N（helper 打开要先读末尾目录/中央目录），由
+ *     pump_locked 里的 arc_split_stream_gate_locked 保证同组同时只下一卷；
+ *   - 入口卷与首卷就绪后立即起后台线程调用 helper EXTRACT_STREAM，
  *     helper 缺下一卷时阻塞等待它出现，下载与解压重叠；
  *   - 全部卷下载完成后由原来的收尾选举任务 dl_archive_after_finish_inner 接管
  *     流式结果：成功直接走 archive_finish_commit；helper 不支持/通信失败时
@@ -5592,7 +5801,9 @@ split_ci_ends(const char *s, const char *lit) {
   return 1;
 }
 
-/* RAR 分卷 0，7z 数字分卷 1，其它 -1（zip.001 等不参与流式）。 */
+/* 流式解压格式：RAR 分卷（.partNN.rar / .rar+.rNN）0；数字分卷（.7z.001、
+ * .zip.001…）1；WinZip 分卷 ZIP（.z01…+.zip）2；其它 -1（不参与流式，走
+ * 整组下载完后的普通 helper 解压）。 */
 static int
 split_stream_fmt(const arc_split_info *me) {
   if(!me) {
@@ -5601,7 +5812,11 @@ split_stream_fmt(const arc_split_info *me) {
   if(me->kind == ARC_SPLIT_PART || me->kind == ARC_SPLIT_OLD) {
     return 0;
   }
-  if(me->kind == ARC_SPLIT_NUM && split_ci_ends(me->key, ".7z")) {
+  if(me->kind == ARC_SPLIT_ZIP) {
+    return 2;
+  }
+  if(me->kind == ARC_SPLIT_NUM &&
+     (split_ci_ends(me->key, ".7z") || split_ci_ends(me->key, ".zip"))) {
     return 1;
   }
   return -1;
@@ -5731,13 +5946,17 @@ arc_split_stream_gate_locked(const dl_task *t) {
     return 0;
   }
   start = (me.kind == ARC_SPLIT_OLD) ? 0 : 1;
-  if(fmt == 1) {
-    /* 7z：先下末卷（helper 打开时要读末尾目录），再 1..N-1。 */
-    if(maxnum >= start) {
-      order[norder++] = maxnum;
-    }
-    for(i = start; i < maxnum && norder < DL_MAX; i++) {
-      order[norder++] = i;
+  if(fmt == 1 || fmt == 2) {
+    /* 先下末卷（helper 打开时要读末尾目录/中央目录），再 1..N：
+     *   数字分卷（7z/zip.001）：末卷是最大编号 maxnum（.00N）；
+     *   WinZip 分卷 ZIP：末卷是 .zip，编号记 0，之后 .z01（1）…。 */
+    int lastvol = (fmt == 2) ? 0 : maxnum;
+
+    order[norder++] = lastvol;
+    for(i = start; i <= maxnum && norder < DL_MAX; i++) {
+      if(i != lastvol) {
+        order[norder++] = i;
+      }
     }
   } else {
     for(i = start; i <= maxnum && norder < DL_MAX; i++) {
@@ -5844,7 +6063,7 @@ split_stream_thread(void *arg) {
                         "helper 不支持流式等卷");
     goto done;
   }
-  boot_trace("分卷边下边解 %s：首卷已就绪，启动流式解压（等后续卷下载完成）",
+  boot_trace("分卷边下边解 %s：入口卷已就绪，启动流式解压（等后续卷下载完成）",
              a->name);
   hrc = wfm_helper_extract_stream(a->first_path, a->out_dir, a->job_id,
                                   a->pwd, a->overwrite, a->wait_ms,
@@ -5874,6 +6093,7 @@ split_stream_maybe_start_locked(dl_task *t) {
   int start;
   int nvol = 0;
   dl_task *anchor;
+  dl_task *entry;
   dl_task *last;
   dl_task *e;
   split_stream_job *job = NULL;
@@ -5935,8 +6155,16 @@ split_stream_maybe_start_locked(dl_task *t) {
   }
   start = (me.kind == ARC_SPLIT_OLD) ? 0 : 1;
   anchor = split_member_locked(t->dir, &me, start);
-  last = split_member_locked(t->dir, &me, maxnum);
-  if(!anchor || !last) {
+  if(fmt == 2) {
+    /* WinZip 分卷 ZIP：入口是末卷 .zip（中央目录在它这里），进度镜像到首卷
+     * .z01；下载顺序由闸门保证 .zip → .z01 → .z02…。 */
+    entry = split_member_locked(t->dir, &me, 0);
+    last = NULL;
+  } else {
+    entry = anchor;
+    last = split_member_locked(t->dir, &me, maxnum);
+  }
+  if(!anchor || !entry || (fmt == 1 && !last)) {
     return;
   }
   if(!(anchor->arc_split_ready || anchor->state == DL_DONE ||
@@ -5973,12 +6201,22 @@ split_stream_maybe_start_locked(dl_task *t) {
     }
   }
   if(fmt == 1) {
-    /* 7z：打开时要读末尾目录，末卷也得先就绪。 */
+    /* 7z / .zip.001：打开时要读末尾目录/中央目录，末卷也得先就绪。 */
     if(!(last->arc_split_ready || last->state == DL_DONE ||
          last->state == DL_INSTALLED)) {
       return;
     }
     nvol = maxnum;
+  } else if(fmt == 2) {
+    /* WinZip 分卷 ZIP：入口末卷 .zip 先下完（中央目录在它这里），首卷 .z01
+     * 就绪后即可打开边下边解。卷大小顺序：.z01..zNN，最后一个为末卷 .zip。 */
+    if(!(entry->arc_split_ready || entry->state == DL_DONE ||
+         entry->state == DL_INSTALLED)) {
+      return;
+    }
+    nvol = maxnum + 1;
+  }
+  if(fmt == 1 || fmt == 2) {
     if(nvol <= 0 || nvol > 4096) {
       return;
     }
@@ -6001,8 +6239,18 @@ split_stream_maybe_start_locked(dl_task *t) {
         return;
       }
     }
+    if(fmt == 2) {
+      if(entry->arc_vol_size > 0) {
+        sizes[nvol - 1] = (unsigned long long)entry->arc_vol_size;
+      } else if(entry->total > 0) {
+        sizes[nvol - 1] = (unsigned long long)entry->total;
+      } else {
+        free(sizes);
+        return;
+      }
+    }
   }
-  if(path_join(final, sizeof(final), t->dir, anchor->name, "") != 0) {
+  if(path_join(final, sizeof(final), t->dir, entry->name, "") != 0) {
     free(sizes);
     return;
   }
@@ -6035,7 +6283,7 @@ split_stream_maybe_start_locked(dl_task *t) {
   arg->wait_ms = 3600000u; /* 每卷最多等 1 小时；暂停/取消会立刻中止 */
   arg->vol_count = nvol;
   arg->vol_sizes = sizes;
-  snprintf(arg->name, sizeof(arg->name), "%s", anchor->name);
+  snprintf(arg->name, sizeof(arg->name), "%s", entry->name);
 
   job->used = 1;
   job->state = SPLIT_STREAM_RUNNING;
@@ -6067,8 +6315,9 @@ split_stream_maybe_start_locked(dl_task *t) {
     return;
   }
   pthread_detach(th);
-  boot_trace("分卷边下边解 %s：后台启动流式解压（7z=%d 卷数=%d）", t->name,
-             fmt == 1, maxnum - start + 1);
+  boot_trace("分卷边下边解 %s：后台启动流式解压（fmt=%d 卷数=%d）", entry->name,
+             fmt,
+             fmt == 2 ? maxnum + 1 : (fmt == 1 ? maxnum : maxnum - start + 1));
 }
 
 /* 收尾任务接管流式解压结果：等待后台线程结束并返回 WFM_HLP_*；没有/需要

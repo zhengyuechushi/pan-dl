@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.25.2**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.26.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -84,6 +84,7 @@
 | 0.25.0 | **分卷压缩包边下边解（B2 内嵌流式 helper）**：Pan-DL 内嵌压缩的新版 `wfm-7zip-helper.elf`（raw deflate，运行时释放到 `/data/pan-dl/` 并由 ELF loader 启动，构建时把 `embed/wfm-7zip-helper.elf` 放好即可；找不到则退回本机 helper）；helper 协议新增 `QUERY_CAPS` 与 `EXTRACT_STREAM`（等待下一分卷 + 7z 卷大小表）；RAR 分卷按 1..N、7z 分卷先末卷再 1..N-1 顺序下载，首卷（7z 还需末卷）就绪即后台流式解压，缺卷阻塞等待、下载与解压重叠；全部卷完成后由收尾任务接管结果，旧版 helper、通信失败或暂停/取消自动回退整包解压；页面提示改为「已内置wfm-7zip-helper（分卷支持边下边解）」 |
 | 0.25.1 | **分卷实测修复 + 分卷 ZIP 支持**：修复 0.25.0 分卷边下边解三个实测问题——顺序闸门在前序卷暂停（等密码/用户暂停）时放行后卷导致越序下载、流式解压的密码/覆盖确认只抄首卷（首卷完成后已被清空）导致末卷输对密码仍反复“请输入密码”、二者叠加使流式解压起不来；新增 WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）识别、齐全检查与整组解压（helper 从 `.zip` 打开多卷 ZIP，先下完再解，不流式）；`分卷 ZIP 暂不支持` 改为提示补齐 .z01 分卷 |
 | 0.25.2 | **分卷边下边解进度显示 + 等卷超时修复**：后台流式解压的进度镜像到首卷任务，边下边解期间队列底部就显示「解压中 xx% · 已解压 / 总量」（不再等最后一卷下完才在收尾任务上出现），接管时从首卷挪到收尾任务避免两条提示；helper 等下一分卷的超时计时由无符号纳秒差改为有符号（`WfmStreamWaitExpired`），修掉秒进位时下溢成巨大值、等待不到 1 秒就报 `archive_missing_volume` 提前退出并反复从首卷重解的问题（需重编内嵌 helper） |
+| 0.26.0 | **ZIP 分卷边下边解 + 分卷 ZIP 下载前密码预检**：WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）与数字分卷 `.zip.001` 改为边下边解——下载顺序先末卷（`.zip`/`.00N`，helper 打开要先读中央目录/末尾目录）再 1..N，helper 新增 7-Zip 多卷 ZIP 惰性卷流（按卷在首次读取时等待下载完成）与 `.zip.001` 联合虚拟流 ZIP 支持；分卷 ZIP 下载前用 Range 读末卷尾部中央目录判断加密（通用标志位/AES），未提供密码时第一阶段就暂停要求输入密码（与 RAR 分卷预检一致，不再等全部下完才弹密码）；RAR、`.7z.001` 流式不变；需重编内嵌 helper |
 | 0.24.2 | **首次使用默认勾选「自动选择」与「省空间」**：无 `settings.txt` 时 `g_stream_install=1`、`g_trim_install=1`，新装/清空配置后打开页面即两项都勾选；已有 `settings.txt` 按保存值沿用（老用户 `trim=0` 不会自动变成勾选）；其余安装方式互斥、省空间二次确认与两项都不选时清 `trim` 的逻辑不变 |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
@@ -1140,6 +1141,33 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   否则 helper 起不来时按原逻辑回退内置解压。ShadowMountPlus 的 14.00/14.10 ShellCore 偏移只服务它
   自己的游戏挂载/注册，Pan-DL 不依赖 ShellCore，未引入。
 - 版本号升至 0.23.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）。
+
+## 0.26.0：ZIP 分卷边下边解 + 分卷 ZIP 下载前密码预检
+
+**背景**：0.25.1 起 WinZip 分卷 ZIP（`.z01/.z02…` + `.zip`）只是整组下载完后再整包解压，
+不边下边解；且加密分卷 ZIP 要等全部卷下载完、helper 整包解压失败后才弹「请输入密码」
+（`.zip.001` 数字分卷同样）。
+
+- **Pan-DL 流式格式扩展（`src/dl.c`）**：`split_stream_fmt` 新增 WinZip 分卷 ZIP（fmt 2）
+  与数字分卷 `.zip.001`（fmt 1）；顺序闸门对两者都先放行末卷（WinZip 是 `.zip`，数字分卷
+  是最大编号 `.00N`）再 1..N；`split_stream_maybe_start_locked` 对 WinZip 分卷 ZIP 以末卷
+  `.zip` 为 helper 入口（中央目录在它这里）、进度镜像到首卷 `.z01`，卷大小数组按
+  `.z01..zNN` 后跟末卷 `.zip` 传给 helper。RAR、`.7z.001` 行为不变。
+- **helper 流式 ZIP（独立仓库 `wfm-7zip-helper`，需重编）**：
+  - `WfmEngine.cpp` 新增 `WfmZipVolumeStream`：WinZip 分卷 ZIP 的各 `.zNN` 卷在流式模式下
+    按预检已知的卷大小返回惰性卷流，首次读取时才打开文件并等待它下载完成（每 100 ms 轮询、
+    可取消、1 小时/卷预算），7-Zip 多卷 ZIP 打开时不必等所有卷就绪，解压逐卷推进；
+  - `OpenSplit7zStream` 识别 `PK\x03\x04`（ZIP）签名：`.zip.001` 数字分卷用虚拟联合卷流
+    直接交给 7-Zip ZIP 处理器边下边解（不再先整组拼接落盘再解）；
+  - `WfmEngine.h` 注释说明 `volumeSizes` 对两种 ZIP 分卷的排列。
+- **分卷 ZIP 下载前密码预检（`src/rarstream.c/h`、`src/dl.c`）**：新增
+  `zip_split_tail_encrypted()`，只读末卷尾部 EOCD 与中央目录（CD 完整落在末卷内时），
+  扫描条目的加密标志位/AES extra；`dl_split_preflight` 非 RAR 分支在空间预检后调用
+  `dl_split_zip_preflight`，发现加密且尚无密码时 `arc_split_mark_need_pwd` 整组暂停要求在
+  下载前输入密码（与 RAR 分卷预检一致）。zip64 或 CD 跨卷无法判定时仅记日志，仍由流式
+  helper 按需报「需要密码」。
+- **版本**：`Makefile` / `assets/index.html` `PAGE_V` 升至 0.26.0；CI 更新版本断言并新增
+  0.26.0 静态断言块；`docs/verification.md` 增加 0.26.0 验收项。
 
 ## 0.25.2：分卷边下边解进度显示 + 等卷超时修复
 
