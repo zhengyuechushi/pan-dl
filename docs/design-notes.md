@@ -215,6 +215,11 @@
   `0x21/0x1B/0x1C` → DLC、其余 → 本体；`\x7FLIH`（PS5 增量补丁，0x30 小端 u64 → CNT）固定补丁。
   **只有 `INST_PKG_GAME` 才自动安装**，补丁/更新包、DLC、应用、其它与解析失败（UNKNOWN）一律跳过
   自动安装——宁可漏装（文件保留，用户可手动装）也不把补丁/DLC 装到主机或装到不兼容的本体上。
+  **0.28.3**：`TITLE_ID` 依次取 `PARAM.SFO` 的 `TITLE_ID` → `param.json`（条目 `0x2000`）的
+  `titleId`/`contentId` → `content_id`；远程预检（`dl_pkg_decide_remote()`）解析出本体但取不到
+  `TITLE_ID` 时不能当作“未安装”直接开始边下边装/省空间（省空间 `notkept=1` 后 worker 不再本地
+  复核，会漏掉已安装），必须返回 `DEFER` 让下载完成后由 `dl_pkg_skip_local()` 本地读盘判定；
+  预检三种结果（跳过/延后/继续）都写 `boot.log`。
   `inst_title_installed()` 仍要求 `/user/app/<TITLE_ID>`（或 `/mnt/ext0|ext1/app/<TITLE_ID>`，先经
   `storage_io`）里真有 `app.json` / `app.pkg` / `eboot.bin` / `sce_sys/param.sfo` / `sce_sys/param.json`，
   只有空目录不算。**PS5 PKG 安装的游戏目录里是 `app.json` + `app.pkg`（+ `app.crc`），没有 `eboot.bin`

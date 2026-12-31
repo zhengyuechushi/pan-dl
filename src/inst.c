@@ -203,12 +203,14 @@ inst_pkg_name(const char *name) {
  *     flags 置 0x00100000 或 0x40000000 → 补丁，type 为 0x21/0x1B/0x1C → DLC，
  *     其余 → 本体；
  *   - \x7FLIH 包（PS5 增量补丁，0x30 处小端 u64 指向 \x7FCNT）：一律补丁。
- * TITLE_ID 优先取 PARAM.SFO 的 TITLE_ID，否则取 content_id（0x40 起 36 字节）
- * 第一个 '-' 之后到 '_' 前的 9 位。所有偏移都对照 pkg 大小做边界检查。 */
+ * TITLE_ID 优先取 PARAM.SFO 的 TITLE_ID；PS5 的 param.json（条目 0x2000）只有
+ * titleId/contentId 时从它取；最后取 content_id（0x40 起 36 字节）第一个 '-'
+ * 之后到 '_' 前的 9 位。所有偏移都对照 pkg 大小做边界检查。 */
 #define INST_PKG_HEAD_LEN 0xA0
 #define INST_PKG_MAX_ENTRIES 1024u
 #define INST_PKG_MAX_META (256u * 1024u)
 #define INST_ENTRY_PARAM_SFO 0x1000u
+#define INST_ENTRY_PARAM_JSON 0x2000u
 #define INST_PKG_MAGIC_CNT 0x7F434E54u
 #define INST_PKG_MAGIC_FIH 0x7F464948u
 #define INST_PKG_MAGIC_LIH 0x7F4C4948u
@@ -360,6 +362,79 @@ inst_parse_sfo(const unsigned char *b, size_t n, char cat[8], char tid[10]) {
   }
 }
 
+/* 0.28.3：从 param.json（PS5 包的 0x2000 条目）里取一个字符串字段。
+ * 最小 JSON 扫描：找 "key" ，跳过空白与冒号，取后面引号内的值（处理 \" 转义）。
+ * 找不到返回空串。 */
+static void
+inst_json_str(const unsigned char *b, size_t n, const char *key, char *out,
+              size_t cap) {
+  size_t klen = strlen(key);
+  size_t i;
+
+  if(!out || !cap) {
+    return;
+  }
+  out[0] = 0;
+  for(i = 0; i + klen + 2 < n; i++) {
+    size_t j;
+    size_t k;
+
+    if(b[i] != '"' || memcmp(b + i + 1, key, klen) != 0 ||
+       b[i + 1 + klen] != '"') {
+      continue;
+    }
+    j = i + klen + 2;
+    while(j < n && (b[j] == ' ' || b[j] == '\t' || b[j] == '\r' ||
+                    b[j] == '\n')) {
+      j++;
+    }
+    if(j >= n || b[j] != ':') {
+      i = j;
+      continue;
+    }
+    j++;
+    while(j < n && (b[j] == ' ' || b[j] == '\t' || b[j] == '\r' ||
+                    b[j] == '\n')) {
+      j++;
+    }
+    if(j >= n || b[j] != '"') {
+      i = j;
+      continue;
+    }
+    j++;
+    k = 0;
+    while(j < n && b[j] != '"' && b[j] != '\0' && k + 1 < cap) {
+      if(b[j] == '\\' && j + 1 < n && b[j + 1] != '\0') {
+        j++;
+      }
+      out[k++] = (char)b[j++];
+    }
+    out[k] = 0;
+    return;
+  }
+}
+
+/* param.json 里 titleId（9 位 TITLE_ID）/ contentId（36 字节 content_id）。
+ * 只补空字段；解析不到就不动。 */
+static void
+inst_parse_param_json(const unsigned char *b, size_t n, char tid[10],
+                      char cid[40]) {
+  char tmp[48];
+
+  if(!tid[0]) {
+    inst_json_str(b, n, "titleId", tmp, sizeof(tmp));
+    if(tmp[0]) {
+      inst_copy_text(tid, 10, (const unsigned char *)tmp, strlen(tmp));
+    }
+  }
+  if(!cid[0]) {
+    inst_json_str(b, n, "contentId", tmp, sizeof(tmp));
+    if(tmp[0]) {
+      inst_copy_text(cid, 40, (const unsigned char *)tmp, strlen(tmp));
+    }
+  }
+}
+
 /* ps5upload pkg_info_kind：gp/dp→补丁、ac→DLC、gd→本体、gd*→应用、其余 other。 */
 static int
 inst_cat_kind(const char *cat) {
@@ -397,8 +472,10 @@ inst_pkg_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
   long long base = 0;
   unsigned int magic, count, table_off;
   unsigned int sfo_off = 0, sfo_len = 0;
+  unsigned int js_off = 0, js_len = 0;
   size_t hint;
   int have_sfo = 0;
+  int have_js = 0;
   int fih = 0, lih = 0;
   int out_kind = INST_PKG_UNKNOWN;
   char cat[8];
@@ -483,6 +560,10 @@ inst_pkg_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
           sfo_off = be32_at(e + 0x10);
           sfo_len = be32_at(e + 0x14);
           have_sfo = 1;
+        } else if(be32_at(e) == INST_ENTRY_PARAM_JSON && !have_js) {
+          js_off = be32_at(e + 0x10);
+          js_len = be32_at(e + 0x14);
+          have_js = 1;
         }
       }
     }
@@ -496,6 +577,17 @@ inst_pkg_scan(inst_pkg_read_fn rd, void *ctx, long long start_off,
     if(meta &&
        rd(ctx, start_off + base + (long long)sfo_off, meta, sfo_len) == 0) {
       inst_parse_sfo(meta, sfo_len, cat, tid);
+    }
+    free(meta);
+  }
+  /* 0.28.3：PS5 包（param.json 在 0x2000 条目）里 TITLE_ID 不一定写进 SFO；
+   * SFO 没给出 TITLE_ID（或 SFO 读取失败）时再从 param.json 的 titleId 取。 */
+  if(!tid[0] && have_js && js_len > 0 && js_len <= INST_PKG_MAX_META &&
+     inst_in_range(base + (long long)js_off, (long long)js_len, pkg_size)) {
+    meta = (unsigned char *)malloc(js_len);
+    if(meta &&
+       rd(ctx, start_off + base + (long long)js_off, meta, js_len) == 0) {
+      inst_parse_param_json(meta, js_len, tid, cid);
     }
     free(meta);
   }

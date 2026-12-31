@@ -2901,12 +2901,13 @@ dl_pkg_remote_read(void *vctx, long long off, unsigned char *buf, size_t len) {
 #define DL_PKG_DECIDE_SKIP 1
 #define DL_PKG_DECIDE_DEFER 2
 
-/* 通过 Range 预读 pkg 头（含条目表与 PS4 PARAM.SFO），按 ps5upload pkg_info_kind
+/* 通过 Range 预读 pkg 头（含条目表与 PARAM.SFO），按 ps5upload pkg_info_kind
  * 判定类型并结合已安装状态：只有基本游戏本体且未安装才返回 INSTALL。
  *   SKIP  —— 明确不自动安装：非游戏本体（补丁/更新包、DLC、应用、其它）或基本
  *            游戏已安装，why 写好中文原因；
- *   DEFER —— 读取/解析失败（网络、无 Range、非标准包），下载前不发起流式安装，
- *            等下载完成后由 dl_pkg_skip_local 本地判定。 */
+ *   DEFER —— 读取/解析失败、或解析不出 TITLE_ID 无法判断是否已装（网络、无
+ *            Range、非标准包）：下载前不发起流式安装，等下载完成后由
+ *            dl_pkg_skip_local 本地判定（本地能读 SFO/param.json，判定更可靠）。 */
 static int
 dl_pkg_decide_remote(dl_task *t, const char *hdrs, const char *ua,
                      long long base_off, long long pkg_size, char *why,
@@ -2920,6 +2921,9 @@ dl_pkg_decide_remote(dl_task *t, const char *hdrs, const char *ua,
     why[0] = 0;
   }
   if(!t || base_off < 0 || pkg_size <= 0) {
+    if(why && cap) {
+      snprintf(why, cap, "参数无效");
+    }
     return DL_PKG_DECIDE_DEFER;
   }
   memset(&rd, 0, sizeof(rd));
@@ -2930,6 +2934,9 @@ dl_pkg_decide_remote(dl_task *t, const char *hdrs, const char *ua,
   ctx.rd = &rd;
   ctx.base = base_off;
   if(inst_pkg_scan(dl_pkg_remote_read, &ctx, 0, pkg_size, tid, &kind) != 0) {
+    if(why && cap) {
+      snprintf(why, cap, "预读 pkg 头失败");
+    }
     return DL_PKG_DECIDE_DEFER;
   }
   if(kind != INST_PKG_GAME) {
@@ -2938,11 +2945,23 @@ dl_pkg_decide_remote(dl_task *t, const char *hdrs, const char *ua,
     }
     return DL_PKG_DECIDE_SKIP;
   }
-  if(tid[0] && inst_title_installed(tid)) {
+  if(!tid[0]) {
+    /* 0.28.3：类型是本体但取不到 TITLE_ID，远程无法核对是否已安装。不能当作
+     * “未安装”直接开始边下边装/省空间（装完不留安装包，事后也没法再复核）；
+     * 改为延后到下载完成后本地判定。 */
+    if(why && cap) {
+      snprintf(why, cap, "未识别到 TITLE_ID");
+    }
+    return DL_PKG_DECIDE_DEFER;
+  }
+  if(inst_title_installed(tid)) {
     if(why && cap) {
       snprintf(why, cap, "游戏已安装（%s）", tid);
     }
     return DL_PKG_DECIDE_SKIP;
+  }
+  if(why && cap) {
+    snprintf(why, cap, "游戏本体未安装（%s）", tid);
   }
   return DL_PKG_DECIDE_INSTALL;
 }
@@ -4660,9 +4679,12 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
     }
     if(dec == DL_PKG_DECIDE_DEFER) {
       t->inst_no_stream = 1;
-      boot_trace("下载完成后安装（压缩包·存储）%s：预读内嵌 pkg 头失败，"
+      boot_trace("下载完成后安装（压缩包·存储）%s：%s，"
                  "本次不发起偏移映射边下边装，完整下载后本地判定类型",
-                 t->name);
+                 t->name, why[0] ? why : "预读内嵌 pkg 头失败");
+    } else {
+      boot_trace("下载完成后安装（压缩包·存储）%s：%s，继续偏移映射边下边装",
+                 t->name, why[0] ? why : "游戏本体未安装");
     }
   }
 
@@ -5066,8 +5088,12 @@ dl_attempt(dl_task *t) {
                    t->name, why);
       } else if(dec == DL_PKG_DECIDE_DEFER) {
         t->inst_no_stream = 1;
-        boot_trace("下载完成后自动安装 %s：预读 pkg 头失败，本次不发起边下边装，"
-                   "下载完成后本地判定类型", t->name);
+        boot_trace("下载完成后自动安装 %s：%s，本次不发起边下边装/省空间，"
+                   "下载完成后本地判定类型与安装状态",
+                   t->name, why[0] ? why : "预读 pkg 头失败");
+      } else {
+        boot_trace("下载完成后自动安装 %s：%s，继续边下边装",
+                   t->name, why[0] ? why : "游戏本体未安装");
       }
     }
     /* All three sources use the segmented engine: 8 connections for quark and

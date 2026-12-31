@@ -39,8 +39,9 @@ const char *inst_pkg_kind_label(int kind);
  *     没写 CATEGORY 时看头部 content_flags(0x78) 的 0x00100000|0x40000000 →
  *     补丁，content_type(0x74) 0x21/0x1B/0x1C → DLC，其余 → 本体；
  *   - \x7FLIH（PS5 增量补丁，0x30 小端 u64 指向 \x7FCNT）：一律补丁。
- * TITLE_ID 优先 PARAM.SFO 的 TITLE_ID，没有则取 content_id（0x40 起 36 字节）
- * 第一个 '-' 之后到 '_' 前的 9 位。
+ * TITLE_ID 优先 PARAM.SFO 的 TITLE_ID，其次 param.json（0x2000 条目）的
+ * titleId（0.28.3），没有则取 content_id（0x40 起 36 字节）第一个 '-' 之后到
+ * '_' 前的 9 位。
  * rd(ctx, off, buf, len) 按 pkg 坐标随机读取（本地 pkg 传 off=0；压缩包内嵌
  * pkg 由调用方在 ctx 里加压缩包内偏移）；pkg_size 为 pkg 字节数（越界检查）。
  * 成功返回 0 并填 title_id（9 位大写 + NUL，解析不到为空串）、kind（INST_PKG_*）；

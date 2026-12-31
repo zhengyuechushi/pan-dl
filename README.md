@@ -4,8 +4,8 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.28.2**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.28.2.elf`（内嵌压缩的 wfm-7zip-helper，体积约 1.6–1.8 MB；其中 ~200 KB 是根证书库）
+- 当前版本：**0.28.3**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.28.3.elf`（内嵌压缩的 wfm-7zip-helper，体积约 1.6–1.8 MB；其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里；本机编译的 ELF 归档在 `dist/elf/`
   （当前版本在 `dist/elf/`，历史版本在 `dist/elf/history/`，`dist/` 不入库）
@@ -13,8 +13,8 @@
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.28.2.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.28.2 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.28.3.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.28.3 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -87,6 +87,10 @@
   `/mnt/ext0|ext1/app/<TITLE_ID>`）里的 `app.json` / `app.pkg`（PS5 PKG 安装）或 `eboot.bin` /
   `sce_sys/param.*`（PS4 / 文件夹安装），空目录不算；0.24.0 修复了 PS5 PKG 安装的游戏因没有
   `eboot.bin` 而被误判成未安装、重下又触发安装的问题。
+  **0.28.3 修复直接下载 `.pkg` 时已安装漏判**：TITLE_ID 除 `PARAM.SFO` 外也读 `param.json` 的
+  `titleId`（PS5 包 SFO 未写 TITLE_ID 或远程读 SFO 失败时）；远程预检解析出本体却取不到 TITLE_ID 时
+  不再当作未安装直接边下边装/省空间，而是延后到下载完成后本地读盘判定；预检结果（跳过/延后/继续）
+  都写入 `boot.log`。
 
 **下载引擎**：
 
@@ -329,7 +333,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.28.2 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.28.3 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |
