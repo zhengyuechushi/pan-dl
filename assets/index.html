@@ -574,7 +574,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.24.1';
+  var PAGE_V = '0.24.2';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1457,8 +1457,8 @@
 
   /* 安装方式（0.22.0）：自动选择（stream）与先下后装（inst_after）二选一，
    * 也可以都不勾选；都不勾选时不自动安装，隐藏「省空间」。省空间（trim，
-   * 默认关）只决定安装完成后是否删除原文件。三者都存 settings.txt，从
-   * /api/dl/list 回填。 */
+   * 0.24.2 起首次使用默认开）只决定安装完成后是否删除原文件。三者都存
+   * settings.txt，从 /api/dl/list 回填。 */
   var trimArmed = 0;
   var trimArmTimer = null;
 

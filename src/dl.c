@@ -158,9 +158,10 @@ static int g_limit[DL_SRC_SLOTS] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT,
 static int g_bd_conns = SEG_CONNS_BD;
 /* 0.22.0 安装方式：自动选择（stream）与先下后装（inst_after）二选一，也可
  * 都不选；两者都不选时不自动安装，省空间隐藏且不生效（设置入口会清掉 trim）。
- * 勾选任意一项即开启自动安装。 */
+ * 勾选任意一项即开启自动安装。0.24.2 起首次使用（没有 settings.txt）默认
+ * 同时勾选自动选择与省空间；已有 settings.txt 按文件里的值沿用。 */
 static int g_stream_install = 1;   /* 自动选择（默认）：pkg/存储包边下边装 */
-static int g_trim_install = 0;     /* 省空间：安装后删原文件（默认关） */
+static int g_trim_install = 1;     /* 省空间：安装后删原文件（0.24.2 起首次使用默认开） */
 static int g_inst_after = 0;       /* 先下后装：pkg/存储包完整下载后再装 */
 static int g_next_id = 1;
 

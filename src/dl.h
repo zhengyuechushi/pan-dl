@@ -224,10 +224,11 @@ int dl_set_bd_conns(int n);
 int dl_stream_enabled(void);
 int dl_set_stream(int on);
 
-/* 省空间（0.15.0 起，0.16.0 起默认关，settings.txt 的 trim=0/1，0.22.0 起只
- * 决定安装完成后是否删除原文件）：勾选时边下边装的数据写成分块、PS5 读过即删，
- * 安装数据拉完后删除 .pkg / 单卷存储模式压缩包 / 压缩包解出的最大 pkg；未勾选
- * 保留原文件。两项安装方式都未选时隐藏且不生效（设置入口清 0）。 */
+/* 省空间（0.15.0 起，0.16.0 起默认关，0.24.2 起首次使用默认开，settings.txt
+ * 的 trim=0/1，0.22.0 起只决定安装完成后是否删除原文件）：勾选时边下边装的
+ * 数据写成分块、PS5 读过即删，安装数据拉完后删除 .pkg / 单卷存储模式压缩包 /
+ * 压缩包解出的最大 pkg；未勾选保留原文件。两项安装方式都未选时隐藏且不生效
+ * （设置入口清 0）。 */
 int dl_stream_trim_enabled(void);
 int dl_set_stream_trim(int on);
 /* 0.22.0 安装方式「先下后装」（0.16.0，默认关，settings.txt 的 inst_after=0/1；
