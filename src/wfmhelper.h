@@ -24,6 +24,10 @@
 #define WFM_HLP_ERROR 4
 #define WFM_HLP_IO 5
 
+/* 0.25.0 流式分卷解压：helper 能力位（与 WfmProtocol.h 对齐），bit0 = 读不到
+ * 的下一分卷时阻塞等待其出现。旧版 helper 对 QUERY_CAPS 回 unknown_message。 */
+#define WFM_HLP_CAP_STREAM_VOLUME_WAIT 0x00000001u
+
 typedef struct {
   void (*progress)(void *ctx, unsigned long long done,
                    unsigned long long total);
@@ -57,6 +61,22 @@ int wfm_helper_extract(const char *source, const char *dest_dir,
                        char *code, size_t code_cap, char *message,
                        size_t msg_cap);
 
+/* 0.25.0 查询 helper 能力位（WFM_HLP_CAP_*）；-1 表示旧版 helper / 未运行 /
+ * 协议失败（调用方按“不支持流式”处理）。 */
+int wfm_helper_caps(void);
+
+/* 0.25.0 流式分卷解压：同 wfm_helper_extract，但以 EXTRACT_STREAM 请求
+ * helper；wait_ms>0 时 helper 读不到下一分卷会阻塞等待（上限 wait_ms/卷），
+ * vol_sizes/vol_count 仅 7z 数字分卷需要（按 1..N 顺序的各卷字节数）。 */
+int wfm_helper_extract_stream(const char *source, const char *dest_dir,
+                              unsigned long long job_id,
+                              const char *password, int overwrite,
+                              unsigned int wait_ms,
+                              const unsigned long long *vol_sizes,
+                              int vol_count, const wfm_extract_cb *cb,
+                              char *code, size_t code_cap, char *message,
+                              size_t msg_cap);
+
 /* 供主机单元测试核对线协议的纯函数（不依赖 socket）。 */
 #define WFM_FRAME_HEADER_SIZE 20u
 #define WFM_HELPER_MAX_PAYLOAD (1024u * 1024u)
@@ -76,3 +96,10 @@ unsigned char *wfm_build_extract_payload(const char *source,
                                          const char *dest_dir,
                                          const char *password, int overwrite,
                                          unsigned int *out_size);
+/* 0.25.0 构造 EXTRACT_STREAM payload：在上面基础上追加 TLV id=3（wait_ms，
+ * 4 字节大端）与 id=4（vol_count 个 8 字节大端卷大小）。 */
+unsigned char *wfm_build_extract_stream_payload(
+    const char *source, const char *dest_dir, const char *password,
+    int overwrite, unsigned int wait_ms,
+    const unsigned long long *vol_sizes, int vol_count,
+    unsigned int *out_size);

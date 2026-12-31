@@ -73,13 +73,16 @@ wfm_frame_decode_header(const unsigned char *in, unsigned short *type,
   return 0;
 }
 
-unsigned char *
-wfm_build_extract_payload(const char *source, const char *dest_dir,
-                          const char *password, int overwrite,
-                          unsigned int *out_size) {
-  size_t plen, slen, dlen, total;
+static unsigned char *
+build_extract_payload_ex(const char *source, const char *dest_dir,
+                         const char *password, int overwrite,
+                         unsigned int wait_ms,
+                         const unsigned long long *vol_sizes, int vol_count,
+                         unsigned int *out_size) {
+  size_t plen, slen, dlen, total, extra = 0;
   unsigned char *p;
   size_t o;
+  int i;
 
   if(out_size) {
     *out_size = 0;
@@ -94,8 +97,18 @@ wfm_build_extract_payload(const char *source, const char *dest_dir,
      dlen > WFM_HELPER_MAX_PATH) {
     return NULL;
   }
-  /* 16 固定头 + 密码 + 8 项长度 + source + dest + 9 TLV(id/len/value)。 */
-  total = 16u + plen + 8u + slen + dlen + 9u;
+  if(vol_count < 0 || vol_count > 4096 ||
+     (vol_count > 0 && (!vol_sizes || !wait_ms))) {
+    return NULL;
+  }
+  if(wait_ms) {
+    extra += 8u + 4u; /* TLV id=3 waitMs */
+    if(vol_count > 0) {
+      extra += 8u + (size_t)vol_count * 8u; /* TLV id=4 volumeSizes */
+    }
+  }
+  /* 16 固定头 + 密码 + 8 项长度 + source + dest + 9 TLV(id/len/value) + 扩展。 */
+  total = 16u + plen + 8u + slen + dlen + 9u + extra;
   if(total > WFM_HELPER_MAX_PAYLOAD || total > 0xffffffffu) {
     return NULL;
   }
@@ -125,10 +138,45 @@ wfm_build_extract_payload(const char *source, const char *dest_dir,
   o += 8u;
   p[o] = overwrite ? 1u : 0u;
   o++;
+  /* 0.25.0 可选扩展字段 3（等待毫秒）与 4（各卷大小，大端 u64）。 */
+  if(wait_ms) {
+    be32_put(p + o, 3u);
+    be32_put(p + o + 4, 4u);
+    o += 8u;
+    be32_put(p + o, (uint32_t)wait_ms);
+    o += 4u;
+    if(vol_count > 0) {
+      be32_put(p + o, 4u);
+      be32_put(p + o + 4, (uint32_t)vol_count * 8u);
+      o += 8u;
+      for(i = 0; i < vol_count; i++) {
+        be64_put(p + o, (uint64_t)vol_sizes[i]);
+        o += 8u;
+      }
+    }
+  }
   if(out_size) {
     *out_size = (unsigned int)o;
   }
   return p;
+}
+
+unsigned char *
+wfm_build_extract_payload(const char *source, const char *dest_dir,
+                          const char *password, int overwrite,
+                          unsigned int *out_size) {
+  return build_extract_payload_ex(source, dest_dir, password, overwrite, 0u,
+                                  NULL, 0, out_size);
+}
+
+unsigned char *
+wfm_build_extract_stream_payload(const char *source, const char *dest_dir,
+                                 const char *password, int overwrite,
+                                 unsigned int wait_ms,
+                                 const unsigned long long *vol_sizes,
+                                 int vol_count, unsigned int *out_size) {
+  return build_extract_payload_ex(source, dest_dir, password, overwrite,
+                                  wait_ms, vol_sizes, vol_count, out_size);
 }
 
 #ifndef _WIN32
@@ -146,17 +194,36 @@ wfm_build_extract_payload(const char *source, const char *dest_dir,
 #include <time.h>
 #include <unistd.h>
 
+/* 0.25.0 B2：内嵌 helper（raw deflate 压缩，miniz tinfl 一次性解压）。 */
+#include "helper_embed.h"
+#ifndef MINIZ_NO_STDIO
+#define MINIZ_NO_STDIO
+#endif
+#ifndef MINIZ_NO_TIME
+#define MINIZ_NO_TIME
+#endif
+#ifndef MINIZ_NO_ARCHIVE_APIS
+#define MINIZ_NO_ARCHIVE_APIS
+#endif
+#ifndef MINIZ_NO_ZLIB_APIS
+#define MINIZ_NO_ZLIB_APIS
+#endif
+#include "miniz.h"
+
 #define WFM_MSG_PING 1u
 #define WFM_MSG_PONG 2u
 #define WFM_MSG_EXTRACT 10u
 #define WFM_MSG_CANCEL 11u
 #define WFM_MSG_ACK_TASK 15u
+#define WFM_MSG_QUERY_CAPS 16u
 #define WFM_MSG_ACCEPTED 20u
 #define WFM_MSG_PROGRESS 21u
 #define WFM_MSG_CURRENT_FILE 22u
 #define WFM_MSG_PASSWORD_REQUIRED 23u
 #define WFM_MSG_DONE 24u
 #define WFM_MSG_ERROR 25u
+#define WFM_MSG_CAPS 28u
+#define WFM_MSG_EXTRACT_STREAM 30u
 
 #define WFM_HELPER_ELF "/data/wfm/wfm-7zip-helper.elf"
 #define WFM_ELFLDR_PORT 9021
@@ -596,6 +663,105 @@ wfm_helper_probe(void) {
   return helper_probe_raw();
 }
 
+/* 0.25.0 B2：把内嵌的 helper（raw deflate）解压写到固定路径后交给 ELF loader。
+ * 内嵌版本带流式等卷能力；没有内嵌时返回 -1，由调用方退回查找本机 helper。 */
+#if defined(__linux__)
+#define WFM_EMBED_HELPER_PATH "/tmp/pan-dl-wfm-7zip-helper.elf"
+#else
+#define WFM_EMBED_HELPER_PATH "/data/pan-dl/wfm-7zip-helper.elf"
+#endif
+
+static void
+mkdir_parents(const char *path) {
+  char tmp[600];
+  char *p;
+  size_t n = strlen(path);
+
+  if(n == 0 || n >= sizeof(tmp)) {
+    return;
+  }
+  memcpy(tmp, path, n + 1);
+  p = strrchr(tmp, '/');
+  if(!p || p == tmp) {
+    return;
+  }
+  *p = 0;
+  for(p = tmp + 1; *p; p++) {
+    if(*p == '/') {
+      *p = 0;
+      (void)mkdir(tmp, 0755);
+      *p = '/';
+    }
+  }
+  (void)mkdir(tmp, 0755);
+}
+
+static int
+release_embedded_helper(char *out, size_t cap, char *err, size_t errcap) {
+  unsigned long csize = 0;
+  unsigned long rsize;
+  const unsigned char *img;
+  unsigned char *buf;
+  size_t got;
+  size_t off;
+  char tmp[1100];
+  int fd;
+
+  img = pan_dl_helper_image(&csize);
+  rsize = pan_dl_helper_raw_size();
+  if(!img || csize == 0 || rsize == 0 ||
+     (unsigned long long)rsize > 128ULL * 1024ULL * 1024ULL) {
+    return -1;
+  }
+  if(cap == 0 || sizeof(WFM_EMBED_HELPER_PATH) > cap) {
+    return -1;
+  }
+  buf = (unsigned char *)malloc((size_t)rsize);
+  if(!buf) {
+    set_err(err, errcap, "内存不足（解压内嵌 helper）");
+    return -1;
+  }
+  got = tinfl_decompress_mem_to_mem(buf, (size_t)rsize, img, (size_t)csize, 0);
+  if(got != (size_t)rsize) {
+    free(buf);
+    set_err(err, errcap, "内嵌 helper 解压失败");
+    return -1;
+  }
+  snprintf(out, cap, "%s", WFM_EMBED_HELPER_PATH);
+  mkdir_parents(out);
+  snprintf(tmp, sizeof(tmp), "%s.tmp", out);
+  fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+  if(fd < 0) {
+    free(buf);
+    set_err(err, errcap, "写入内嵌 helper 失败");
+    return -1;
+  }
+  for(off = 0; off < got;) {
+    ssize_t n = write(fd, buf + off, got - off);
+
+    if(n < 0 && errno == EINTR) {
+      continue;
+    }
+    if(n <= 0) {
+      close(fd);
+      unlink(tmp);
+      free(buf);
+      set_err(err, errcap, "写入内嵌 helper 失败");
+      return -1;
+    }
+    off += (size_t)n;
+  }
+  if(close(fd) != 0 || rename(tmp, out) != 0) {
+    unlink(tmp);
+    free(buf);
+    set_err(err, errcap, "保存内嵌 helper 失败");
+    return -1;
+  }
+  free(buf);
+  snprintf(g_found_elf, sizeof(g_found_elf), "%s", out);
+  return 0;
+}
+
 static int
 send_helper_elf(char *err, size_t cap) {
   char found[1024];
@@ -609,7 +775,9 @@ send_helper_elf(char *err, size_t cap) {
   int fd = -1;
   int rc = -1;
 
-  if(find_helper_elf(found, sizeof(found)) != 0) {
+  /* 0.25.0：优先释放并加载内嵌 helper；没有内嵌（或释放失败）再找本机的。 */
+  if(release_embedded_helper(found, sizeof(found), err, cap) != 0 &&
+     find_helper_elf(found, sizeof(found)) != 0) {
     set_err(err, cap,
             "未找到 wfm-7zip-helper*.elf（已查 /data/wfm、/data/pldmgr/payloads、"
             "/data/etaHEN/payloads 等，可放到 /data/wfm/）");
@@ -812,11 +980,13 @@ recv_header_wait(int fd, unsigned char header[WFM_FRAME_HEADER_SIZE],
   return 1;
 }
 
-int
-wfm_helper_extract(const char *source, const char *dest_dir,
-                   unsigned long long job_id, const char *password,
-                   int overwrite, const wfm_extract_cb *cb, char *code,
-                   size_t code_cap, char *message, size_t msg_cap) {
+static int
+extract_common(unsigned int msg_type, const char *source,
+               const char *dest_dir, unsigned long long job_id,
+               const char *password, int overwrite, unsigned int wait_ms,
+               const unsigned long long *vol_sizes, int vol_count,
+               const wfm_extract_cb *cb, char *code, size_t code_cap,
+               char *message, size_t msg_cap) {
   unsigned char *req = NULL;
   unsigned int req_size = 0;
   unsigned char *payload = NULL;
@@ -832,8 +1002,8 @@ wfm_helper_extract(const char *source, const char *dest_dir,
   if(message && msg_cap) {
     message[0] = 0;
   }
-  req = wfm_build_extract_payload(source, dest_dir, password, overwrite,
-                                  &req_size);
+  req = build_extract_payload_ex(source, dest_dir, password, overwrite,
+                                 wait_ms, vol_sizes, vol_count, &req_size);
   if(!req) {
     if(code && code_cap) {
       snprintf(code, code_cap, "invalid_request");
@@ -869,7 +1039,7 @@ wfm_helper_extract(const char *source, const char *dest_dir,
     }
     return WFM_HLP_IO;
   }
-  if(send_frame(fd, WFM_MSG_EXTRACT, job_id, req, req_size) != 0) {
+  if(send_frame(fd, msg_type, job_id, req, req_size) != 0) {
     int e = errno;
 
     memset(req, 0, req_size);
@@ -1063,6 +1233,74 @@ wfm_helper_extract(const char *source, const char *dest_dir,
   return ret;
 }
 
+int
+wfm_helper_extract(const char *source, const char *dest_dir,
+                   unsigned long long job_id, const char *password,
+                   int overwrite, const wfm_extract_cb *cb, char *code,
+                   size_t code_cap, char *message, size_t msg_cap) {
+  return extract_common(WFM_MSG_EXTRACT, source, dest_dir, job_id, password,
+                        overwrite, 0u, NULL, 0, cb, code, code_cap, message,
+                        msg_cap);
+}
+
+int
+wfm_helper_extract_stream(const char *source, const char *dest_dir,
+                          unsigned long long job_id, const char *password,
+                          int overwrite, unsigned int wait_ms,
+                          const unsigned long long *vol_sizes, int vol_count,
+                          const wfm_extract_cb *cb, char *code,
+                          size_t code_cap, char *message, size_t msg_cap) {
+  if(!wait_ms) {
+    if(code && code_cap) {
+      snprintf(code, code_cap, "invalid_request");
+    }
+    if(message && msg_cap) {
+      snprintf(message, msg_cap, "EXTRACT_STREAM 需要非 0 等待毫秒数");
+    }
+    return WFM_HLP_ERROR;
+  }
+  return extract_common(WFM_MSG_EXTRACT_STREAM, source, dest_dir, job_id,
+                        password, overwrite, wait_ms, vol_sizes, vol_count,
+                        cb, code, code_cap, message, msg_cap);
+}
+
+int
+wfm_helper_caps(void) {
+  unsigned char header[WFM_FRAME_HEADER_SIZE];
+  unsigned char pl[8];
+  unsigned short type = 0;
+  unsigned int psize = 0;
+  unsigned long long rid = 0;
+  int fd;
+  int caps = -1;
+
+  fd = connect_helper_socket();
+  if(fd < 0) {
+    return -1;
+  }
+  if(send_frame(fd, WFM_MSG_QUERY_CAPS, 0, NULL, 0) != 0) {
+    close(fd);
+    return -1;
+  }
+  if(wait_fd(fd, 0, 1000) != 1 ||
+     recv_exact_timed(fd, header, sizeof(header), 1000) != 0) {
+    close(fd);
+    return -1;
+  }
+  if(wfm_frame_decode_header(header, &type, &psize, &rid) != 0 ||
+     header[6] != 0 || header[7] != 0 || type != WFM_MSG_CAPS || psize != 4u) {
+    close(fd);
+    return -1;
+  }
+  if(recv_exact_timed(fd, pl, 4u, 1000) != 0) {
+    close(fd);
+    return -1;
+  }
+  caps = (int)be32_get(pl);
+  close(fd);
+  return caps;
+}
+
 #else /* _WIN32: 主机测试只校验线协议纯函数，socket 客户端不编译。 */
 
 int
@@ -1093,6 +1331,36 @@ wfm_helper_extract(const char *source, const char *dest_dir,
   (void)job_id;
   (void)password;
   (void)overwrite;
+  (void)cb;
+  if(code && code_cap) {
+    snprintf(code, code_cap, "unsupported");
+  }
+  if(message && msg_cap) {
+    snprintf(message, msg_cap, "Windows 主机不支持 helper socket");
+  }
+  return WFM_HLP_IO;
+}
+
+int
+wfm_helper_caps(void) {
+  return -1;
+}
+
+int
+wfm_helper_extract_stream(const char *source, const char *dest_dir,
+                          unsigned long long job_id, const char *password,
+                          int overwrite, unsigned int wait_ms,
+                          const unsigned long long *vol_sizes, int vol_count,
+                          const wfm_extract_cb *cb, char *code,
+                          size_t code_cap, char *message, size_t msg_cap) {
+  (void)source;
+  (void)dest_dir;
+  (void)job_id;
+  (void)password;
+  (void)overwrite;
+  (void)wait_ms;
+  (void)vol_sizes;
+  (void)vol_count;
   (void)cb;
   if(code && code_cap) {
     snprintf(code, code_cap, "unsupported");

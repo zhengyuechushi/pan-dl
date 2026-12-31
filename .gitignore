@@ -34,3 +34,6 @@ arts.json
 # 误入过仓库的调试抓取（ci2.txt/ci3.txt/ci4.txt、dl128.c）
 /ci*.txt
 /dl1*.c
+
+# 0.25.0 B2：本地内嵌的 wfm-7zip-helper.elf（二进制不入库，见 README）
+/embed/

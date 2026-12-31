@@ -1197,7 +1197,7 @@ pollInstallSettings();
   /* 0.24.0：卡片底部两行黄色提示——helper 依赖 + 只自动安装游戏本体、补丁/DLC 手动装 */
   check('安装方式卡片底部黄色提示为两行（helper 依赖 / 只安装游戏本体）',
         cardHtml.indexOf('id="helperNote"') > cardHtml.indexOf('id="trimState"') &&
-        /id="helperNote">1、压缩包解压依赖wfm-7zip-helper\.elf<br>2、只安装游戏本体pkg，更新补丁、dlc建议手动安装</.test(cardHtml) &&
+        /id="helperNote">1、已内置wfm-7zip-helper（分卷支持边下边解）<br>2、只安装游戏本体pkg，更新补丁、dlc建议手动安装</.test(cardHtml) &&
         /\.note\.helper-note\s*\{[^}]*color:\s*#fbbf24/.test(htmlSrc),
         cardHtml.slice(cardHtml.indexOf('helperNote') - 24, cardHtml.indexOf('helperNote') + 120));
   /* 运行状态：去掉 PID/父进程与端口两行，地址改名地址端口 */

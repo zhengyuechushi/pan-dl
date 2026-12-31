@@ -23,7 +23,7 @@ endif
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 endif
 
-APP_VERSION := 0.24.2
+APP_VERSION := 0.25.0
 # 主屏幕条目的 titleId，必须与 assets/param.json 的 titleId 逐字一致。
 TITLE_ID    := QDLK85200
 BUILD_ID    ?= dev
@@ -80,7 +80,10 @@ HEADERS   := $(wildcard src/*.h) $(wildcard $(LA_DIR)/*.h) $(LA_DIR)/la_config.h
 # 从 ASSETS 里排掉；ca.pem 走 gen-ca-module.py，也不走这条路。
 # icon1.png 是 icon0.png 的源图（1254x1254），只在做图时用，不发布进 ELF。
 ASSETS   := $(filter-out assets/icon0.png assets/icon1.png assets/ca.pem assets/param.json,$(wildcard assets/*))
-GEN_SRCS := $(patsubst assets/%,gen/%, $(ASSETS:=.c)) gen/ca_bundle.c
+GEN_SRCS := $(patsubst assets/%,gen/%, $(ASSETS:=.c)) gen/ca_bundle.c gen/helper_elf.c
+# 0.25.0 B2：内嵌的 wfm-7zip-helper.elf（带流式等卷能力）。放到 embed/ 下
+# 构建时自动压缩嵌入；不存在则生成空桩、运行时退回查找本机已安装的 helper。
+HELPER_EMBED ?= embed/wfm-7zip-helper.elf
 
 CFLAGS := -Oz -flto=thin -fno-asynchronous-unwind-tables -fno-unwind-tables \
           -Wall -Werror -ffunction-sections -fdata-sections -Isrc \
@@ -131,6 +134,10 @@ gen/%.c: assets/% gen-asset-module.py | gen
 # generated file small enough to compile quickly.
 gen/ca_bundle.c: assets/ca.pem gen-ca-module.py | gen
 	$(PYTHON) gen-ca-module.py $< -o $@
+
+# 内嵌 helper：输入是可选文件（$(wildcard ...) 为空时生成空桩），依赖脚本本身。
+gen/helper_elf.c: gen-helper-module.py $(wildcard $(HELPER_EMBED)) | gen
+	$(PYTHON) gen-helper-module.py $(HELPER_EMBED) $@
 
 # param.json / icon0.png are .incbin'd by launcher.c, so they are inputs too.
 $(BIN): $(SRCS) $(HEADERS) $(GEN_SRCS) assets/param.json assets/icon0.png Makefile

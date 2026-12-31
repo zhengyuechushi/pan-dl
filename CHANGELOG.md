@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.24.2**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.25.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -81,6 +81,7 @@
 | 0.23.0 | **14.xx 固件支持**：改用 ps5-payload-sdk 提交 `dfcd88c5` 从源码构建 SDK（crt 固件偏移表含 14.00–14.42），替换只认到 13.60 的 v0.43；ELF 不再在 14.xx 上启动即 `-ENOSYS` 退出；CI 版本与 SDK/14.42 偏移断言 |
 | 0.24.0 | **解压阶段修复与提示、只自动安装游戏本体**：解压成功后先保存任务状态（已安装）再删原压缩包/分卷，修掉“删包后、存状态前”掉电导致重启整包重下；分卷组下载前补整组峰值空间预检（剩余分卷 + 各卷解压产物 + 32 MiB，RAR 跨卷只计末段），不足整组暂停、任意一卷点继续即整组复查；解压进度回报页面（helper PROGRESS 与内置解压条目回调，队列底部与安装提示同位置显示「解压中 xx%」）；旧任务清出队列后安装提示同步消失；不含 pkg 的压缩包不再暂停，按普通文件正常下载；自动安装前按 ps5upload 方式判定 pkg 类型（PS4 PARAM.SFO CATEGORY / PS5 FIH 头字段 / LIH 增量补丁），只自动安装游戏本体，补丁/更新包/DLC/应用/无法识别一律跳过自动安装；已安装的基本游戏同样跳过（压缩包解压成功跳过后仍删原压缩包/分卷、保留解压出的 pkg；未解压的保留下载文件） |
 | 0.24.1 | **等待密码/覆盖确认期间保活**：自动模式下压缩包等密码、等覆盖确认的暂停任务也继续续 `RequestToKeepMainOnStandby` 停在 500，页面保持可访问，不再约 1 分钟后落 300 断网；模式「关闭」不变；文档纠正停续后的入睡时间（有保活残留约 1 分钟、无保活约 10 秒） |
+| 0.25.0 | **分卷压缩包边下边解（B2 内嵌流式 helper）**：Pan-DL 内嵌压缩的新版 `wfm-7zip-helper.elf`（raw deflate，运行时释放到 `/data/pan-dl/` 并由 ELF loader 启动，构建时把 `embed/wfm-7zip-helper.elf` 放好即可；找不到则退回本机 helper）；helper 协议新增 `QUERY_CAPS` 与 `EXTRACT_STREAM`（等待下一分卷 + 7z 卷大小表）；RAR 分卷按 1..N、7z 分卷先末卷再 1..N-1 顺序下载，首卷（7z 还需末卷）就绪即后台流式解压，缺卷阻塞等待、下载与解压重叠；全部卷完成后由收尾任务接管结果，旧版 helper、通信失败或暂停/取消自动回退整包解压；页面提示改为「已内置wfm-7zip-helper（分卷支持边下边解）」 |
 | 0.24.2 | **首次使用默认勾选「自动选择」与「省空间」**：无 `settings.txt` 时 `g_stream_install=1`、`g_trim_install=1`，新装/清空配置后打开页面即两项都勾选；已有 `settings.txt` 按保存值沿用（老用户 `trim=0` 不会自动变成勾选）；其余安装方式互斥、省空间二次确认与两项都不选时清 `trim` 的逻辑不变 |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
@@ -1137,6 +1138,32 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   否则 helper 起不来时按原逻辑回退内置解压。ShadowMountPlus 的 14.00/14.10 ShellCore 偏移只服务它
   自己的游戏挂载/注册，Pan-DL 不依赖 ShellCore，未引入。
 - 版本号升至 0.23.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）。
+
+## 0.25.0：分卷压缩包边下边解（内嵌流式 helper）
+
+- **helper 流式改造（独立仓库 `wfm-7zip-helper`）**：协议新增 `QUERY_CAPS`（`WFM_MSG_CAPS`
+  能力位 bit0=支持等卷）与 `EXTRACT_STREAM`（载荷在 EXTRACT 基础上追加 TLV id=3 等待毫秒、
+  id=4 各卷大小）；7z 数字分卷用 `WfmVolumeStream` 懒打开 `.001/.002/...`，读不到的卷阻塞
+  等待其出现（每 100ms 轮询，可取消、每卷等待上限由请求给出）；RAR 分卷流式模式走 UnRAR
+  单遍解压（打开只探测签名，不先全量列目录），缺卷由 `WfmOpenCallback::GetStream` 等待。
+- **Pan-DL 侧 `wfmhelper.c/h`**：`wfm_helper_caps()` 能力查询、
+  `wfm_helper_extract_stream()` / `wfm_build_extract_stream_payload()` 客户端；
+  `release_embedded_helper()` 用 miniz tinfl 解开 `gen/helper_elf.c` 内嵌的 helper 并优先
+  交给 ELF loader（内嵌版本带流式能力；没有内嵌才查找本机已安装的 helper）。
+- **`dl.c` 边下边解**：`arc_split_stream_gate_locked()` 在 `pump_locked` 里让同组卷顺序下载
+  （RAR 1..N；7z 先末卷再 1..N-1，因为 helper 打开 7z 要读末尾目录）；每组最多 4 个
+  `split_stream_job`；首卷（7z 还需末卷）下载完成后 `split_stream_maybe_start_locked()`
+  起后台线程 `split_stream_thread` 调 `EXTRACT_STREAM`（每卷最多等 1 小时）；全部卷就绪后
+  收尾任务 `split_stream_adopt()` 等待/接管结果，成功沿用 `archive_finish_commit`，密码/覆盖/
+  空间/解压错误沿用原分支，旧版 helper（`stream_unsupported`）、通信失败或别的卷暂停/取消
+  导致的中止回退普通整包解压（已有半成品时自动允许覆盖）；任一成员卷暂停/取消/失败会
+  取消后台 helper 任务。
+- **预检**：峰值空间预检逐卷探测远端大小时顺带记下 `arc_vol_size`，7z 流式解压用它拼虚拟卷。
+- **构建**：`gen-helper-module.py` 把 `embed/wfm-7zip-helper.elf`（可选）压成
+  `gen/helper_elf.c`；Makefile 新增 `HELPER_EMBED ?= embed/wfm-7zip-helper.elf`；
+  `.gitignore` 忽略 `/embed/`。找不到该文件时生成空桩，行为与 0.24.x 一致。
+- **页面与版本**：`PAGE_V`/`APP_VERSION` 升至 0.25.0；安装方式卡片提示第一行改为
+  「1、已内置wfm-7zip-helper（分卷支持边下边解）」；CI 增加 0.25.0 静态断言。
 
 ## 0.24.2：首次使用默认勾选「自动选择」与「省空间」
 

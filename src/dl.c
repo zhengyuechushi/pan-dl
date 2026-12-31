@@ -130,6 +130,9 @@ typedef struct {
    * 暂停的，恢复任意一卷时据此把同组一卷带回队列。 */
   int arc_space_checked;
   int arc_space_pause;
+  /* 0.25.0 分卷边下边解：峰值空间预检逐卷探测到的本卷远端总大小（7z 流式
+   * 解压需要 1..N 全部卷大小拼虚拟卷；仅内存）。 */
+  long long arc_vol_size;
   /* 0.24.0 自动安装门禁：只自动安装基本游戏本体（pkg 类型 game，按 ps5upload
    * pkg_info_kind 判定）。补丁/更新包、DLC、应用、其它与无法识别的包一律跳过
    * 自动安装（未解压的按普通文件保留原压缩包；压缩包已解压成功的在状态落盘
@@ -3667,6 +3670,7 @@ dl_split_space_preflight(dl_task *t, long long own_total, const char *hdrs,
   long long max_pkg = 0;
   long long free_b;
   long long need;
+  int k;
   char why[220];
 
   if(!t || !t->id) {
@@ -3799,6 +3803,21 @@ dl_split_space_preflight(dl_task *t, long long own_total, const char *hdrs,
         break;
       }
       vtotal = pt;
+    }
+    if(vtotal > 0) {
+      /* 0.25.0：记下每卷大小供 7z 分卷流式解压使用。 */
+      pthread_mutex_lock(&g_lock);
+      for(k = 0; k < g_count; k++) {
+        dl_task *e = &g_task[k];
+
+        if(e->id && strcmp(e->dir, t->dir) == 0 &&
+           arc_split_same_group(&me, e->name, NULL) &&
+           strcmp(e->name, v->name) == 0) {
+          e->arc_vol_size = vtotal;
+          break;
+        }
+      }
+      pthread_mutex_unlock(&g_lock);
     }
     if(path_join(final, sizeof(final), t->dir, v->name, "") == 0 &&
        stat(final, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
@@ -5472,6 +5491,596 @@ arc_extract_cancel(void *ctx) {
   return (t->cancel || t->pause) ? 1 : 0;
 }
 
+/* ---------------- 0.25.0 分卷压缩包边下边解（B2 流式 helper） ----------------
+ *
+ * 满足条件的组（RAR 分卷 / 7z 数字分卷，且开启了自动安装）：
+ *   - 下载按卷顺序进行：RAR 1..N，7z 先末卷再 1..N-1（helper 打开 7z 要先读
+ *     末尾目录），由 pump_locked 里的 arc_split_stream_gate_locked 保证同组
+ *     同时只下一卷；
+ *   - 首卷（7z 还要等末卷）就绪后立即起后台线程调用 helper EXTRACT_STREAM，
+ *     helper 缺下一卷时阻塞等待它出现，下载与解压重叠；
+ *   - 全部卷下载完成后由原来的收尾选举任务 dl_archive_after_finish_inner 接管
+ *     流式结果：成功直接走 archive_finish_commit；helper 不支持/通信失败时
+ *     回退普通整包解压；密码/覆盖/空间/解压错误沿用原分支；
+ *   - 任何一卷暂停/取消/失败时取消 helper 的流式任务，恢复后走普通流程。
+ * 组级任务最多 SPLIT_STREAM_MAX 个，状态都在 g_lock 下读写。 */
+
+#define SPLIT_STREAM_MAX 4
+#define SPLIT_STREAM_IDLE 0
+#define SPLIT_STREAM_RUNNING 1
+#define SPLIT_STREAM_OK 2
+#define SPLIT_STREAM_FAIL 3
+#define SPLIT_STREAM_ABORT 4
+/* split_stream_adopt 的返回值：没有可接管的流式任务，走普通 helper 解压。 */
+#define SPLIT_STREAM_NONE 1001
+
+typedef struct {
+  int used;
+  int state;
+  char dir[300];
+  char key[512];
+  unsigned long long job_id;
+  int cancel;
+  long long ex_done;
+  long long ex_total;
+  int hrc;
+  char hcode[64];
+  char hmsg[200];
+} split_stream_job;
+
+typedef struct {
+  int job_index;
+  unsigned long long job_id;
+  char first_path[1024];
+  char out_dir[1024];
+  char pwd[257];
+  int overwrite;
+  unsigned int wait_ms;
+  int vol_count;
+  unsigned long long *vol_sizes;
+  char name[512];
+} split_stream_arg;
+
+static split_stream_job g_split_stream[SPLIT_STREAM_MAX];
+static unsigned long long g_split_stream_seq;
+
+static int
+split_ci_ends(const char *s, const char *lit) {
+  size_t n = strlen(s);
+  size_t m = strlen(lit);
+  size_t i;
+
+  if(n < m || m == 0) {
+    return 0;
+  }
+  for(i = 0; i < m; i++) {
+    unsigned char a = (unsigned char)s[n - m + i];
+    unsigned char b = (unsigned char)lit[i];
+
+    if(a >= 'A' && a <= 'Z') {
+      a = (unsigned char)(a + ('a' - 'A'));
+    }
+    if(b >= 'A' && b <= 'Z') {
+      b = (unsigned char)(b + ('a' - 'A'));
+    }
+    if(a != b) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* RAR 分卷 0，7z 数字分卷 1，其它 -1（zip.001 等不参与流式）。 */
+static int
+split_stream_fmt(const arc_split_info *me) {
+  if(!me) {
+    return -1;
+  }
+  if(me->kind == ARC_SPLIT_PART || me->kind == ARC_SPLIT_OLD) {
+    return 0;
+  }
+  if(me->kind == ARC_SPLIT_NUM && split_ci_ends(me->key, ".7z")) {
+    return 1;
+  }
+  return -1;
+}
+
+/* 需持有 g_lock。 */
+static dl_task *
+split_member_locked(const char *dir, const arc_split_info *me, int number) {
+  int i;
+
+  for(i = 0; i < g_count; i++) {
+    dl_task *e = &g_task[i];
+    arc_split_info it;
+
+    if(!e->id || strcmp(e->dir, dir) != 0) {
+      continue;
+    }
+    if(!arc_split_same_group(me, e->name, &it)) {
+      continue;
+    }
+    if(it.number == number) {
+      return e;
+    }
+  }
+  return NULL;
+}
+
+/* 需持有 g_lock。 */
+static split_stream_job *
+split_stream_find_locked(const char *dir, const char *key) {
+  int i;
+
+  for(i = 0; i < SPLIT_STREAM_MAX; i++) {
+    split_stream_job *j = &g_split_stream[i];
+
+    if(j->used && !strcmp(j->dir, dir) && !strcmp(j->key, key)) {
+      return j;
+    }
+  }
+  return NULL;
+}
+
+/* 需持有 g_lock：成员卷暂停/取消/失败时让 helper 中止流式解压。 */
+static void
+split_stream_cancel_task_locked(const dl_task *t) {
+  arc_split_info me;
+  split_stream_job *j;
+
+  if(!t || !t->arc_split || !t->name[0] ||
+     !arc_split_parse_name(t->name, &me)) {
+    return;
+  }
+  j = split_stream_find_locked(t->dir, me.key);
+  if(j && j->state == SPLIT_STREAM_RUNNING) {
+    j->cancel = 1;
+  }
+}
+
+/* 需持有 g_lock：pump_locked 的分卷顺序下载闸门。返回 1 表示跳过该任务，
+ * 等顺序在它前面的卷先下（前序卷已暂停/失败时放行，避免死锁）。 */
+static int
+arc_split_stream_gate_locked(const dl_task *t) {
+  arc_split_info me;
+  int fmt;
+  int i;
+  int maxnum = -1;
+  int start;
+  int norder = 0;
+  int order[DL_MAX];
+
+  if(!t || !t->id || !t->name[0] || !auto_install_on()) {
+    return 0;
+  }
+  if(!arc_split_parse_name(t->name, &me)) {
+    return 0;
+  }
+  fmt = split_stream_fmt(&me);
+  if(fmt < 0 || !arc_split_active_locked(&me, t)) {
+    return 0;
+  }
+  for(i = 0; i < g_count; i++) {
+    const dl_task *e = &g_task[i];
+    arc_split_info it;
+
+    if(!e->id || strcmp(e->dir, t->dir) != 0) {
+      continue;
+    }
+    if(!arc_split_same_group(&me, e->name, &it)) {
+      continue;
+    }
+    if(it.number > maxnum) {
+      maxnum = it.number;
+    }
+  }
+  if(maxnum < 0) {
+    return 0;
+  }
+  start = (me.kind == ARC_SPLIT_OLD) ? 0 : 1;
+  if(fmt == 1) {
+    /* 7z：先下末卷（helper 打开时要读末尾目录），再 1..N-1。 */
+    if(maxnum >= start) {
+      order[norder++] = maxnum;
+    }
+    for(i = start; i < maxnum && norder < DL_MAX; i++) {
+      order[norder++] = i;
+    }
+  } else {
+    for(i = start; i <= maxnum && norder < DL_MAX; i++) {
+      order[norder++] = i;
+    }
+  }
+  for(i = 0; i < norder; i++) {
+    dl_task *e = split_member_locked(t->dir, &me, order[i]);
+
+    if(!e) {
+      continue;
+    }
+    if(e->state == DL_QUEUED || e->state == DL_RUNNING) {
+      return e != t;
+    }
+  }
+  return 0;
+}
+
+static int
+split_stream_cancel_cb(void *ctx) {
+  split_stream_arg *a = (split_stream_arg *)ctx;
+  split_stream_job *j;
+  int c = 0;
+
+  pthread_mutex_lock(&g_lock);
+  j = &g_split_stream[a->job_index];
+  if(j->used && j->job_id == a->job_id) {
+    c = j->cancel;
+  }
+  pthread_mutex_unlock(&g_lock);
+  return c;
+}
+
+static void
+split_stream_progress_cb(void *ctx, unsigned long long done,
+                         unsigned long long total) {
+  split_stream_arg *a = (split_stream_arg *)ctx;
+  split_stream_job *j;
+
+  pthread_mutex_lock(&g_lock);
+  j = &g_split_stream[a->job_index];
+  if(j->used && j->job_id == a->job_id) {
+    j->ex_done = (long long)done;
+    j->ex_total = (long long)total;
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+static void
+split_stream_finish(split_stream_arg *a, int hrc, const char *code,
+                    const char *msg) {
+  split_stream_job *j;
+
+  pthread_mutex_lock(&g_lock);
+  j = &g_split_stream[a->job_index];
+  if(j->used && j->job_id == a->job_id) {
+    j->hrc = hrc;
+    snprintf(j->hcode, sizeof(j->hcode), "%s", code ? code : "");
+    snprintf(j->hmsg, sizeof(j->hmsg), "%s", msg ? msg : "");
+    j->state = hrc == WFM_HLP_OK ? SPLIT_STREAM_OK :
+               hrc == WFM_HLP_CANCELED ? SPLIT_STREAM_ABORT :
+                                         SPLIT_STREAM_FAIL;
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+static void *
+split_stream_thread(void *arg) {
+  split_stream_arg *a = (split_stream_arg *)arg;
+  wfm_extract_cb cb;
+  char code[64];
+  char msg[200];
+  char herr[220];
+  int hrc;
+  int caps;
+
+  memset(&cb, 0, sizeof(cb));
+  cb.cancel = split_stream_cancel_cb;
+  cb.progress = split_stream_progress_cb;
+  cb.ctx = a;
+  code[0] = 0;
+  msg[0] = 0;
+  herr[0] = 0;
+  if(wfm_helper_ensure(herr, sizeof(herr)) != 0) {
+    split_stream_finish(a, WFM_HLP_IO, "helper_unavailable",
+                        herr[0] ? herr : "wfm-7zip-helper 不可用");
+    goto done;
+  }
+  caps = wfm_helper_caps();
+  if(caps < 0 || !((unsigned int)caps & WFM_HLP_CAP_STREAM_VOLUME_WAIT)) {
+    split_stream_finish(a, WFM_HLP_ERROR, "stream_unsupported",
+                        "helper 不支持流式等卷");
+    goto done;
+  }
+  boot_trace("分卷边下边解 %s：首卷已就绪，启动流式解压（等后续卷下载完成）",
+             a->name);
+  hrc = wfm_helper_extract_stream(a->first_path, a->out_dir, a->job_id,
+                                  a->pwd, a->overwrite, a->wait_ms,
+                                  a->vol_sizes, a->vol_count, &cb, code,
+                                  sizeof(code), msg, sizeof(msg));
+  memset(a->pwd, 0, sizeof(a->pwd));
+  if(hrc == WFM_HLP_OK) {
+    boot_trace("分卷边下边解 %s：流式解压完成", a->name);
+  } else {
+    boot_trace("分卷边下边解 %s：流式解压结束 rc=%d code=%s msg=%.100s",
+               a->name, hrc, code[0] ? code : "-", msg[0] ? msg : "");
+  }
+  split_stream_finish(a, hrc, code, msg);
+done:
+  free(a->vol_sizes);
+  free(a);
+  return NULL;
+}
+
+/* 需持有 g_lock：有卷下载完成时调用，满足条件就为该分卷组启动后台流式解压。 */
+static void
+split_stream_maybe_start_locked(dl_task *t) {
+  arc_split_info me;
+  int fmt;
+  int i;
+  int maxnum = -1;
+  int start;
+  int nvol = 0;
+  dl_task *anchor;
+  dl_task *last;
+  dl_task *e;
+  split_stream_job *job = NULL;
+  split_stream_arg *arg;
+  unsigned long long *sizes = NULL;
+  char final[1024];
+  char out_dir[1024];
+  char *slash;
+  pthread_attr_t attr;
+  const pthread_attr_t *use = NULL;
+  int attr_ok;
+  pthread_t th;
+  int started;
+
+  if(!t || !t->id || !t->arc_split || !auto_install_on()) {
+    return;
+  }
+  if(!arc_split_parse_name(t->name, &me)) {
+    return;
+  }
+  fmt = split_stream_fmt(&me);
+  if(fmt < 0) {
+    return;
+  }
+  /* 清掉没人接管的旧结果槽；本组已有流式任务在跑就直接返回。 */
+  for(i = 0; i < SPLIT_STREAM_MAX; i++) {
+    split_stream_job *j = &g_split_stream[i];
+
+    if(!j->used) {
+      continue;
+    }
+    if(j->state != SPLIT_STREAM_RUNNING) {
+      j->used = 0;
+      continue;
+    }
+    if(!strcmp(j->dir, t->dir) && !strcmp(j->key, me.key)) {
+      return;
+    }
+  }
+  for(i = 0; i < g_count; i++) {
+    arc_split_info it;
+
+    e = &g_task[i];
+    if(!e->id || strcmp(e->dir, t->dir) != 0) {
+      continue;
+    }
+    if(!arc_split_same_group(&me, e->name, &it)) {
+      continue;
+    }
+    if(it.number > maxnum) {
+      maxnum = it.number;
+    }
+  }
+  if(maxnum < 0) {
+    return;
+  }
+  start = (me.kind == ARC_SPLIT_OLD) ? 0 : 1;
+  anchor = split_member_locked(t->dir, &me, start);
+  last = split_member_locked(t->dir, &me, maxnum);
+  if(!anchor || !last) {
+    return;
+  }
+  if(!(anchor->arc_split_ready || anchor->state == DL_DONE ||
+       anchor->state == DL_INSTALLED)) {
+    return;
+  }
+  if(fmt == 1) {
+    /* 7z：打开时要读末尾目录，末卷也得先就绪。 */
+    if(!(last->arc_split_ready || last->state == DL_DONE ||
+         last->state == DL_INSTALLED)) {
+      return;
+    }
+    nvol = maxnum;
+    if(nvol <= 0 || nvol > 4096) {
+      return;
+    }
+    sizes = (unsigned long long *)calloc((size_t)nvol, sizeof(*sizes));
+    if(!sizes) {
+      return;
+    }
+    for(i = 1; i <= maxnum; i++) {
+      e = split_member_locked(t->dir, &me, i);
+      if(!e) {
+        free(sizes);
+        return;
+      }
+      if(e->arc_vol_size > 0) {
+        sizes[i - 1] = (unsigned long long)e->arc_vol_size;
+      } else if(e->total > 0) {
+        sizes[i - 1] = (unsigned long long)e->total;
+      } else {
+        free(sizes);
+        return;
+      }
+    }
+  }
+  if(path_join(final, sizeof(final), t->dir, anchor->name, "") != 0) {
+    free(sizes);
+    return;
+  }
+  snprintf(out_dir, sizeof(out_dir), "%s", final);
+  slash = strrchr(out_dir, '/');
+  if(slash && slash != out_dir) {
+    *slash = 0;
+  }
+  for(i = 0; i < SPLIT_STREAM_MAX; i++) {
+    if(!g_split_stream[i].used) {
+      job = &g_split_stream[i];
+      break;
+    }
+  }
+  if(!job) {
+    free(sizes);
+    return;
+  }
+  arg = (split_stream_arg *)calloc(1, sizeof(*arg));
+  if(!arg) {
+    free(sizes);
+    return;
+  }
+  arg->job_index = (int)(job - g_split_stream);
+  arg->job_id = ++g_split_stream_seq + 0x40000000ULL;
+  snprintf(arg->first_path, sizeof(arg->first_path), "%s", final);
+  snprintf(arg->out_dir, sizeof(arg->out_dir), "%s", out_dir);
+  snprintf(arg->pwd, sizeof(arg->pwd), "%s", anchor->pwd);
+  arg->overwrite = anchor->overwrite ? 1 : 0;
+  arg->wait_ms = 3600000u; /* 每卷最多等 1 小时；暂停/取消会立刻中止 */
+  arg->vol_count = nvol;
+  arg->vol_sizes = sizes;
+  snprintf(arg->name, sizeof(arg->name), "%s", anchor->name);
+
+  job->used = 1;
+  job->state = SPLIT_STREAM_RUNNING;
+  snprintf(job->dir, sizeof(job->dir), "%s", t->dir);
+  snprintf(job->key, sizeof(job->key), "%s", me.key);
+  job->job_id = arg->job_id;
+  job->cancel = 0;
+  job->ex_done = 0;
+  job->ex_total = 0;
+  job->hrc = 0;
+  job->hcode[0] = 0;
+  job->hmsg[0] = 0;
+
+  attr_ok = (pthread_attr_init(&attr) == 0);
+  if(attr_ok && pthread_attr_setstacksize(&attr, 512u * 1024u) == 0) {
+    use = &attr;
+  }
+  started = pthread_create(&th, use, split_stream_thread, arg) == 0;
+  if(attr_ok) {
+    pthread_attr_destroy(&attr);
+  }
+  if(!started) {
+    job->used = 0;
+    job->state = SPLIT_STREAM_IDLE;
+    free(arg->vol_sizes);
+    free(arg);
+    return;
+  }
+  pthread_detach(th);
+  boot_trace("分卷边下边解 %s：后台启动流式解压（7z=%d 卷数=%d）", t->name,
+             fmt == 1, maxnum - start + 1);
+}
+
+/* 收尾任务接管流式解压结果：等待后台线程结束并返回 WFM_HLP_*；没有/需要
+ * 回退时返回 SPLIT_STREAM_NONE（调用方改走普通整包解压）。 */
+static int
+split_stream_adopt(dl_task *t, char *code, size_t code_cap, char *msg,
+                   size_t msg_cap) {
+  arc_split_info me;
+  split_stream_job *j = NULL;
+  int state = SPLIT_STREAM_IDLE;
+  int hrc;
+  int partial;
+  int lost = 0;
+  long long ed;
+  long long et;
+  char lcode[64];
+  char lmsg[200];
+
+  if(!t || !t->arc_split || !auto_install_on()) {
+    return SPLIT_STREAM_NONE;
+  }
+  if(!arc_split_parse_name(t->name, &me)) {
+    return SPLIT_STREAM_NONE;
+  }
+  pthread_mutex_lock(&g_lock);
+  j = split_stream_find_locked(t->dir, me.key);
+  if(!j) {
+    pthread_mutex_unlock(&g_lock);
+    return SPLIT_STREAM_NONE;
+  }
+  for(;;) {
+    state = j->state;
+    if(state != SPLIT_STREAM_RUNNING) {
+      break;
+    }
+    if(t->cancel || t->pause) {
+      j->cancel = 1;
+    }
+    ed = j->ex_done;
+    et = j->ex_total;
+    t->arc_extracting = 1;
+    t->arc_ex_done = ed;
+    t->arc_ex_total = et;
+    pthread_mutex_unlock(&g_lock);
+    usleep(200000);
+    pthread_mutex_lock(&g_lock);
+    if(!j->used) {
+      lost = 1;
+      break;
+    }
+  }
+  if(lost) {
+    t->arc_extracting = 0;
+    pthread_mutex_unlock(&g_lock);
+    return SPLIT_STREAM_NONE;
+  }
+  hrc = j->hrc;
+  partial = j->ex_done > 0;
+  lcode[0] = 0;
+  lmsg[0] = 0;
+  if(state == SPLIT_STREAM_OK) {
+    hrc = WFM_HLP_OK;
+  } else if(state == SPLIT_STREAM_ABORT) {
+    hrc = WFM_HLP_CANCELED;
+    snprintf(lcode, sizeof(lcode), "canceled");
+  } else {
+    snprintf(lcode, sizeof(lcode), "%s", j->hcode);
+    snprintf(lmsg, sizeof(lmsg), "%s", j->hmsg);
+  }
+  j->used = 0;
+  j->state = SPLIT_STREAM_IDLE;
+  t->arc_extracting = 0;
+  pthread_mutex_unlock(&g_lock);
+
+  if(state == SPLIT_STREAM_OK) {
+    boot_trace("下载完成后安装（分卷）%s：接管已完成的流式解压结果", t->name);
+    return WFM_HLP_OK;
+  }
+  if(state == SPLIT_STREAM_ABORT) {
+    if(t->pause || t->cancel || t->standby_pause) {
+      if(code && code_cap) {
+        snprintf(code, code_cap, "%s", lcode);
+      }
+      return WFM_HLP_CANCELED;
+    }
+    if(partial) {
+      t->overwrite = 1; /* 覆盖的是本次流式解压留下的半成品 */
+    }
+    return SPLIT_STREAM_NONE;
+  }
+  /* FAIL：helper 不可用/不支持流式/通信错误 → 回退普通整包解压；密码、覆盖、
+   * 空间、解压错误原样交回调用方按原有分支处理。 */
+  if(!strcmp(lcode, "stream_unsupported") ||
+     !strcmp(lcode, "helper_unavailable") ||
+     !strcmp(lcode, "helper_disconnected") ||
+     (hrc == WFM_HLP_IO && !lcode[0])) {
+    if(partial) {
+      t->overwrite = 1;
+    }
+    return SPLIT_STREAM_NONE;
+  }
+  if(code && code_cap) {
+    snprintf(code, code_cap, "%s", lcode);
+  }
+  if(msg && msg_cap) {
+    snprintf(msg, msg_cap, "%s", lmsg);
+  }
+  return hrc;
+}
+
 /* 解压成功：只记录结果，不在这里删原压缩包/分卷（0.24.0）。删除由 worker 在把
  * DL_INSTALLED 写入 downloads.txt 之后调用 archive_remove_sources() 完成：
  * “删包后、存状态前”掉电曾导致重启后任务仍是排队态、原包已没，于是整包重下。 */
@@ -5680,19 +6289,25 @@ dl_archive_after_finish_inner(dl_task *t) {
 
   if(use_helper) {
     wfm_extract_cb cb;
-    int overwrite = t->overwrite ? 1 : 0;
+    int overwrite;
     int hrc;
 
     memset(&cb, 0, sizeof(cb));
     cb.cancel = arc_extract_cancel;
     cb.progress = arc_extract_progress;
     cb.ctx = t;
-    boot_trace("下载完成后安装（压缩包）%s：调用 wfm-7zip-helper 解压到 %s%s",
-               t->name, out_dir, overwrite ? "（覆盖已确认）" : "");
     arc_extract_begin(t);
-    hrc = wfm_helper_extract(final, out_dir, archive_job_id(), t->pwd,
-                             overwrite, &cb, hcode, sizeof(hcode), hmsg,
-                             sizeof(hmsg));
+    /* 0.25.0：分卷组可能在下载期间已由后台线程流式解压，这里直接接管结果；
+     * 没有流式任务或需要回退时返回 SPLIT_STREAM_NONE，走原来的整包解压。 */
+    hrc = split_stream_adopt(t, hcode, sizeof(hcode), hmsg, sizeof(hmsg));
+    overwrite = t->overwrite ? 1 : 0;
+    if(hrc == SPLIT_STREAM_NONE) {
+      boot_trace("下载完成后安装（压缩包）%s：调用 wfm-7zip-helper 解压到 %s%s",
+                 t->name, out_dir, overwrite ? "（覆盖已确认）" : "");
+      hrc = wfm_helper_extract(final, out_dir, archive_job_id(), t->pwd,
+                               overwrite, &cb, hcode, sizeof(hcode), hmsg,
+                               sizeof(hmsg));
+    }
     arc_extract_end(t);
     if(hrc == WFM_HLP_OK) {
       char rel[384];
@@ -5861,6 +6476,8 @@ dl_archive_after_finish(dl_task *t) {
   }
   pthread_mutex_lock(&g_lock);
   t->arc_split_ready = 1;
+  /* 0.25.0：首卷（7z 还要等末卷）就绪就起后台流式解压，和后续卷下载重叠。 */
+  split_stream_maybe_start_locked(t);
   if(g_arc_split_busy == 0 && arc_split_all_ready_locked(t)) {
     g_arc_split_busy = t->id;
     elected = 1;
@@ -5995,6 +6612,7 @@ dl_worker(void *arg) {
     t->pause = 0;
     t->cancel = 0;
     t->arc_split_resume = 0;
+    split_stream_cancel_task_locked(t);
     if(resume && !t->need_pwd && !t->need_overwrite) {
       t->state = DL_QUEUED;
       t->err[0] = 0;
@@ -6015,6 +6633,7 @@ dl_worker(void *arg) {
     t->state = DL_CANCELED;
     t->standby_pause = 0;
     t->standby_reextract = 0;
+    split_stream_cancel_task_locked(t);
     clear_archive_secret(t);
     if(!t->err[0]) {
       snprintf(t->err, sizeof(t->err), "已取消");
@@ -6027,6 +6646,7 @@ dl_worker(void *arg) {
     t->state = DL_FAILED;
     t->standby_pause = 0;
     t->standby_reextract = 0;
+    split_stream_cancel_task_locked(t);
     clear_archive_secret(t);
     if(!t->err[0]) {
       snprintf(t->err, sizeof(t->err), "失败（%d 次尝试）", t->attempts);
@@ -6219,6 +6839,10 @@ pump_locked(void) {
     int started;
 
     if(!t->id || t->state != DL_QUEUED) {
+      continue;
+    }
+    /* 0.25.0 分卷边下边解：同组分卷按序下载，7z 先末卷再 1..N-1。 */
+    if(arc_split_stream_gate_locked(t)) {
       continue;
     }
     /* 0.19.0 待机守卫：静默期间不启动非安全盘（USB 等）的排队任务，等唤醒

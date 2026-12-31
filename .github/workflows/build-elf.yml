@@ -520,9 +520,10 @@ jobs:
               'the segment worker pool still ignores the baidu connection count'
           assert 'seg_claim(pool, r)' in dl, \
               'workers do not claim ranges from the shared queue'
-          # 0.16.0 起多一条「下载后再装、省空间删包」的监视线程（等待安装器拉完供数）。
-          assert dl.count('pthread_create(') == 3, \
-              'unexpected thread creation site (task + worker pool + install watch allowed)'
+          # 0.16.0 起多一条「下载后再装、省空间删包」的监视线程（等待安装器拉完供数）；
+          # 0.25.0 起多一条分卷组后台流式解压线程（split_stream_thread）。
+          assert dl.count('pthread_create(') == 4, \
+              'unexpected thread creation site (task + worker pool + install watch + split stream allowed)'
           # 单连接那条路仍然不能用 EOF 当续传点。
           assert 'if(t->total > 0 && have >= t->total)' in dl, \
               'a .part as large as the file is resumed at EOF again'
@@ -564,7 +565,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.24.2' in mk, 'version is not 0.24.2'
+          assert 'APP_VERSION := 0.25.0' in mk, 'version is not 0.25.0'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -707,7 +708,7 @@ jobs:
                  "el('instAfterOpt').style.opacity" in page, \
               'install mode row layout or dim state is missing'
           assert 'id="helperNote"' in page and \
-                 '1、压缩包解压依赖wfm-7zip-helper.elf<br>2、只安装游戏本体pkg，更新补丁、dlc建议手动安装' in page and \
+                 '1、已内置wfm-7zip-helper（分卷支持边下边解）<br>2、只安装游戏本体pkg，更新补丁、dlc建议手动安装' in page and \
                  '.note.helper-note {' in page, \
               'wfm-7zip-helper.elf dependency note is missing'
           assert 'if(store_direct) {' in dl and 'if(store_stream) {' in dl, \
@@ -739,7 +740,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.24.2\'' in page, 'page version is not 0.24.2'
+          assert 'PAGE_V = \'0.25.0\'' in page, 'page version is not 0.25.0'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -886,6 +887,51 @@ jobs:
                  '"eboot.bin"' in apprdy and '"sce_sys/param.json"' in apprdy and \
                  'singleDPI' in inst, \
               'PS5 PKG-installed markers (app.json/app.pkg) are missing'
+          print('ok')
+          PY
+
+      # 0.25.0: 分卷压缩包边下边解（B2 内嵌流式 helper）：能力查询 + EXTRACT_STREAM
+      # 客户端、内嵌 helper 释放、分卷顺序闸门 / 后台流式解压 / 结果接管，
+      # 旧版 helper 或不支持时自动回退普通整包解压。
+      - name: Split streaming extraction (0.25.0)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          dl = io.open('src/dl.c', encoding='utf-8').read()
+          wh = io.open('src/wfmhelper.h', encoding='utf-8').read()
+          wc = io.open('src/wfmhelper.c', encoding='utf-8').read()
+          he = io.open('src/helper_embed.h', encoding='utf-8').read()
+          mk = io.open('Makefile', encoding='utf-8').read()
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          assert 'WFM_HLP_CAP_STREAM_VOLUME_WAIT 0x00000001u' in wh and \
+                 'wfm_helper_caps(void)' in wh and \
+                 'wfm_helper_extract_stream(' in wh and \
+                 'wfm_build_extract_stream_payload(' in wh, \
+              'wfmhelper stream API is missing'
+          assert 'WFM_MSG_QUERY_CAPS 16u' in wc and \
+                 'WFM_MSG_EXTRACT_STREAM 30u' in wc and \
+                 'WFM_MSG_CAPS 28u' in wc and \
+                 'extract_common(WFM_MSG_EXTRACT_STREAM' in wc and \
+                 'release_embedded_helper(char *out' in wc and \
+                 'tinfl_decompress_mem_to_mem(buf' in wc and \
+                 'pan_dl_helper_image(&csize)' in wc, \
+              'helper streaming client / embedded helper is missing'
+          assert 'gen/helper_elf.c' in mk and 'gen-helper-module.py' in mk and \
+                 'HELPER_EMBED ?= embed/wfm-7zip-helper.elf' in mk, \
+              'embedded helper build rule is missing'
+          assert 'pan_dl_helper_image(unsigned long *out_size)' in he, \
+              'helper_embed.h is missing'
+          assert 'arc_split_stream_gate_locked(t)' in dl and \
+                 'split_stream_maybe_start_locked(t);' in dl and \
+                 'split_stream_adopt(t, hcode' in dl and \
+                 'split_stream_cancel_task_locked(t);' in dl and \
+                 'e->arc_vol_size = vtotal;' in dl and \
+                 '#define SPLIT_STREAM_NONE 1001' in dl and \
+                 'arg->wait_ms = 3600000u;' in dl, \
+              'split streaming extraction is not wired into dl.c'
+          assert '1、已内置wfm-7zip-helper（分卷支持边下边解）' in page, \
+              'embedded-helper note is missing on the page'
           print('ok')
           PY
 
