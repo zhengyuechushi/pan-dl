@@ -143,6 +143,16 @@ typedef struct {
   int inst_skip;
   int inst_no_stream;
   char inst_skip_why[48];
+  /* 0.29.0 夸克低速自动换链续传（仅内存，dl_attempt 开头清零）：记录本次下载
+   * 尝试里换链的次数、窗口起点、上次换链时刻、连续无效次数、停用截止与
+   * 换链前均速；q_peak_bps 是本次尝试见过的最高 10 秒均速（相对阈值用）。 */
+  int q_relink_n;
+  long long q_relink_ws;
+  long long q_relink_ts;
+  int q_relink_bad;
+  long long q_relink_off;
+  long long q_relink_prev_bps;
+  long long q_peak_bps;
 } dl_task;
 
 static dl_task g_task[DL_MAX];
@@ -179,6 +189,31 @@ static int
 auto_stream_on(void) {
   return g_stream_install && !g_inst_after;
 }
+
+/* 0.29.0 夸克低速自动换链续传（settings.txt 的 q_relink=，默认开）：夸克 CDN
+ * 按签名直链限速时，同一次分段下载内的 8 条连接共用一条直链，除非失败否则
+ * 不换链；这里在分片层加一个低速监测，持续低速就换一条新直链、带着同一张
+ * 分片位图重入续传（和百度 403/412 的换链重入同一条路）。保护阈值：预热 20
+ * 秒内不判断；10 秒滑动窗口均速 < 300 KB/s、或峰值 ≥ 1 MB/s 且当前 < 峰值
+ * 25%，连续 20 秒才算低速；每任务两次换链间隔 ≥ 60 秒、30 分钟最多 6 次、
+ * 连续 2 次无效停 10 分钟；全局两次换链至少隔 10 秒，避免多任务同时刷接口。 */
+#define SEG_RELINK (-7)                 /* 分段结果：需要换链后重入续传 */
+#define QRL_TICK_MS 1000
+#define QRL_WARM_MS 20000LL
+#define QRL_WIN_MS 10000LL
+#define QRL_LOW_MS 20000LL
+#define QRL_GOOD_MS 10000LL
+#define QRL_GAP_MS 60000LL
+#define QRL_GLOBAL_MS 10000LL
+#define QRL_OFF_MS (10LL * 60LL * 1000LL)
+#define QRL_WIN_SPAN_MS (30LL * 60LL * 1000LL)
+#define QRL_LOW_ABS_BPS (300LL * 1024LL)
+#define QRL_PEAK_HI_BPS (1024LL * 1024LL)
+#define QRL_MAX_WIN 6
+#define QRL_BAD_MAX 2
+static int g_q_relink = 1;
+static pthread_mutex_t g_qrel_lock = PTHREAD_MUTEX_INITIALIZER;
+static long long g_qrel_last_ms; /* 全局上次换链时刻（单调毫秒） */
 
 /* 0.19.0 待机休眠模式：0 关闭 / 1 自动（默认自动）/ 2 永不休眠、守卫静默标志，
  * 以及由待机守卫暂停、等待唤醒后自动恢复的任务 id 名单（仅内存）。 */
@@ -669,6 +704,9 @@ load_settings(void) {
       int v = atoi(line + 8);
 
       g_standby_mode = v == 2 ? 2 : (v == 1 ? 1 : 0);
+    } else if(!strncmp(line, "q_relink=", 9)) {
+      /* 0.29.0 夸克低速自动换链续传开关，旧配置没有此行时默认开。 */
+      g_q_relink = atoi(line + 9) ? 1 : 0;
     }
   }
   fclose(f);
@@ -704,9 +742,11 @@ save_settings(void) {
   }
   fprintf(f,
           "dir=%s\nlimit_drive=%d\nlimit_link=%d\nlimit_baidu=%d\n"
-          "stream=%d\ntrim=%d\ninst_after=%d\nbd_conns=%d\nstandby=%d\n",
+          "stream=%d\ntrim=%d\ninst_after=%d\nbd_conns=%d\nstandby=%d\n"
+          "q_relink=%d\n",
           g_dir, g_limit[0], g_limit[1], g_limit[2], g_stream_install,
-          g_trim_install, g_inst_after, g_bd_conns, g_standby_mode);
+          g_trim_install, g_inst_after, g_bd_conns, g_standby_mode,
+          g_q_relink);
   if(fclose(f) == 0) {
     rename(tmp, path);
   }
@@ -1105,6 +1145,9 @@ struct seg_pool {
   const char *ua;
   char url[QUARK_URL_MAX];
   char hdrs[QUARK_COOKIE_MAX + 96];
+  /* 0.29.0 低速自动换链监测线程：仅夸克任务挂，pool 结果置 SEG_RELINK 后退出。 */
+  pthread_t mon;
+  volatile int mon_stop;
 };
 
 
@@ -1331,6 +1374,175 @@ seg_fetch(seg_range *r) {
     return -3;
   }
   return 0;
+}
+
+/* 0.29.0 夸克低速自动换链：看门狗线程。每 1 秒采样一次本任务已完成字节
+ * （t->done 是原子累加），用最近 10 秒滑动窗口算均速；预热期（前 20 秒）内
+ * 不判断。判定为低速（绝对 < 300 KB/s，或峰值 ≥ 1 MB/s 且当前 < 峰值 25%）
+ * 并连续保持 20 秒后，在持有 pool->lock 且 pool 仍无结果时把 pool 结果置为
+ * SEG_RELINK、abort 在飞分片：各 worker 在 seg_fetch 里被 abort_group 中止后
+ * 记下片内偏移（pool->part），退出；dl_attempt / dl_run_trim /
+ * dl_archive_store_stream 拿到 SEG_RELINK 后重新取链、带着同一张位图重入。
+ * 换链后均速恢复到不再低速并保持 10 秒即清零连续无效计数并记一条日志。 */
+static void *
+seg_speed_mon(void *arg) {
+  seg_pool *pool = (seg_pool *)arg;
+  dl_task *t = pool->t;
+  long long ht[16];
+  long long hd[16];
+  int hn = 0;
+  int hh = 0;
+  int i;
+  long long t0 = now_ms();
+  long long low_ms = 0;
+  long long good_ms = 0;
+  int eff_logged = 0;
+  int cap_logged = 0;
+
+  memset(ht, 0, sizeof(ht));
+  memset(hd, 0, sizeof(hd));
+  for(;;) {
+    long long now;
+    long long cur;
+    long long bps = 0;
+    int have_win = 0;
+    int stop;
+    int low;
+
+    for(i = 0; i < 4; i++) {
+      if(__atomic_load_n(&pool->mon_stop, __ATOMIC_RELAXED)) {
+        return NULL;
+      }
+      usleep(250 * 1000);
+    }
+    if(__atomic_load_n(&pool->mon_stop, __ATOMIC_RELAXED)) {
+      return NULL;
+    }
+    pthread_mutex_lock(&pool->lock);
+    stop = pool->result != 0 || pool->cancelled != 0;
+    pthread_mutex_unlock(&pool->lock);
+    if(stop || t->cancel) {
+      return NULL;
+    }
+    now = now_ms();
+    cur = __atomic_load_n(&t->done, __ATOMIC_RELAXED);
+    ht[hh] = now;
+    hd[hh] = cur;
+    hh = (hh + 1) & 15;
+    if(hn < 16) {
+      hn++;
+    }
+    if(now - t0 < QRL_WARM_MS) {
+      continue;
+    }
+    {
+      int k;
+      int best = -1;
+      long long best_age = -1;
+
+      for(k = 0; k < hn; k++) {
+        int idx = (hh - 1 - k + 16) % 16;
+
+        if(now - ht[idx] >= QRL_WIN_MS && now - ht[idx] > best_age) {
+          best = idx;
+          best_age = now - ht[idx];
+        }
+      }
+      if(best >= 0 && now > ht[best]) {
+        bps = (cur - hd[best]) * 1000 / (now - ht[best]);
+        if(bps < 0) {
+          bps = 0;
+        }
+        have_win = 1;
+      }
+    }
+    if(!have_win) {
+      continue;
+    }
+    if(bps > t->q_peak_bps) {
+      t->q_peak_bps = bps;
+    }
+    low = bps < QRL_LOW_ABS_BPS ||
+          (t->q_peak_bps >= QRL_PEAK_HI_BPS && bps * 4 < t->q_peak_bps);
+    if(!low) {
+      good_ms += QRL_TICK_MS;
+      low_ms = 0;
+      if(good_ms >= QRL_GOOD_MS && t->q_relink_ts > 0 && !eff_logged &&
+         t->q_relink_bad > 0) {
+        eff_logged = 1;
+        boot_trace("夸克 %s：换链后均速恢复到 %lld KB/s（换链前 %lld KB/s），"
+                   "自动换链有效",
+                   t->name, bps >> 10, t->q_relink_prev_bps >> 10);
+        t->q_relink_bad = 0;
+      }
+      continue;
+    }
+    good_ms = 0;
+    low_ms += QRL_TICK_MS;
+    if(low_ms < QRL_LOW_MS) {
+      continue;
+    }
+    if(t->q_relink_off > 0) {
+      if(now < t->q_relink_off) {
+        continue;
+      }
+      t->q_relink_off = 0;
+      t->q_relink_bad = 0;
+    }
+    if(t->q_relink_ts > 0 && now - t->q_relink_ts < QRL_GAP_MS) {
+      continue;
+    }
+    if(t->q_relink_ts > 0 && t->q_relink_bad >= QRL_BAD_MAX) {
+      t->q_relink_off = now + QRL_OFF_MS;
+      boot_trace("夸克 %s：自动换链连续 %d 次无效，本次下载停止自动换链"
+                 "（%d 分钟后再允许）",
+                 t->name, QRL_BAD_MAX, (int)(QRL_OFF_MS / 60000LL));
+      continue;
+    }
+    if(t->q_relink_ws <= 0 || now - t->q_relink_ws > QRL_WIN_SPAN_MS) {
+      t->q_relink_ws = now;
+      t->q_relink_n = 0;
+      cap_logged = 0;
+    }
+    if(t->q_relink_n >= QRL_MAX_WIN) {
+      if(!cap_logged) {
+        cap_logged = 1;
+        boot_trace("夸克 %s：自动换链已达上限（30 分钟内 %d 次），"
+                   "本次下载不再自动换链",
+                   t->name, QRL_MAX_WIN);
+      }
+      continue;
+    }
+    {
+      int grant = 0;
+
+      pthread_mutex_lock(&g_qrel_lock);
+      if(g_qrel_last_ms == 0 || now - g_qrel_last_ms >= QRL_GLOBAL_MS) {
+        g_qrel_last_ms = now;
+        grant = 1;
+      }
+      pthread_mutex_unlock(&g_qrel_lock);
+      if(!grant) {
+        continue;
+      }
+    }
+    pthread_mutex_lock(&pool->lock);
+    if(pool->result == 0 && !pool->abort && !pool->cancelled && !t->cancel) {
+      t->q_relink_ts = now;
+      t->q_relink_n++;
+      t->q_relink_bad++;
+      t->q_relink_prev_bps = bps;
+      pool->result = SEG_RELINK;
+      pool->abort = 1;
+      boot_trace("夸克 %s：最近 %d 秒均速 %lld KB/s（峰值 %lld KB/s），"
+                 "自动换新直链续传（本次第 %d 次，已完成 %lld/%lld 字节）",
+                 t->name, (int)(QRL_WIN_MS / 1000), bps >> 10,
+                 t->q_peak_bps >> 10, t->q_relink_n, t->done, t->total);
+      pthread_mutex_unlock(&pool->lock);
+      return NULL;
+    }
+    pthread_mutex_unlock(&pool->lock);
+  }
 }
 
 /* A fixed pool of `conns` workers (8 for quark/links; baidu uses bd_conns). Each
@@ -1915,6 +2127,7 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns,
   int trim_ev_k = 1;
   long long trim_rel = 0;
   long long trim_served = 0;
+  int mon_started = 0;
 
   if(conns < 1) {
     conns = 1;
@@ -2233,10 +2446,23 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns,
     }
     w[i].started = 1;
   }
+  /* 0.29.0 夸克低速自动换链监测：只挂在带 fid 的夸克任务上（开关 q_relink，
+   * 默认开）。worker 全部退出后用 mon_stop 唤停并 join，再按 pool.result
+   * 决定退出码，保证线程不会比本函数的栈变量活得久。 */
+  if(g_q_relink && t->fid[0] && task_src(t) != DL_SRC_BAIDU && !t->cancel &&
+     pool.result == 0) {
+    if(pthread_create(&pool.mon, NULL, seg_speed_mon, &pool) == 0) {
+      mon_started = 1;
+    }
+  }
   for(i = 0; i < conns; i++) {
     if(w[i].started) {
       pthread_join(w[i].th, NULL);
     }
+  }
+  if(mon_started) {
+    __atomic_store_n(&pool.mon_stop, 1, __ATOMIC_RELAXED);
+    pthread_join(pool.mon, NULL);
   }
   if(pool.result != 0) {
     result = pool.result;
@@ -2296,6 +2522,12 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns,
       /* 百度换链：会话还活着，分块与安装都保留，下一次重入接着下。 */
       boot_trace("百度 %s：换新直链后继续省空间边下边装（已完成 %lld/%lld）",
                  t->name, t->done, total);
+    } else if(result == SEG_RELINK && !t->pause) {
+      /* 0.29.0 夸克低速自动换链：同百度换链，会话、分块与原位图都保留，
+       * 由 dl_run_trim 换链后重入续下。暂停同时落下时让位给下面的暂停分支
+       * （落盘 trim.map 并保留进度）。 */
+      boot_trace("夸克 %s：自动换新直链后继续省空间边下边装（已完成 %lld/%lld）",
+                 t->name, t->done, total);
     } else if(t->pause) {
       /* 0.15.1 可恢复暂停：不中止安装会话、不删分块目录，把位图/片内偏移与
        * 逐出状态落盘。PS5 继续用本地未删分块安装；已删块它若回头读，回环
@@ -2338,9 +2570,10 @@ dl_segmented(dl_task *t, int fd, long long disk, long long total, int conns,
     pthread_mutex_destroy(&pool.lock);
     return result;
   }
-  if(pool.stream && result != 0 && result != -4) {
-    /* -4 是百度换新直链后重入，流式安装还活着；其余失败（暂停、取消、永久
-     * 错误、没领完）都让等数据的回环读请求立刻收场。 */
+  if(pool.stream && result != 0 && result != -4 && result != SEG_RELINK) {
+    /* -4 是百度换新直链后重入、SEG_RELINK 是夸克低速自动换链后重入，两种
+     * 情况下流式安装都还活着，不能中止；其余失败（暂停、取消、永久错误、
+     * 没领完）都让等数据的回环读请求立刻收场。 */
     inst_stream_abort(t->id, result == -2 ? "下载已暂停或取消" : "下载中断");
   }
   if(result != 0) {
@@ -2724,7 +2957,8 @@ dl_trim_rearm(int task_id) {
 }
 
 /* 0.15.0 省空间分片下载的驱动：和普通分片一样在百度 403/412 时换新直链
- * 重入（此时安装会话还活着，dl_segmented 会从就绪位图恢复分片进度）。 */
+ * 重入（此时安装会话还活着，dl_segmented 会从就绪位图恢复分片进度）；
+ * 0.29.0 起夸克低速自动换链（SEG_RELINK）也在这里换链后重入。 */
 static int
 dl_run_trim(dl_task *t, long long total, int conns, const char *tdir) {
   int bd_refreshes = 0;
@@ -2733,6 +2967,28 @@ dl_run_trim(dl_task *t, long long total, int conns, const char *tdir) {
 
   for(;;) {
     seg = dl_segmented(t, -1, 0, total, conns, 1, tdir, NULL, 0, 0);
+    if(seg == SEG_RELINK && !t->cancel && t->fid[0] &&
+       task_src(t) != DL_SRC_BAIDU) {
+      char fresh[QUARK_URL_MAX];
+      char qerr[300];
+
+      /* 0.29.0 夸克低速自动换链：省空间会话、未删分块与就绪位图都不动，
+       * 换链后重入会重新 dl_trim_arm 回读快照并只补没下到的分片。 */
+      if(quark_direct_fresh(t->fid, fresh, sizeof(fresh), qerr,
+                            sizeof(qerr)) == 0) {
+        snprintf(t->url, sizeof(t->url), "%s", fresh);
+        dl_set_cookie(quark_download_cookie());
+        t->err[0] = 0;
+        boot_trace("夸克 %s：已换新直链，继续省空间边下边装（本次第 %d 次"
+                   "自动换链，已完成 %lld/%lld 字节）",
+                   t->name, t->q_relink_n, t->done, total);
+        continue;
+      }
+      boot_trace("夸克 %s：省空间自动换链取直链失败（%.100s），沿用旧直链继续",
+                 t->name, qerr);
+      sleep(2);
+      continue;
+    }
     if(seg == -4 && task_src(t) == DL_SRC_BAIDU && !t->cancel &&
        bd_refreshes < BD_SEG_REFRESH) {
       char again_err[300];
@@ -3037,6 +3293,29 @@ dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
   for(;;) {
     seg = dl_segmented(t, fd, have, total, conns, 0, NULL, info->pkg_name,
                        info->data_off, info->pkg_size);
+    if(seg == SEG_RELINK && !t->cancel && t->fid[0] &&
+       task_src(t) != DL_SRC_BAIDU) {
+      char fresh[QUARK_URL_MAX];
+      char qerr[300];
+
+      /* 0.29.0 夸克低速自动换链：偏移映射的流式安装会话仍在，
+       * dl_segmented 重入时按 inst_stream_live 沿用安装与就绪位图。 */
+      if(quark_direct_fresh(t->fid, fresh, sizeof(fresh), qerr,
+                            sizeof(qerr)) == 0) {
+        snprintf(t->url, sizeof(t->url), "%s", fresh);
+        dl_set_cookie(quark_download_cookie());
+        have = total;
+        t->err[0] = 0;
+        boot_trace("夸克 %s：已换新直链，继续压缩包存储映射边下边装"
+                   "（本次第 %d 次自动换链，已完成 %lld/%lld 字节）",
+                   t->name, t->q_relink_n, t->done, total);
+        continue;
+      }
+      boot_trace("夸克 %s：自动换链取直链失败（%.100s），沿用旧直链继续",
+                 t->name, qerr);
+      sleep(2);
+      continue;
+    }
     if(seg != -4 || task_src(t) != DL_SRC_BAIDU || t->cancel ||
        bd_refreshes >= BD_SEG_REFRESH) {
       break;
@@ -4842,6 +5121,13 @@ dl_attempt(dl_task *t) {
   t->inst_skip = 0;
   t->inst_no_stream = 0;
   t->inst_skip_why[0] = 0;
+  t->q_relink_n = 0;
+  t->q_relink_ws = 0;
+  t->q_relink_ts = 0;
+  t->q_relink_bad = 0;
+  t->q_relink_off = 0;
+  t->q_relink_prev_bps = 0;
+  t->q_peak_bps = 0;
   if(path_join(part, sizeof(part), t->dir, t->name, ".part") ||
      path_join(final, sizeof(final), t->dir, t->name, "")) {
     snprintf(t->err, sizeof(t->err), "目标路径过长");
@@ -5152,7 +5438,8 @@ dl_attempt(dl_task *t) {
           t->err[0] = 0;
           return 0;
         }
-        if(t->pause && (mrc == -2 || mrc == -5 || mrc == -1 || mrc == -4)) {
+        if(t->pause && (mrc == -2 || mrc == -5 || mrc == -1 || mrc == -4 ||
+                        mrc == SEG_RELINK)) {
           /* 可恢复暂停：不 abort 会话、不删分块目录，直接落 PAUSED。 */
           t->notkept = 0;
           return -2;
@@ -5186,6 +5473,31 @@ dl_attempt(dl_task *t) {
 
       for(;;) {
         seg = dl_segmented(t, fd, have, total, conns, 0, NULL, NULL, 0, 0);
+        if(seg == SEG_RELINK && !t->cancel && t->fid[0] &&
+           task_src(t) != DL_SRC_BAIDU) {
+          char fresh[QUARK_URL_MAX];
+          char qerr[300];
+
+          /* 0.29.0 夸克低速自动换链：分片位图已由 dl_segmented 退出时落盘，
+           * 换一条新直链（连同轮换后的 cookie 与请求头快照）后重入续下；
+           * 边下边装会话不动，重入时 inst_stream_live 仍为真会直接沿用。 */
+          if(quark_direct_fresh(t->fid, fresh, sizeof(fresh), qerr,
+                                sizeof(qerr)) == 0) {
+            snprintf(t->url, sizeof(t->url), "%s", fresh);
+            dl_set_cookie(quark_download_cookie());
+            hdr_snapshot_for(t, hdrs, sizeof(hdrs));
+            have = total;
+            t->err[0] = 0;
+            boot_trace("夸克 %s：已换新直链，继续下载（本次第 %d 次自动换链，"
+                       "已完成 %lld/%lld 字节）",
+                       t->name, t->q_relink_n, t->done, total);
+            continue;
+          }
+          boot_trace("夸克 %s：自动换链取直链失败（%.100s），沿用旧直链继续",
+                     t->name, qerr);
+          sleep(2);
+          continue;
+        }
         if(seg != -4 || task_src(t) != DL_SRC_BAIDU || t->cancel ||
            bd_refreshes >= BD_SEG_REFRESH) {
           break;

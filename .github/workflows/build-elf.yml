@@ -531,9 +531,10 @@ jobs:
           assert 'seg_claim(pool, r)' in dl, \
               'workers do not claim ranges from the shared queue'
           # 0.16.0 起多一条「下载后再装、省空间删包」的监视线程（等待安装器拉完供数）；
-          # 0.25.0 起多一条分卷组后台流式解压线程（split_stream_thread）。
-          assert dl.count('pthread_create(') == 4, \
-              'unexpected thread creation site (task + worker pool + install watch + split stream allowed)'
+          # 0.25.0 起多一条分卷组后台流式解压线程（split_stream_thread）；
+          # 0.29.0 起多一条夸克低速自动换链看门狗（seg_speed_mon）。
+          assert dl.count('pthread_create(') == 5, \
+              'unexpected thread creation site (task + worker pool + install watch + split stream + relink watchdog allowed)'
           # 单连接那条路仍然不能用 EOF 当续传点。
           assert 'if(t->total > 0 && have >= t->total)' in dl, \
               'a .part as large as the file is resumed at EOF again'
@@ -575,7 +576,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.28.3' in mk, 'version is not 0.28.3'
+          assert 'APP_VERSION := 0.29.0' in mk, 'version is not 0.29.0'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -757,7 +758,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.28.3\'' in page, 'page version is not 0.28.3'
+          assert 'PAGE_V = \'0.29.0\'' in page, 'page version is not 0.29.0'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -926,6 +927,43 @@ jobs:
           assert '本次不发起边下边装/省空间' in dl and \
                  '下载完成后自动安装 %s：%s，继续边下边装' in dl, \
               'precheck outcome is not logged for every branch'
+          print('ok')
+          PY
+
+      # 0.29.0: 夸克低速自动换链续传——分片层看门狗检测持续低速，置
+      # SEG_RELINK 并中止在飞分片，dl_attempt / dl_run_trim /
+      # dl_archive_store_stream 重新取直链后带着同一张位图重入；流式安装与
+      # 省空间会话在 SEG_RELINK 时不中止；带风控保护阈值，settings.txt 的
+      # q_relink= 默认开。issue #2 的根因是 8 条连接共用一条直链不换链。
+      - name: Quark auto relink on low speed (0.29.0)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          dl = io.open('src/dl.c', encoding='utf-8').read()
+          assert '#define SEG_RELINK (-7)' in dl and \
+                 'static int g_q_relink = 1;' in dl and \
+                 'seg_speed_mon(void *arg)' in dl and \
+                 'pthread_create(&pool.mon, NULL, seg_speed_mon, &pool)' in dl and \
+                 'pthread_join(pool.mon, NULL);' in dl, \
+              'quark low-speed watchdog is missing'
+          assert '!strncmp(line, "q_relink=", 9)' in dl and \
+                 '"q_relink=%d\\n"' in dl, \
+              'q_relink setting is not persisted'
+          assert dl.count('seg == SEG_RELINK && !t->cancel && t->fid[0]') == 3, \
+              'a segmented loop does not handle SEG_RELINK for quark'
+          assert dl.count('quark_direct_fresh(t->fid, fresh, sizeof(fresh), qerr,') >= 4, \
+              'quark relink does not mint a fresh link'
+          assert 'result != 0 && result != -4 && result != SEG_RELINK' in dl and \
+                 'else if(result == SEG_RELINK && !t->pause)' in dl, \
+              'streaming install is aborted on quark relink'
+          assert 'QRL_WARM_MS 20000LL' in dl and 'QRL_LOW_MS 20000LL' in dl and \
+                 'QRL_LOW_ABS_BPS (300LL * 1024LL)' in dl and \
+                 'QRL_PEAK_HI_BPS (1024LL * 1024LL)' in dl and \
+                 'QRL_GAP_MS 60000LL' in dl and 'QRL_GLOBAL_MS 10000LL' in dl and \
+                 'QRL_MAX_WIN 6' in dl and 'QRL_BAD_MAX 2' in dl and \
+                 'QRL_OFF_MS (10LL * 60LL * 1000LL)' in dl, \
+              'relink protection thresholds are missing'
           print('ok')
           PY
 

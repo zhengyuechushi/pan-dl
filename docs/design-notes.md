@@ -257,6 +257,33 @@
   调用**（解压发生在 worker 无锁段）；页面提示固定放队列底部（`.ext-state`，与 `.inst-state` 安装
   提示同位置），**不要把解压状态塞回压缩包任务卡**（CI 断言 `taskNode()` 内不含 `extracting`）。
 
+## 夸克低速自动换链续传（0.29.0）
+
+- **触发**：`dl_segmented()` 里的看门狗 `seg_speed_mon()`（仅 `t->fid[0]` 且非百度、`g_q_relink`
+  开时 `pthread_create` 挂上；worker 全部 join 后置 `pool.mon_stop=1` 再 join，保证线程不比
+  `dl_segmented` 的栈变量活得久）。monitor 读 `pool->result/cancelled` 只走 `pool->lock`，写任务
+  字段只在退出后由调用线程读取（`pthread_join` 建立先后序）。预热 20 秒；10 秒滑动窗口均速连续
+  20 秒低速（< 300 KB/s，或峰值 ≥ 1 MB/s 且 < 峰值 25%）触发。
+- **结果码 `SEG_RELINK (-7)`**：monitor 持 `pool->lock` 且 `result==0 && !abort && !cancelled`
+  时置 `result=-7`、`abort=1` 后返回；worker 被 `abort_group` 中止，`seg_fetch` 返回 -2，但
+  `pool->result` 已是 -7 保持不变，片内偏移照常写进 `pool->part`。**`dl_segmented` 末尾的
+  `pool.stream` 中止条件必须豁免 `SEG_RELINK`（与百度 `-4` 同理），省空间分支必须为
+  `SEG_RELINK` 单独保留会话、分块与就绪位图**——落到默认的 abort/清目录分支会把边下边装或
+  省空间打断。
+- **三处重入点**：`dl_attempt` 普通分段循环、`dl_run_trim` 省空间循环、`dl_archive_store_stream`
+  存储映射边下边装循环；收到 `SEG_RELINK` 都调用 `quark_direct_fresh()` →
+  `snprintf(t->url, ...)` → `dl_set_cookie(quark_download_cookie())`（普通循环还要
+  `hdr_snapshot_for()` 刷新本地 `hdrs`）→ `have = total` → `continue` 重入 `dl_segmented`。
+  省空间重入靠 `inst_stream_seg_ready` 位图（与百度 `-4` 相同），普通重入靠落盘的 `.part.map`
+  （`disk=total` 通过 `map_load` 信任检查），边下边装重入靠 `inst_stream_live()` 为真沿用已发起
+  的安装（不重发安装器）。
+- **取链失败不失败任务**：`sleep(2)` 后沿用旧直链重入；触发时已记下换链时间与无效计数，冷却
+  （60 秒）与熔断（连续 2 次无效 → 停 10 分钟，到期清零）保证不会忙等刷接口。全局 10 秒间隔用
+  独立的 `g_qrel_lock/g_qrel_last_ms`，不与 `g_lock` 嵌套。
+- **状态字段**（仅内存，`dl_attempt` 开头清零）：`q_relink_n / ws / ts / bad / off / prev_bps /
+  q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
+  `load_settings` / `save_settings`。
+
 ## 安全边界（明确写下来，别猜）
 
 - 服务监听 `0.0.0.0`，**没有登录校验**。设计前提是「家用局域网里的可信设备」。
