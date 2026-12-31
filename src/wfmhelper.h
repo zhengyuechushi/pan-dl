@@ -30,6 +30,11 @@
 /* 0.25.0 流式分卷解压：helper 能力位（与 WfmProtocol.h 对齐），bit0 = 读不到
  * 的下一分卷时阻塞等待其出现。旧版 helper 对 QUERY_CAPS 回 unknown_message。 */
 #define WFM_HLP_CAP_STREAM_VOLUME_WAIT 0x00000001u
+/* 0.28.0：客户端断开（Pan-DL 进程消失）时 helper 取消流式等卷解压，且
+ * wait_ms=0xFFFFFFFF 视为不超时；0.25.0–0.27.0 的内嵌 helper 只有等卷位。 */
+#define WFM_HLP_CAP_STREAM_DETACH_CANCEL 0x00000002u
+#define WFM_HLP_CAP_STREAM_REQUIRED \
+  (WFM_HLP_CAP_STREAM_VOLUME_WAIT | WFM_HLP_CAP_STREAM_DETACH_CANCEL)
 
 typedef struct {
   void (*progress)(void *ctx, unsigned long long done,
@@ -44,9 +49,9 @@ int wfm_helper_probe(void);
 
 /* 确保 helper 可用（0.27.0 起只使用构建时内嵌的 wfm-7zip-helper.elf，
  * 不再扫描 /data/wfm、Payload Manager、etaHEN 等其它路径）：
- * - 已在运行的 helper 带流式等卷能力位（WFM_HLP_CAP_STREAM_VOLUME_WAIT）
- *   直接返回 0；
- * - 没有 helper 在跑，或跑的是原版/旧版（无该能力位）时，释放内嵌镜像
+ * - 已在运行的 helper 带全部流式能力位（WFM_HLP_CAP_STREAM_REQUIRED：
+ *   等卷 + 0.28.0 断连取消）直接返回 0；
+ * - 没有 helper 在跑，或跑的是原版/旧版/0.25–0.27 内嵌版（缺少新能力位）时，释放内嵌镜像
  *   （写到 /data/pan-dl/wfm-7zip-helper.elf）并发送到 127.0.0.1:9021
  *   （ELF loader，无长度头，发送完 shutdown(SHUT_WR)）；新 helper 启动时会
  *   按同名进程规则终止旧 helper 并接管 socket；最多等 5 秒 PING 就绪。
@@ -74,8 +79,9 @@ int wfm_helper_extract(const char *source, const char *dest_dir,
 int wfm_helper_caps(void);
 
 /* 0.25.0 流式分卷解压：同 wfm_helper_extract，但以 EXTRACT_STREAM 请求
- * helper；wait_ms>0 时 helper 读不到下一分卷会阻塞等待（上限 wait_ms/卷），
- * vol_sizes/vol_count 仅 7z 数字分卷需要（按 1..N 顺序的各卷字节数）。 */
+ * helper；wait_ms>0 时 helper 读不到下一分卷会阻塞等待（上限 wait_ms/卷；
+ * 0xFFFFFFFF 表示不超时，直到收到 CANCEL 或连接断开，0.28.0），
+ * vol_sizes/vol_count 为各卷字节数（数字分卷与 WinZip 分卷 ZIP 都需要）。 */
 int wfm_helper_extract_stream(const char *source, const char *dest_dir,
                               unsigned long long job_id,
                               const char *password, int overwrite,

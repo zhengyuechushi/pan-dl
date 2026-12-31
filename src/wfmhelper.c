@@ -685,10 +685,11 @@ embedded_helper_present(void) {
          (unsigned long long)rsize <= 128ULL * 1024ULL * 1024ULL;
 }
 
-/* 0.27.0：只认内嵌 helper，不再扫描其它 helper 路径。
+/* 0.27.0：只认内嵌 helper，不再扫描其它 helper 路径；0.28.0 起能力位要求
+ * 同时带等卷与断连取消（0.25–0.27 的旧内嵌 helper 也会被替换）。
  * - 没有 helper 在跑：释放并加载内嵌镜像；
- * - 已有 helper 在跑且带流式能力位（0.25.0+ 内嵌版）：直接复用；
- * - 已有 helper 在跑但没有流式能力位（原版/旧版）：释放并加载内嵌镜像，
+ * - 已有 helper 在跑且带全部流式能力位（0.28.0+ 内嵌版）：直接复用；
+ * - 已有 helper 在跑但能力位不全（原版/旧版/0.25–0.27 版）：释放并加载内嵌镜像，
  *   新进程启动时会按同名规则终止旧进程并接管 socket；若替换失败但旧
  *   helper 仍能应答（PING 正常），退回继续用它，避免整个解压不可用。 */
 int
@@ -706,7 +707,9 @@ wfm_helper_ensure(char *err, size_t cap) {
   prc = helper_probe_raw();
   if(prc == 0) {
     caps = wfm_helper_caps();
-    if(caps >= 0 && ((unsigned int)caps & WFM_HLP_CAP_STREAM_VOLUME_WAIT)) {
+    if(caps >= 0 &&
+       (((unsigned int)caps & WFM_HLP_CAP_STREAM_REQUIRED) ==
+        WFM_HLP_CAP_STREAM_REQUIRED)) {
       rc = 0;
       goto out;
     }
@@ -714,7 +717,7 @@ wfm_helper_ensure(char *err, size_t cap) {
       rc = 0;
       goto out;
     }
-    /* 现有 helper 不支持流式等卷（原版/旧版）：继续走下面用内嵌 helper 替换。 */
+    /* 现有 helper 不支持 0.28.0 流式等卷/断连取消（原版/旧版）：用内嵌 helper 替换。 */
   } else if(prc == -2) {
     set_err(err, cap,
             "helper socket 已连上但无有效 PONG，保留现有进程不重启");

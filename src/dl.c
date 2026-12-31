@@ -5731,7 +5731,9 @@ arc_extract_cancel(void *ctx) {
  *   - 全部卷下载完成后由原来的收尾选举任务 dl_archive_after_finish_inner 接管
  *     流式结果：成功直接走 archive_finish_commit；helper 不支持/通信失败时
  *     回退普通整包解压；密码/覆盖/空间/解压错误沿用原分支；
- *   - 任何一卷暂停/取消/失败时取消 helper 的流式任务，恢复后走普通流程。
+ *   - 下载暂停时不取消 helper 的流式任务：解压进度保持等待，恢复下载后继续；
+ *     只有用户取消任一卷（单个取消/全部取消）或 Pan-DL 进程消失（helper 检测到
+ *     连接断开）时才中止解压；下载永久失败/解压出错沿用原分支。
  * 组级任务最多 SPLIT_STREAM_MAX 个，状态都在 g_lock 下读写。 */
 
 #define SPLIT_STREAM_MAX 4
@@ -5740,6 +5742,9 @@ arc_extract_cancel(void *ctx) {
 #define SPLIT_STREAM_OK 2
 #define SPLIT_STREAM_FAIL 3
 #define SPLIT_STREAM_ABORT 4
+/* 0.28.0：helper 等缺卷的等待上限传 0xFFFFFFFF（helper 视为不超时）：暂停下载时
+ * 一直等，直到用户取消（CANCEL）或 helper 发现与 Pan-DL 的连接断开。 */
+#define SPLIT_STREAM_WAIT_FOREVER 0xFFFFFFFFu
 /* split_stream_adopt 的返回值：没有可接管的流式任务，走普通 helper 解压。 */
 #define SPLIT_STREAM_NONE 1001
 
@@ -5890,7 +5895,8 @@ split_stream_show_progress_locked(const split_stream_job *j, int on,
   }
 }
 
-/* 需持有 g_lock：成员卷暂停/取消/失败时让 helper 中止流式解压。 */
+/* 需持有 g_lock：成员卷被取消/失败时让 helper 中止流式解压。0.28.0 起下载暂停
+ * 不再调用这里：暂停只是让下载停下，helper 继续等缺卷，解压进度保持显示。 */
 static void
 split_stream_cancel_task_locked(const dl_task *t) {
   arc_split_info me;
@@ -6280,7 +6286,7 @@ split_stream_maybe_start_locked(dl_task *t) {
   snprintf(arg->out_dir, sizeof(arg->out_dir), "%s", out_dir);
   snprintf(arg->pwd, sizeof(arg->pwd), "%s", srcpwd);
   arg->overwrite = srcow;
-  arg->wait_ms = 3600000u; /* 每卷最多等 1 小时；暂停/取消会立刻中止 */
+  arg->wait_ms = SPLIT_STREAM_WAIT_FOREVER; /* 0.28.0：不超时，暂停下载也保持等待 */
   arg->vol_count = nvol;
   arg->vol_sizes = sizes;
   snprintf(arg->name, sizeof(arg->name), "%s", entry->name);
@@ -6353,7 +6359,9 @@ split_stream_adopt(dl_task *t, char *code, size_t code_cap, char *msg,
     if(state != SPLIT_STREAM_RUNNING) {
       break;
     }
-    if(t->cancel || t->pause) {
+    /* 0.28.0：暂停（t->pause）不取消 helper 流式解压，只等下载恢复后继续；
+     * 真正取消（t->cancel 且不是暂停的临时 abort 标记）才中止。 */
+    if(t->cancel && !t->pause) {
       j->cancel = 1;
     }
     ed = j->ex_done;
@@ -6967,7 +6975,8 @@ dl_worker(void *arg) {
     t->pause = 0;
     t->cancel = 0;
     t->arc_split_resume = 0;
-    split_stream_cancel_task_locked(t);
+    /* 0.28.0：暂停不通知 helper 取消，该组正在等待缺卷的流式任务保持运行，
+     * 解压进度继续显示（等待下载恢复）；取消/失败分支以及 dl_cancel 才结束它。 */
     if(resume && !t->need_pwd && !t->need_overwrite) {
       t->state = DL_QUEUED;
       t->err[0] = 0;
@@ -7917,6 +7926,9 @@ dl_cancel(int id, int src) {
     }
     t->standby_pause = 0;
     t->standby_reextract = 0;
+    /* 0.28.0：单个取消 / 全部取消立即结束该组的流式解压：暂停中的任务没有 worker
+     * 走到收尾分支，必须在这里通知 helper（运行中的任务也会在收尾时再调一次）。 */
+    split_stream_cancel_task_locked(t);
     if(t->state == DL_RUNNING) {
       /* Only flag the worker. It still owns the .part descriptor and may be
        * between open() and the first write, so deleting here races it: the

@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.27.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.28.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -87,6 +87,7 @@
 | 0.27.0 | **helper 只使用内嵌镜像**：不再扫描 `/data/wfm`、Payload Manager 等其它 helper 路径；已在运行的原版/旧版 helper 没有流式等卷能力位时，释放并加载内嵌 helper 替换它（新进程按同名规则终止旧进程并接管 socket）；内嵌版在跑则直接复用；替换启动失败但旧 helper 仍能应答时退回用它 |
 | 0.26.0 | **ZIP 分卷边下边解 + 分卷 ZIP 下载前密码预检**：WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）与数字分卷 `.zip.001` 改为边下边解——下载顺序先末卷（`.zip`/`.00N`，helper 打开要先读中央目录/末尾目录）再 1..N，helper 新增 7-Zip 多卷 ZIP 惰性卷流（按卷在首次读取时等待下载完成）与 `.zip.001` 联合虚拟流 ZIP 支持；分卷 ZIP 下载前用 Range 读末卷尾部中央目录判断加密（通用标志位/AES），未提供密码时第一阶段就暂停要求输入密码（与 RAR 分卷预检一致，不再等全部下完才弹密码）；RAR、`.7z.001` 流式不变；需重编内嵌 helper |
 | 0.24.2 | **首次使用默认勾选「自动选择」与「省空间」**：无 `settings.txt` 时 `g_stream_install=1`、`g_trim_install=1`，新装/清空配置后打开页面即两项都勾选；已有 `settings.txt` 按保存值沿用（老用户 `trim=0` 不会自动变成勾选）；其余安装方式互斥、省空间二次确认与两项都不选时清 `trim` 的逻辑不变 |
+| 0.28.0 | **分卷流式解压遇到下载暂停保持等待、不取消**：暂停任意一卷只停下载，后台流式解压继续等待缺卷（进度保持显示），不再因为暂停而中止；只有单个取消/全部取消（含暂停中的卷）或 Pan-DL 进程消失（helper 检测到连接断开）才结束解压；helper 等卷上限改为不超时（`0xFFFFFFFF`），并清理断开连接后残留的流式任务号；需重编内嵌 helper |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
 
@@ -1142,6 +1143,38 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   否则 helper 起不来时按原逻辑回退内置解压。ShadowMountPlus 的 14.00/14.10 ShellCore 偏移只服务它
   自己的游戏挂载/注册，Pan-DL 不依赖 ShellCore，未引入。
 - 版本号升至 0.23.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）。
+
+## 0.28.0：分卷流式解压遇到下载暂停继续等待（不取消）
+
+**背景**：0.25.0 起分卷边下边解时，暂停任意一卷会让 Pan-DL 调
+`split_stream_cancel_task_locked` 中止 helper 的流式解压（收尾接管处也把暂停当成取消），
+页面解压提示随之消失；且 helper 等下一卷最多 1 小时会自动失败。用户希望下载暂停只是停下载，
+解压进度继续等待，只有点击取消或 Pan-DL 进程消失才结束解压。
+
+- **暂停不再取消流式解压（`src/dl.c`）**：`dl_worker` 的暂停分支不再调用
+  `split_stream_cancel_task_locked(t)`；`split_stream_adopt` 只在真正取消（`t->cancel && !t->pause`）
+  时置 `j->cancel`。暂停中的分卷不会触发 helper CANCEL，流式任务保持 RUNNING，首卷任务上的
+  `extracting/ex_done/ex_total` 继续显示，恢复下载后缺卷补齐、解压继续。
+- **单个/全部取消仍立即结束解压（`src/dl.c`）**：`dl_cancel` 对每个命中的任务（含暂停中、没有
+  worker 的卷）直接调用 `split_stream_cancel_task_locked(t)`，暂停中的分卷组取消也能马上终止
+  helper；运行中的卷取消、失败路径保持原样。
+- **helper 等卷不超时（`src/dl.c` + helper `WfmEngine.h`/`WfmProtocol.h`）**：Pan-DL 传
+  `SPLIT_STREAM_WAIT_FOREVER = 0xFFFFFFFF`，helper 的 `WfmStreamWaitExpired` 对该值直接返回
+  不超时；等卷/惰性 ZIP 卷流的 100 ms 轮询继续检查取消标志。
+- **能力位区分新旧 helper（`wfmhelper.h`/`wfmhelper.c` + helper `WfmProtocol.h`/`Main.cpp`）**：
+  helper `QUERY_CAPS` 新增 `WFM_CAP_STREAM_DETACH_CANCEL=0x2`；Pan-DL 要求
+  `WFM_HLP_CAP_STREAM_REQUIRED`（等卷位 | 断连取消位）齐备才复用，运行中的 0.25–0.27 旧内嵌
+  helper 也会按 0.27.0 的替换流程换成新版内嵌镜像（替换失败仍退回旧 helper）。
+- **Pan-DL 进程消失时结束解压（helper `Main.cpp`）**：helper 给 `EXTRACT_STREAM` 任务加
+  `streaming` 标记；客户端连接断开（`DetachClient`）时对流式任务置 `cancelRequested=1`，
+  等待/解压随即退出；运行中的孤儿任务结束后自行从 `gTasks` 摘除并释放，已结束但未 ACK 的流式
+  任务断开时直接摘除，避免残留任务号占住重启后的同名流式任务号。普通 `EXTRACT` 断开仍按原语义
+  保持任务可 `AttachTask`。
+- **需重编内嵌 helper**：本次改了 `wfm-7zip-helper/CPP/7zip/Bundles/WfmHelper/Main.cpp`、
+  `WfmEngine.h`、`WfmProtocol.h`；重编 `wfm-7zip-helper.elf` 放进 `pan-dl/embed/` 后再编
+  `Pan-DL_v0.28.0.elf`，测试前重启 PS5 清掉旧 helper 进程。
+- **版本**：`Makefile` / `assets/index.html` `PAGE_V` 升至 0.28.0；CI 更新版本断言与 0.25.0
+  的 `wait_ms` 断言，新增 0.28.0 静态断言块；README、`docs/verification.md` 同步。
 
 ## 0.27.0：helper 只使用内嵌镜像（不再扫描其它路径，原版 helper 会被替换）
 
