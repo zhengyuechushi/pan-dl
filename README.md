@@ -4,8 +4,8 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.26.0**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.26.0.elf`（内嵌压缩的 wfm-7zip-helper，体积约 1.6–1.8 MB；其中 ~200 KB 是根证书库）
+- 当前版本：**0.27.0**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.27.0.elf`（内嵌压缩的 wfm-7zip-helper，体积约 1.6–1.8 MB；其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里；本机编译的 ELF 归档在 `dist/elf/`
   （当前版本在 `dist/elf/`，历史版本在 `dist/elf/history/`，`dist/` 不入库）
@@ -13,8 +13,8 @@
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.26.0.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.26.0 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.27.0.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.27.0 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -165,27 +165,25 @@
   32 MiB」核对下载目录可用空间；不足则整组暂停并提示约需/可用空间（保留 `.part`），腾出空间后在任意
   一卷点「继续」即整组重新排队并复查。RAR 分卷里加密条目、以及 `.7z.001`/`.zip.001` 等非 RAR 分卷的
   解压产物不计入预检（日志会注明），极端情况下仍可能到解压阶段才报空间不足。预检通过后完整下载，
-  下载完成后调用 `wfm-7zip-helper` 从首卷整体解压，成功后删除全部分卷并安装最大 pkg。**0.25.0 起 RAR 分卷与 7z（`.7z.001`）分卷支持边下边解**：同组卷按序下载（RAR 1..N，7z 先末卷再 1..N-1），首卷（7z 还要等末卷）就绪即起后台线程调用新版 helper 的 `EXTRACT_STREAM`，缺下一卷时 helper 阻塞等待它出现，下载与解压重叠；全部卷下完后由收尾任务接管结果（失败、旧版 helper 或暂停/取消时回退普通整包解压）。7z 的流式解压依赖预检阶段记录的 1..N 各卷远端大小。**0.25.1 起还支持 WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）**：同组卷齐全后整组下载，完成后由 helper 从末卷 `.zip` 打开整组解压（不流式，先下完再解）；顺序闸门在前序卷暂停（等密码/用户暂停）时也挡住后卷，流式解压的密码/覆盖确认从整个分卷组取（修掉末卷反复要密码）。**0.25.2 起**后台流式解压的进度会镜像到首卷任务（页面底部「解压中 xx%」在边下边解期间就显示，不再等到最后一卷下完），同时修掉 helper 等卷超时计时溢出导致 `archive_missing_volume` 提前退出的问题（需重编内嵌 helper）。**0.26.0 起**分卷 ZIP 也边下边解：WinZip 分卷 `.z01…+.zip` 与数字分卷 `.zip.001` 都先下末卷（`.zip`/`.00N`，helper 打开要先读中央目录/末尾目录）再按 1..N 顺序下，helper 新增 7-Zip 多卷 ZIP 的惰性卷流与 `.zip.001` 联合流 ZIP 支持；并在下载开始前用 Range 预检末卷中央目录判断是否加密，加密分卷 ZIP 第一阶段就暂停要求输入密码（与 RAR 分卷预检一致，不再等全部下完才弹密码）。分卷不做整包
+  下载完成后调用 `wfm-7zip-helper` 从首卷整体解压，成功后删除全部分卷并安装最大 pkg。**0.25.0 起 RAR 分卷与 7z（`.7z.001`）分卷支持边下边解**：同组卷按序下载（RAR 1..N，7z 先末卷再 1..N-1），首卷（7z 还要等末卷）就绪即起后台线程调用新版 helper 的 `EXTRACT_STREAM`，缺下一卷时 helper 阻塞等待它出现，下载与解压重叠；全部卷下完后由收尾任务接管结果（失败、旧版 helper 或暂停/取消时回退普通整包解压）。7z 的流式解压依赖预检阶段记录的 1..N 各卷远端大小。**0.25.1 起还支持 WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）**：同组卷齐全后整组下载，完成后由 helper 从末卷 `.zip` 打开整组解压（不流式，先下完再解）；顺序闸门在前序卷暂停（等密码/用户暂停）时也挡住后卷，流式解压的密码/覆盖确认从整个分卷组取（修掉末卷反复要密码）。**0.25.2 起**后台流式解压的进度会镜像到首卷任务（页面底部「解压中 xx%」在边下边解期间就显示，不再等到最后一卷下完），同时修掉 helper 等卷超时计时溢出导致 `archive_missing_volume` 提前退出的问题（需重编内嵌 helper）。**0.26.0 起**分卷 ZIP 也边下边解：WinZip 分卷 `.z01…+.zip` 与数字分卷 `.zip.001` 都先下末卷（`.zip`/`.00N`，helper 打开要先读中央目录/末尾目录）再按 1..N 顺序下，helper 新增 7-Zip 多卷 ZIP 的惰性卷流与 `.zip.001` 联合流 ZIP 支持；并在下载开始前用 Range 预检末卷中央目录判断是否加密，加密分卷 ZIP 第一阶段就暂停要求输入密码（与 RAR 分卷预检一致，不再等全部下完才弹密码）。**0.27.0 起** helper 只使用内嵌镜像（不再扫描 `/data/wfm` 等其它路径）：已在运行的原版/旧版 helper 没有流式能力位时，释放并加载内嵌 helper 替换它（新进程同名终止旧进程并接管 socket），之后分卷也可边下边解。分卷不做整包
   pkg 本地扫描（条目跨卷）；`.7z.001` / `.zip.001` 暂无头部格式预检，密码在 helper 解压阶段输入。同组
   任务同一时间只解压一次，解压成功后同组已完成任务从队列移除；解压期间同样在队列最下面显示「解压中 xx%」。
-- **wfm-7zip-helper（0.17.6，查找路径 0.17.7 扩充，分卷解压 0.17.8，分卷预检 0.17.9）**：压缩包本地解压优先调用独立的 `wfm-7zip-helper`
-  （`/system_tmp/wfm-7zip-helper.sock`，协议 `W7HP` 大端帧）。未检测到 helper 时自动查找并尝试
-  把 `wfm-7zip-helper.elf` 经 ELF loader `127.0.0.1:9021` 启动（5 秒内等待 PING/PONG 就绪）。
-  查找路径按顺序：`/data/wfm/wfm-7zip-helper.elf`、`/data/pldmgr/payloads/{local,repo}/`（含
-  同名子目录）、`/data/etaHEN/payloads/`、`/data/ps5-payloads/`、`/data/payloads/`、
-  `/data/ps5_autoloader/`、`/data/nexHEN/payloads|plugins/`、`/data/homebrew/` 等常见目录，
-  文件名支持 `wfm-7zip-helper.elf` 与 Payload Manager 的带版本号写法（如
-  `/data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf`，前缀匹配、忽略大小写）；仍
-  未找到时再对常见 payload 根目录（最多 2 层、200 个目录）和 `/data`（最多 2 层、150 个目录）限制扫描兜底；启动成功/失败都会
-  在启动日志写出实际路径或已查找的目录。自动拉起依赖本机 `127.0.0.1:9021` 的 ELF loader（新漏洞链的
-  loader 只监听本机回环，**不能用电脑测 PS5 局域网 IP 的 9021 来判断**）；若本机没有 loader，可先在
-  Payload Manager 手动启动一次 helper（进程常驻），之后 Pan-DL 会直接连它的 Unix socket。连上 socket 但无有效 PONG 时不重启，避免打断正在解压的
-  任务。helper 缺失、无法启动或通信失败时回退内置 `zip_extract_local` / `rar_extract_local`；需要
-  helper 的加密包或非存储/Deflate ZIP 则提示需要 helper。加密 ZIP/RAR 在预检阶段弹出密码输入框，
-  密码只在内存中传递，不落盘、不写日志，提交后任务自动重新排队继续（已下载的压缩包保留，不重下）；
-  密码错误时再次弹出输入框。解压目录已有同名文件时任务暂停，任务卡出现「确认覆盖」按钮，确认后带
-  `overwrite=1` 重试；预检与磁盘峰值检查仍按「剩余压缩包 + 全部解压产物 + 32 MiB」核对（ZIP
-  加密/非常规压缩条目在 helper 路径下也计入）。helper 不捆绑在 Pan-DL ELF 内，需用户自行安装；
+- **wfm-7zip-helper（0.17.6 接入，0.25.0 内嵌流式版，0.27.0 起只用内嵌镜像）**：压缩包本地解压优先调用 `wfm-7zip-helper`
+  （`/system_tmp/wfm-7zip-helper.sock`，协议 `W7HP` 大端帧 / 20 字节帧头）。**0.27.0 起 Pan-DL 只使用构建时内嵌的 helper
+  镜像**（raw deflate 压缩在 ELF 内，运行时解到 `/data/pan-dl/wfm-7zip-helper.elf`，再经本机 ELF loader
+  `127.0.0.1:9021` 启动，5 秒内等待 PING/PONG 就绪）；不再扫描 `/data/wfm`、Payload Manager、etaHEN 等其它 helper 路径。
+  已有 helper 在跑时先用 `QUERY_CAPS` 查询：带流式等卷能力位（0.25.0+ 内嵌版）直接复用；没有能力位的原版/旧版 helper
+  会被释放出的内嵌镜像替换（新 helper 启动时按同名进程规则 SIGKILL 旧进程并接管固定 socket；若替换启动失败但旧 helper
+  仍能应答则退回继续用它）。注意：手动启动原版 helper、或其它应用（如 web 文件管理器）启动原版 helper 后，原版会接管
+  socket（Pan-DL 内嵌的解压进程随之被替换，磁盘上的 `/data/pan-dl/wfm-7zip-helper.elf` 不受影响）；下次 Pan-DL 解压时
+  检测到它没有流式能力位会再换回内嵌版。自动拉起依赖本机 `127.0.0.1:9021` 的 ELF loader（新漏洞链的 loader 只监听
+  本机回环，**不能用电脑测 PS5 局域网 IP 的 9021 来判断**）；本机没有 loader 时若已有可应答的 helper 则直接复用它
+  （无流式能力时退回整包解压）。连上 socket 但无有效 PONG 时不重启，避免打断正在解压的任务。helper 缺失、无法启动或
+  通信失败时回退内置 `zip_extract_local` / `rar_extract_local`；需要 helper 的加密包或非存储/Deflate ZIP 则提示需要 helper。
+  加密 ZIP/RAR 在预检阶段弹出密码输入框，密码只在内存中传递，不落盘、不写日志，提交后任务自动重新排队继续（已下载的
+  压缩包保留，不重下）；密码错误时再次弹出输入框。解压目录已有同名文件时任务暂停，任务卡出现「确认覆盖」按钮，确认后带
+  `overwrite=1` 重试；预检与磁盘峰值检查仍按「剩余压缩包 + 全部解压产物 + 32 MiB」核对（ZIP 加密/非常规压缩条目在
+  helper 路径下也计入）。
 - 面板三个开关：`自动选择`（`stream`，默认开）、`先下后装`（`inst_after`，默认关）、
   `省空间`（`trim`，0.24.2 起首次使用默认开；两种安装方式都未选时整行隐藏；已有 `settings.txt`
   沿用保存值）。前两项并排在同一行（勾选一项时
@@ -330,7 +328,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.26.0 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.27.0 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

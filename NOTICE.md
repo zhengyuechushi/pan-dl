@@ -35,8 +35,10 @@
 
 另外，0.17.6 起 `src/wfmhelper.c` 按 `owendswang/wfm-7zip-helper` 的公开协议文档与
 `ps5-web-file-manager` 的客户端实现自行编写了本地 Unix socket 客户端（`W7HP` 帧头、`EXTRACT`
-payload、事件处理）；该 helper 是独立程序，**未捆绑、未链接、未内嵌**在本工程 ELF 中，用户自行安装
-`/data/wfm/wfm-7zip-helper.elf` 时须遵守其 LGPL-2.1-or-later / UnRAR License 等许可条款。
+payload、事件处理）；该 helper 是独立程序，0.25.0 起以 raw deflate 压缩形式**内嵌**在 Pan-DL ELF
+中（`embed/wfm-7zip-helper.elf`，含本地流式等卷等修改，见 `wfm-7zip-helper` 仓库），0.27.0 起
+Pan-DL 只释放并使用这份内嵌镜像，不再查找 `/data/wfm/wfm-7zip-helper.elf` 等路径；原版
+`wfm-7zip-helper` 及其修改版须遵守其 LGPL-2.1-or-later / UnRAR License 等许可条款。
 
 libarchive 的 BSD-2-Clause 许可全文见 `third_party/libarchive/COPYING`，miniz 的 MIT 许可全文见
 `third_party/miniz/LICENSE`（亦保留在 `miniz_tinfl.c` 文件头版权块中）。

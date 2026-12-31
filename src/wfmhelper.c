@@ -182,7 +182,6 @@ wfm_build_extract_stream_payload(const char *source, const char *dest_dir,
 #ifndef _WIN32
 
 #include <arpa/inet.h>
-#include <dirent.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -225,7 +224,6 @@ wfm_build_extract_stream_payload(const char *source, const char *dest_dir,
 #define WFM_MSG_CAPS 28u
 #define WFM_MSG_EXTRACT_STREAM 30u
 
-#define WFM_HELPER_ELF "/data/wfm/wfm-7zip-helper.elf"
 #define WFM_ELFLDR_PORT 9021
 #define WFM_MAX_ELF_SIZE (128LL * 1024LL * 1024LL)
 
@@ -250,206 +248,13 @@ helper_socket_path(void) {
 #endif
 }
 
-/* 0.17.7：PS5 上 helper 不一定在 WFM 文档写的 /data/wfm/ 下；Payload Manager、
- * etaHEN、nexHEN、ps5-payloads、autoloader 等安装目录都可能。先按常见路径
- * 逐个核对有效 ELF，再对常见 payload 根目录做有深度/数量上限的扫描，最后浅扫
- * /data 兜底。选中的路径记录在 g_found_elf 供调用方写日志。 */
-static const char *const g_helper_candidates[] = {
-    "/data/wfm/wfm-7zip-helper.elf",
-    "/data/wfm/wfm-7zip-helper/wfm-7zip-helper.elf",
-    "/data/pldmgr/payloads/local/wfm-7zip-helper.elf",
-    "/data/pldmgr/payloads/local/wfm-7zip-helper/wfm-7zip-helper.elf",
-    "/data/pldmgr/payloads/repo/wfm-7zip-helper.elf",
-    "/data/pldmgr/payloads/repo/wfm-7zip-helper/wfm-7zip-helper.elf",
-    "/data/pldmgr/payloads/wfm-7zip-helper.elf",
-    "/data/etaHEN/payloads/wfm-7zip-helper.elf",
-    "/data/ps5-payloads/wfm-7zip-helper.elf",
-    "/data/payloads/wfm-7zip-helper.elf",
-    "/data/ps5_autoloader/wfm-7zip-helper.elf",
-    "/data/nexHEN/payloads/wfm-7zip-helper.elf",
-    "/data/nexHEN/plugins/wfm-7zip-helper.elf",
-    "/data/GoldHEN/wfm-7zip-helper.elf",
-    "/data/homebrew/wfm-7zip-helper.elf",
-};
-
-static const char *const g_helper_roots[] = {
-    "/data/pldmgr/payloads",
-    "/data/etaHEN/payloads",
-    "/data/nexHEN/payloads",
-    "/data/nexHEN/plugins",
-    "/data/ps5-payloads",
-    "/data/payloads",
-    "/data/ps5_autoloader",
-    "/data/GoldHEN",
-    "/data/homebrew",
-    "/data/wfm",
-};
-
+/* 0.27.0：不再扫描 /data 下其它 helper 路径，只用构建时内嵌的镜像
+ * （见 release_embedded_helper）。选中的路径记录在 g_found_elf 供调用方写日志。 */
 static char g_found_elf[1024];
-
-/* 0.19.0：Payload Manager 会把同一件 payload 存成带版本号的文件名，例如
- * /data/pldmgr/payloads/local/wfm/wfm-7zip-helper-v26.06-1.elf。
- * 只认精确的 wfm-7zip-helper.elf 会漏掉这种安装方式；这里统一按前缀
- * wfm-7zip-helper（忽略大小写）且以 .elf 结尾来识别。 */
-static int
-helper_name_match(const char *name) {
-  static const char prefix[] = "wfm-7zip-helper";
-  size_t plen = sizeof(prefix) - 1;
-  size_t n;
-  size_t i;
-
-  if(!name) {
-    return 0;
-  }
-  n = strlen(name);
-  if(n < plen + 4) {
-    return 0;
-  }
-  for(i = 0; i < plen; i++) {
-    char c = name[i];
-
-    if(c >= 'A' && c <= 'Z') {
-      c = (char)(c - 'A' + 'a');
-    }
-    if(c != prefix[i]) {
-      return 0;
-    }
-  }
-  {
-    const char *tail = name + n - 4;
-
-    for(i = 0; i < 4; i++) {
-      char c = tail[i];
-
-      if(c >= 'A' && c <= 'Z') {
-        c = (char)(c - 'A' + 'a');
-      }
-      if(c != ".elf"[i]) {
-        return 0;
-      }
-    }
-  }
-  return 1;
-}
 
 const char *
 wfm_helper_elf_found(void) {
   return g_found_elf;
-}
-
-static int
-elf_file_ok(const char *path) {
-  struct stat st;
-  unsigned char magic[4];
-  ssize_t n;
-  int fd;
-
-  if(!path || !path[0]) {
-    return 0;
-  }
-  fd = open(path, O_RDONLY);
-  if(fd < 0) {
-    return 0;
-  }
-  if(fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 4 ||
-     (long long)st.st_size > WFM_MAX_ELF_SIZE) {
-    close(fd);
-    return 0;
-  }
-  n = read(fd, magic, sizeof(magic));
-  if(n != (ssize_t)sizeof(magic) ||
-     memcmp(magic, "\x7f" "ELF", 4) != 0) {
-    close(fd);
-    return 0;
-  }
-  close(fd);
-  return 1;
-}
-
-static int
-scan_dir_for_helper(const char *dir, int depth, int *budget, char *out,
-                    size_t cap) {
-  DIR *d;
-  struct dirent *de;
-
-  if(!dir || !dir[0] || depth < 0 || !budget || *budget <= 0) {
-    return 0;
-  }
-  d = opendir(dir);
-  if(!d) {
-    return 0;
-  }
-  while((de = readdir(d)) != NULL) {
-    char path[1024];
-    struct stat st;
-    int n;
-
-    if(strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
-      continue;
-    }
-    n = snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
-    if(n <= 0 || (size_t)n >= sizeof(path)) {
-      continue;
-    }
-    if(helper_name_match(de->d_name) && elf_file_ok(path)) {
-      snprintf(out, cap, "%s", path);
-      closedir(d);
-      return 1;
-    }
-    if(depth > 0 && lstat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
-      (*budget)--;
-      if(scan_dir_for_helper(path, depth - 1, budget, out, cap)) {
-        closedir(d);
-        return 1;
-      }
-    }
-  }
-  closedir(d);
-  return 0;
-}
-
-static int
-find_helper_elf(char *out, size_t cap) {
-  size_t i;
-  int budget;
-
-  g_found_elf[0] = 0;
-  if(!out || !cap) {
-    return -1;
-  }
-  out[0] = 0;
-#if defined(__linux__)
-  {
-    const char *env = getenv("PAN_DL_WFM_ELF");
-
-    if(env && env[0]) {
-      snprintf(out, cap, "%s", env);
-      snprintf(g_found_elf, sizeof(g_found_elf), "%s", env);
-      return 0;
-    }
-  }
-#endif
-  for(i = 0; i < sizeof(g_helper_candidates) / sizeof(g_helper_candidates[0]);
-      i++) {
-    if(elf_file_ok(g_helper_candidates[i])) {
-      snprintf(out, cap, "%s", g_helper_candidates[i]);
-      snprintf(g_found_elf, sizeof(g_found_elf), "%s", out);
-      return 0;
-    }
-  }
-  budget = 200;
-  for(i = 0; i < sizeof(g_helper_roots) / sizeof(g_helper_roots[0]); i++) {
-    if(scan_dir_for_helper(g_helper_roots[i], 2, &budget, out, cap)) {
-      snprintf(g_found_elf, sizeof(g_found_elf), "%s", out);
-      return 0;
-    }
-  }
-  budget = 150;
-  if(scan_dir_for_helper("/data", 2, &budget, out, cap)) {
-    snprintf(g_found_elf, sizeof(g_found_elf), "%s", out);
-    return 0;
-  }
-  return -1;
 }
 
 static void
@@ -775,12 +580,12 @@ send_helper_elf(char *err, size_t cap) {
   int fd = -1;
   int rc = -1;
 
-  /* 0.25.0：优先释放并加载内嵌 helper；没有内嵌（或释放失败）再找本机的。 */
-  if(release_embedded_helper(found, sizeof(found), err, cap) != 0 &&
-     find_helper_elf(found, sizeof(found)) != 0) {
-    set_err(err, cap,
-            "未找到 wfm-7zip-helper*.elf（已查 /data/wfm、/data/pldmgr/payloads、"
-            "/data/etaHEN/payloads 等，可放到 /data/wfm/）");
+  /* 0.27.0：只用内嵌 helper（release_embedded_helper 写到固定路径并记录在
+   * found）；不再查找 /data/wfm 等其它路径上的 helper ELF。 */
+  if(release_embedded_helper(found, sizeof(found), err, cap) != 0) {
+    if(!err || !err[0]) {
+      set_err(err, cap, "本构建未内嵌 wfm-7zip-helper.elf");
+    }
     return -1;
   }
   fd = open(path, O_RDONLY);
@@ -869,11 +674,29 @@ done:
   return rc;
 }
 
+/* 0.27.0：构建时是否内嵌了 helper 镜像（空桩构建返回 0）。 */
+static int
+embedded_helper_present(void) {
+  unsigned long csize = 0;
+  const unsigned char *img = pan_dl_helper_image(&csize);
+  unsigned long rsize = pan_dl_helper_raw_size();
+
+  return img && csize > 0 && rsize > 0 &&
+         (unsigned long long)rsize <= 128ULL * 1024ULL * 1024ULL;
+}
+
+/* 0.27.0：只认内嵌 helper，不再扫描其它 helper 路径。
+ * - 没有 helper 在跑：释放并加载内嵌镜像；
+ * - 已有 helper 在跑且带流式能力位（0.25.0+ 内嵌版）：直接复用；
+ * - 已有 helper 在跑但没有流式能力位（原版/旧版）：释放并加载内嵌镜像，
+ *   新进程启动时会按同名规则终止旧进程并接管 socket；若替换失败但旧
+ *   helper 仍能应答（PING 正常），退回继续用它，避免整个解压不可用。 */
 int
 wfm_helper_ensure(char *err, size_t cap) {
   int prc;
   int i;
   int rc = -1;
+  int caps;
 
   if(err && cap) {
     err[0] = 0;
@@ -882,15 +705,26 @@ wfm_helper_ensure(char *err, size_t cap) {
   pthread_mutex_lock(&g_launch_lock);
   prc = helper_probe_raw();
   if(prc == 0) {
-    rc = 0;
-    goto out;
-  }
-  if(prc == -2) {
+    caps = wfm_helper_caps();
+    if(caps >= 0 && ((unsigned int)caps & WFM_HLP_CAP_STREAM_VOLUME_WAIT)) {
+      rc = 0;
+      goto out;
+    }
+    if(!embedded_helper_present()) {
+      rc = 0;
+      goto out;
+    }
+    /* 现有 helper 不支持流式等卷（原版/旧版）：继续走下面用内嵌 helper 替换。 */
+  } else if(prc == -2) {
     set_err(err, cap,
             "helper socket 已连上但无有效 PONG，保留现有进程不重启");
     goto out;
   }
   if(send_helper_elf(err, cap) != 0) {
+    if(prc == 0) {
+      /* 替换失败但原来的 helper 仍能 PING：回退复用它。 */
+      rc = 0;
+    }
     goto out;
   }
   for(i = 0; i < 50; i++) {

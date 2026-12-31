@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.26.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.27.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -84,6 +84,7 @@
 | 0.25.0 | **分卷压缩包边下边解（B2 内嵌流式 helper）**：Pan-DL 内嵌压缩的新版 `wfm-7zip-helper.elf`（raw deflate，运行时释放到 `/data/pan-dl/` 并由 ELF loader 启动，构建时把 `embed/wfm-7zip-helper.elf` 放好即可；找不到则退回本机 helper）；helper 协议新增 `QUERY_CAPS` 与 `EXTRACT_STREAM`（等待下一分卷 + 7z 卷大小表）；RAR 分卷按 1..N、7z 分卷先末卷再 1..N-1 顺序下载，首卷（7z 还需末卷）就绪即后台流式解压，缺卷阻塞等待、下载与解压重叠；全部卷完成后由收尾任务接管结果，旧版 helper、通信失败或暂停/取消自动回退整包解压；页面提示改为「已内置wfm-7zip-helper（分卷支持边下边解）」 |
 | 0.25.1 | **分卷实测修复 + 分卷 ZIP 支持**：修复 0.25.0 分卷边下边解三个实测问题——顺序闸门在前序卷暂停（等密码/用户暂停）时放行后卷导致越序下载、流式解压的密码/覆盖确认只抄首卷（首卷完成后已被清空）导致末卷输对密码仍反复“请输入密码”、二者叠加使流式解压起不来；新增 WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）识别、齐全检查与整组解压（helper 从 `.zip` 打开多卷 ZIP，先下完再解，不流式）；`分卷 ZIP 暂不支持` 改为提示补齐 .z01 分卷 |
 | 0.25.2 | **分卷边下边解进度显示 + 等卷超时修复**：后台流式解压的进度镜像到首卷任务，边下边解期间队列底部就显示「解压中 xx% · 已解压 / 总量」（不再等最后一卷下完才在收尾任务上出现），接管时从首卷挪到收尾任务避免两条提示；helper 等下一分卷的超时计时由无符号纳秒差改为有符号（`WfmStreamWaitExpired`），修掉秒进位时下溢成巨大值、等待不到 1 秒就报 `archive_missing_volume` 提前退出并反复从首卷重解的问题（需重编内嵌 helper） |
+| 0.27.0 | **helper 只使用内嵌镜像**：不再扫描 `/data/wfm`、Payload Manager 等其它 helper 路径；已在运行的原版/旧版 helper 没有流式等卷能力位时，释放并加载内嵌 helper 替换它（新进程按同名规则终止旧进程并接管 socket）；内嵌版在跑则直接复用；替换启动失败但旧 helper 仍能应答时退回用它 |
 | 0.26.0 | **ZIP 分卷边下边解 + 分卷 ZIP 下载前密码预检**：WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）与数字分卷 `.zip.001` 改为边下边解——下载顺序先末卷（`.zip`/`.00N`，helper 打开要先读中央目录/末尾目录）再 1..N，helper 新增 7-Zip 多卷 ZIP 惰性卷流（按卷在首次读取时等待下载完成）与 `.zip.001` 联合虚拟流 ZIP 支持；分卷 ZIP 下载前用 Range 读末卷尾部中央目录判断加密（通用标志位/AES），未提供密码时第一阶段就暂停要求输入密码（与 RAR 分卷预检一致，不再等全部下完才弹密码）；RAR、`.7z.001` 流式不变；需重编内嵌 helper |
 | 0.24.2 | **首次使用默认勾选「自动选择」与「省空间」**：无 `settings.txt` 时 `g_stream_install=1`、`g_trim_install=1`，新装/清空配置后打开页面即两项都勾选；已有 `settings.txt` 按保存值沿用（老用户 `trim=0` 不会自动变成勾选）；其余安装方式互斥、省空间二次确认与两项都不选时清 `trim` 的逻辑不变 |
 
@@ -1141,6 +1142,28 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   否则 helper 起不来时按原逻辑回退内置解压。ShadowMountPlus 的 14.00/14.10 ShellCore 偏移只服务它
   自己的游戏挂载/注册，Pan-DL 不依赖 ShellCore，未引入。
 - 版本号升至 0.23.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）。
+
+## 0.27.0：helper 只使用内嵌镜像（不再扫描其它路径，原版 helper 会被替换）
+
+**背景**：0.25.0 起 Pan-DL 内嵌了带流式等卷能力的 `wfm-7zip-helper`，但只要本机上已有 helper 在跑（例如手动启动的
+原版 helper，或 web 文件管理器启动的 `/data/wfm/wfm-7zip-helper.elf`），`wfm_helper_ensure` 只做 PING 就复用，不再加载
+内嵌镜像：分卷 ZIP/RAR 因此失去边下边解（回退整包解压），同名的原版 helper 进程还会接管固定 socket；此外内嵌镜像
+缺失时仍会扫描 `/data/wfm`、Payload Manager 等路径上的旧 helper。
+
+- **只用内嵌 helper（`src/wfmhelper.c`、`src/wfmhelper.h`）**：删除 `find_helper_elf` 与常见路径/目录扫描
+  （`g_helper_candidates`、`g_helper_roots`、`helper_name_match`、`elf_file_ok`、`scan_dir_for_helper`、
+  `PAN_DL_WFM_ELF` 测试后门）；`send_helper_elf` 只释放内嵌镜像（`/data/pan-dl/wfm-7zip-helper.elf`）并经
+  `127.0.0.1:9021` 加载，失败时明确报「本构建未内嵌 wfm-7zip-helper.elf」。
+- **已运行的原版/旧版 helper 被替换**：`wfm_helper_ensure` 探测到 helper 在跑后先 `QUERY_CAPS`：带
+  `WFM_HLP_CAP_STREAM_VOLUME_WAIT`（0.25.0+ 内嵌版）直接复用；没有该能力位且有内嵌镜像时仍走 `send_helper_elf`，
+  新 helper 启动时 `StopPreviousProcesses()` 按进程名终止旧进程、接管固定 socket。替换启动失败但旧 helper 仍能
+  PING 时退回继续用它；socket 连上但无有效 PONG 时维持原策略不重启。
+- **影响**：手动运行原版 helper 或其它应用启动原版 helper 后，原版仍会按同名规则接管运行中的 helper 进程（磁盘上的
+  `/data/wfm/...` 等原版文件不会被 Pan-DL 读写）；下次 Pan-DL 解压时会把运行中的原版替换为内嵌版，分卷恢复边下边解。
+  若原版 helper 正在执行其它应用（如 web 文件管理器）的解压任务，替换会终止该任务。
+- **未改 helper 二进制**：本次只改 Pan-DL 侧启动/选择逻辑，0.26.0 的内嵌 helper 无需重编（除非还没换 0.26.0 的 helper）。
+- **版本**：`Makefile` / `assets/index.html` `PAGE_V` 升至 0.27.0；CI 更新版本断言、把 0.19.0 的路径扫描断言换成
+  0.27.0 内嵌-only 断言并新增 0.27.0 静态断言块；README、`docs/verification.md` 同步。
 
 ## 0.26.0：ZIP 分卷边下边解 + 分卷 ZIP 下载前密码预检
 

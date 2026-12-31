@@ -33,7 +33,24 @@
 > **0.12.7 把「勾选」和「进目录」彻底分开，勾选不再跨层残留**；
 > **0.12.8 队列支持全部暂停/全部继续/全部取消，目录名不再带斜杠**。
 
-## 0.26.0 ZIP 分卷边下边解与密码预检验收（最新，先看这节）
+## 0.27.0 helper 只用内嵌镜像验收（最新，先看这节）
+
+**前提**：页面顶部无「旧页面」黄条（`PAGE_V` = 0.27.0）；`/api/health` 版本为 `0.27.0`；本次只改 Pan-DL 启动/选择
+helper 的逻辑，helper 没改（0.26.0 的 `embed/wfm-7zip-helper.elf` 可直接沿用编出 `Pan-DL_v0.27.0.elf`）。全程对照 `boot.log`。
+
+1. **原版 helper 在跑时被替换**：先手动（或经其它应用）启动原版 `wfm-7zip-helper`（无流式能力），再让 Pan-DL 解压
+   任一压缩包/分卷组。`boot.log` 不应再出现「已在运行」；`/system_tmp/wfm-7zip-helper.sock` 由
+   `/data/pan-dl/wfm-7zip-helper.elf` 启动的进程接管（PS5 出现新的 `WFM 7zip helper v26.06-1` 通知）；分卷组能正常
+   边下边解。
+2. **内嵌版在跑时直接复用**：Pan-DL 自己启动的 helper 在跑时，再触发一次解压不再重复加载（`boot.log` 显示「已在运行」），
+   分卷仍走 `EXTRACT_STREAM` 边下边解。
+3. **不再扫描其它路径**：删除 `/data/pan-dl/wfm-7zip-helper.elf`、让本机没有任何 helper 在跑且没有 9021 ELF loader 时，
+   解压失败信息只与内嵌镜像/ELF loader 有关，日志不再出现「已查 /data/wfm、/data/pldmgr/...」；把一份原版
+   `wfm-7zip-helper.elf` 放到 `/data/wfm/` 也不会被自动选中（有 9021 loader 时应启动的是 `/data/pan-dl/wfm-7zip-helper.elf`）。
+4. **回归**：RAR 分卷、`.7z.001`、WinZip 分卷 ZIP、`.zip.001` 的边下边解与密码预检仍正常；替换启动失败但旧 helper
+   仍能 PING（如临时让 9021 不可达）时任务仍能整包解压，不整体失败。
+
+## 0.26.0 ZIP 分卷边下边解与密码预检验收
 
 **前提**：页面顶部无「旧页面」黄条（`PAGE_V` = 0.26.0）；`/api/health` 版本为 `0.26.0`；
 本次 helper 有改动，必须先重编 `wfm-7zip-helper.elf` 放进 `pan-dl/embed/` 再编出

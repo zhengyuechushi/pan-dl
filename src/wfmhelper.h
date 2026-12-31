@@ -2,11 +2,14 @@
 
 #include <stddef.h>
 
-/* wfm-7zip-helper 本地 Unix socket 客户端（0.17.6）。
+/* wfm-7zip-helper 本地 Unix socket 客户端（0.17.6；0.25.0 起内嵌压缩的 helper
+ * 镜像，0.27.0 起只使用内嵌镜像、不再扫描其它路径）。
  *
- * Pan-DL 不链接、不捆绑 helper，只通过 /system_tmp/wfm-7zip-helper.sock
- * （Linux 主机测试为 /tmp/wfm-7zip-helper.sock）调用用户另行安装的
- * wfm-7zip-helper.elf。协议为 20 字节大端帧头 "W7HP"：
+ * Pan-DL 只通过 /system_tmp/wfm-7zip-helper.sock（Linux 主机测试为
+ * /tmp/wfm-7zip-helper.sock）调用 wfm-7zip-helper；镜像由构建时注入
+ * （embed/wfm-7zip-helper.elf，见 helper_embed.h），运行时释放到
+ * /data/pan-dl/wfm-7zip-helper.elf 并经 ELF loader 启动。协议为 20 字节大端
+ * 帧头 "W7HP"：
  *   +0  4  magic
  *   +4  2  message type
  *   +6  2  flags（固定 0）
@@ -39,16 +42,21 @@ typedef struct {
  * 没有有效 PONG（此时不应重启 helper，避免打断已有解压任务）。 */
 int wfm_helper_probe(void);
 
-/* 确保 helper 可用：已经在运行直接返回 0；未运行时自动查找
- * wfm-7zip-helper.elf（/data/wfm/、Payload Manager、etaHEN、nexHEN、
- * ps5-payloads、autoloader 等常见目录），把找到的 ELF 原始字节流发送到
- * 127.0.0.1:9021（ELF loader，无长度头，发送完 shutdown(SHUT_WR)），再最多等
- * 5 秒 PING 就绪。已连上但无 PONG 时直接失败，绝不替换现有进程。返回 0 就绪，
+/* 确保 helper 可用（0.27.0 起只使用构建时内嵌的 wfm-7zip-helper.elf，
+ * 不再扫描 /data/wfm、Payload Manager、etaHEN 等其它路径）：
+ * - 已在运行的 helper 带流式等卷能力位（WFM_HLP_CAP_STREAM_VOLUME_WAIT）
+ *   直接返回 0；
+ * - 没有 helper 在跑，或跑的是原版/旧版（无该能力位）时，释放内嵌镜像
+ *   （写到 /data/pan-dl/wfm-7zip-helper.elf）并发送到 127.0.0.1:9021
+ *   （ELF loader，无长度头，发送完 shutdown(SHUT_WR)）；新 helper 启动时会
+ *   按同名进程规则终止旧 helper 并接管 socket；最多等 5 秒 PING 就绪。
+ *   替换启动失败但旧 helper 仍能 PING 时退回复用它。
+ * 已连上但无 PONG 时直接失败，绝不替换现有进程。返回 0 就绪，
  * -1 失败，err 填可读原因（调用方据此回退内置解压）。 */
 int wfm_helper_ensure(char *err, size_t cap);
 
-/* 最近一次 wfm_helper_ensure 自动启动时实际选中的 helper ELF 路径；
- * 已在运行或未找到时为空串。仅用于日志，不参与协议。 */
+/* 最近一次 wfm_helper_ensure 成功启动/替换时释放的内嵌 helper 路径；
+ * 复用已在运行的 helper 或失败时为空串。仅用于日志，不参与协议。 */
 const char *wfm_helper_elf_found(void);
 
 /* 向 helper 发起一次 EXTRACT：source 为压缩包绝对路径，dest_dir 为解压目录
