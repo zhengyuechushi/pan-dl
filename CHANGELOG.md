@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.25.1**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.25.2**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -83,6 +83,7 @@
 | 0.24.1 | **等待密码/覆盖确认期间保活**：自动模式下压缩包等密码、等覆盖确认的暂停任务也继续续 `RequestToKeepMainOnStandby` 停在 500，页面保持可访问，不再约 1 分钟后落 300 断网；模式「关闭」不变；文档纠正停续后的入睡时间（有保活残留约 1 分钟、无保活约 10 秒） |
 | 0.25.0 | **分卷压缩包边下边解（B2 内嵌流式 helper）**：Pan-DL 内嵌压缩的新版 `wfm-7zip-helper.elf`（raw deflate，运行时释放到 `/data/pan-dl/` 并由 ELF loader 启动，构建时把 `embed/wfm-7zip-helper.elf` 放好即可；找不到则退回本机 helper）；helper 协议新增 `QUERY_CAPS` 与 `EXTRACT_STREAM`（等待下一分卷 + 7z 卷大小表）；RAR 分卷按 1..N、7z 分卷先末卷再 1..N-1 顺序下载，首卷（7z 还需末卷）就绪即后台流式解压，缺卷阻塞等待、下载与解压重叠；全部卷完成后由收尾任务接管结果，旧版 helper、通信失败或暂停/取消自动回退整包解压；页面提示改为「已内置wfm-7zip-helper（分卷支持边下边解）」 |
 | 0.25.1 | **分卷实测修复 + 分卷 ZIP 支持**：修复 0.25.0 分卷边下边解三个实测问题——顺序闸门在前序卷暂停（等密码/用户暂停）时放行后卷导致越序下载、流式解压的密码/覆盖确认只抄首卷（首卷完成后已被清空）导致末卷输对密码仍反复“请输入密码”、二者叠加使流式解压起不来；新增 WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）识别、齐全检查与整组解压（helper 从 `.zip` 打开多卷 ZIP，先下完再解，不流式）；`分卷 ZIP 暂不支持` 改为提示补齐 .z01 分卷 |
+| 0.25.2 | **分卷边下边解进度显示 + 等卷超时修复**：后台流式解压的进度镜像到首卷任务，边下边解期间队列底部就显示「解压中 xx% · 已解压 / 总量」（不再等最后一卷下完才在收尾任务上出现），接管时从首卷挪到收尾任务避免两条提示；helper 等下一分卷的超时计时由无符号纳秒差改为有符号（`WfmStreamWaitExpired`），修掉秒进位时下溢成巨大值、等待不到 1 秒就报 `archive_missing_volume` 提前退出并反复从首卷重解的问题（需重编内嵌 helper） |
 | 0.24.2 | **首次使用默认勾选「自动选择」与「省空间」**：无 `settings.txt` 时 `g_stream_install=1`、`g_trim_install=1`，新装/清空配置后打开页面即两项都勾选；已有 `settings.txt` 按保存值沿用（老用户 `trim=0` 不会自动变成勾选）；其余安装方式互斥、省空间二次确认与两项都不选时清 `trim` 的逻辑不变 |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
@@ -1139,6 +1140,27 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   否则 helper 起不来时按原逻辑回退内置解压。ShadowMountPlus 的 14.00/14.10 ShellCore 偏移只服务它
   自己的游戏挂载/注册，Pan-DL 不依赖 ShellCore，未引入。
 - 版本号升至 0.23.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）。
+
+## 0.25.2：分卷边下边解进度显示 + 等卷超时修复
+
+**背景**：0.25.1 真机测试时队列页面在下载前几卷期间没有任何解压进度，但文件管理器里能看到
+`wfm-part-*` 临时文件在变大；`boot.log` 里每次启动流式解压后十几秒就出现
+`流式解压结束 rc=4 code=archive_missing_volume msg=PPSA30553.partNN.rar`，随后下一卷下完又从
+首卷重新解压。两处原因分别是页面没拿到进度、helper 等卷超时计时溢出。
+
+- **页面进度镜像（`split_stream_show_progress_locked`）**：0.25.0/0.25.1 的流式进度只写在
+  `split_stream_job.ex_done/ex_total`，只有最后一卷下载完、收尾任务 `split_stream_adopt` 接管时
+  才复制到任务上，所以边下边解期间页面没有「解压中」。现在 helper 的 PROGRESS 回调同时写到
+  首卷任务（`job->anchor_id`）的 `arc_extracting/arc_ex_done/arc_ex_total`；流式结束或失败时清掉；
+  `adopt` 接管时从首卷挪到收尾任务（同一时刻只有一条提示）。
+- **helper 等卷计时（独立仓库 `wfm-7zip-helper`）**：`WfmOpenCallback::GetStream`（RAR 缺卷等待、
+  7z 卷回调）、`WfmVolumeStream::EnsureVolume`（7z 懒打开卷）、`WfmUnrarArchive::Open`（首卷等待）
+  三处都用 `(uint64_t)(now.tv_nsec - start.tv_nsec) / 1000000ULL` 计算已等毫秒；`tv_nsec` 在秒进位
+  后变小，无符号相减下溢成巨大值，`elapsed >= waitMs` 立刻成立，等待不到 1 秒就放弃并报缺卷，
+  `arg->wait_ms = 3600000` 实际没生效。改用 `WfmEngine.h` 的 `WfmStreamWaitExpired()`（有符号
+  纳秒差），每 100ms 轮询取消标志，1 小时预算真正生效。
+- **版本**：`Makefile` / `assets/index.html` `PAGE_V` 升至 0.25.2；CI 更新版本断言并新增 0.25.2
+  流式进度镜像静态断言；`docs/verification.md` 增加 0.25.2 验收项。
 
 ## 0.25.1：分卷边下边解实测修复 + WinZip 分卷 ZIP 支持
 

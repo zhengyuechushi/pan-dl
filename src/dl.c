@@ -5537,6 +5537,8 @@ arc_extract_cancel(void *ctx) {
 typedef struct {
   int used;
   int state;
+  int anchor_id; /* 0.25.2：首卷任务 id，后台流式解压进度镜像到它的解压字段 */
+  int adopted;   /* 0.25.2：收尾任务已接管进度显示，不再写回首卷 */
   char dir[300];
   char key[512];
   unsigned long long job_id;
@@ -5640,6 +5642,37 @@ split_stream_find_locked(const char *dir, const char *key) {
     }
   }
   return NULL;
+}
+
+/* 需持有 g_lock：把后台流式解压的进度写到首卷任务（anchor）的解压字段。
+ * 0.25.2：之前进度只留在 split_stream_job 里，要等全部卷下载完、收尾任务接管
+ * （split_stream_adopt）才复制给任务，页面在边下边解期间没有任何“解压中”显示；
+ * 现在首卷一就绪开跑就镜像过去，接管时再从这个任务挪到收尾任务。 */
+static void
+split_stream_show_progress_locked(const split_stream_job *j, int on,
+                                  long long done, long long total) {
+  int i;
+
+  if(!j || !j->anchor_id) {
+    return;
+  }
+  for(i = 0; i < g_count; i++) {
+    dl_task *e = &g_task[i];
+
+    if(e->id != j->anchor_id) {
+      continue;
+    }
+    if(on) {
+      e->arc_extracting = 1;
+      e->arc_ex_done = done;
+      e->arc_ex_total = total;
+    } else if(e->arc_extracting) {
+      e->arc_extracting = 0;
+      e->arc_ex_done = 0;
+      e->arc_ex_total = 0;
+    }
+    return;
+  }
 }
 
 /* 需持有 g_lock：成员卷暂停/取消/失败时让 helper 中止流式解压。 */
@@ -5757,6 +5790,9 @@ split_stream_progress_cb(void *ctx, unsigned long long done,
   if(j->used && j->job_id == a->job_id) {
     j->ex_done = (long long)done;
     j->ex_total = (long long)total;
+    if(!j->adopted) {
+      split_stream_show_progress_locked(j, 1, j->ex_done, j->ex_total);
+    }
   }
   pthread_mutex_unlock(&g_lock);
 }
@@ -5769,6 +5805,7 @@ split_stream_finish(split_stream_arg *a, int hrc, const char *code,
   pthread_mutex_lock(&g_lock);
   j = &g_split_stream[a->job_index];
   if(j->used && j->job_id == a->job_id) {
+    split_stream_show_progress_locked(j, 0, 0, 0);
     j->hrc = hrc;
     snprintf(j->hcode, sizeof(j->hcode), "%s", code ? code : "");
     snprintf(j->hmsg, sizeof(j->hmsg), "%s", msg ? msg : "");
@@ -5871,6 +5908,7 @@ split_stream_maybe_start_locked(dl_task *t) {
       continue;
     }
     if(j->state != SPLIT_STREAM_RUNNING) {
+      split_stream_show_progress_locked(j, 0, 0, 0);
       j->used = 0;
       continue;
     }
@@ -6001,6 +6039,8 @@ split_stream_maybe_start_locked(dl_task *t) {
 
   job->used = 1;
   job->state = SPLIT_STREAM_RUNNING;
+  job->anchor_id = anchor->id;
+  job->adopted = 0;
   snprintf(job->dir, sizeof(job->dir), "%s", t->dir);
   snprintf(job->key, sizeof(job->key), "%s", me.key);
   job->job_id = arg->job_id;
@@ -6072,6 +6112,11 @@ split_stream_adopt(dl_task *t, char *code, size_t code_cap, char *msg,
     t->arc_extracting = 1;
     t->arc_ex_done = ed;
     t->arc_ex_total = et;
+    /* 0.25.2：进度从首卷挪到收尾任务显示，避免页面同时出现两条解压提示。 */
+    j->adopted = 1;
+    if(j->anchor_id && j->anchor_id != t->id) {
+      split_stream_show_progress_locked(j, 0, 0, 0);
+    }
     pthread_mutex_unlock(&g_lock);
     usleep(200000);
     pthread_mutex_lock(&g_lock);
@@ -6082,6 +6127,7 @@ split_stream_adopt(dl_task *t, char *code, size_t code_cap, char *msg,
   }
   if(lost) {
     t->arc_extracting = 0;
+    split_stream_show_progress_locked(j, 0, 0, 0);
     pthread_mutex_unlock(&g_lock);
     return SPLIT_STREAM_NONE;
   }
@@ -6101,6 +6147,7 @@ split_stream_adopt(dl_task *t, char *code, size_t code_cap, char *msg,
   j->used = 0;
   j->state = SPLIT_STREAM_IDLE;
   t->arc_extracting = 0;
+  split_stream_show_progress_locked(j, 0, 0, 0);
   pthread_mutex_unlock(&g_lock);
 
   if(state == SPLIT_STREAM_OK) {
