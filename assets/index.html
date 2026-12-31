@@ -243,6 +243,22 @@
         <p class="note helper-note" id="helperNote">1、已内置wfm-7zip-helper（分卷支持边下边解）<br>2、只安装游戏本体pkg，更新补丁、dlc建议手动安装</p>
       </div>
 
+      <!-- 0.28.2：保存路径统一放到状态页（安装方式与待机之间）。夸克 / 百度 / 直链
+           三处原本各有一个输入框，改哪个都算，反而容易看花；这里只留一个入口。 -->
+      <div class="card" id="saveDirCard">
+        <h2>保存位置</h2>
+        <div class="field-row">
+          <label class="field" for="dir">保存到（绝对路径）</label>
+          <button id="saveDir" class="small">记住这个目录</button>
+        </div>
+        <input id="dir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
+        <span class="muted dir-state" id="dirState"></span>
+        <p class="note">
+          夸克、百度、直链三个来源共用这一个保存目录；文件先写成 <code>.part</code>，
+          校验落盘后才改名，中断了重新加同一个任务会接着下。
+        </p>
+      </div>
+
       <!-- 0.19.0 待机休眠模式（0.22.3 起自动/永不休眠允许系统自动待机到 500 后保持）：
            自动 = 安全盘任务/安装到点自动待机后继续（USB 任务保持开机）；永不休眠 = 始终在线。 -->
       <div class="card" id="standbyCard">
@@ -332,12 +348,6 @@
           <button id="qAdd">加入下载队列</button>
           <span class="muted" id="qSel">已选 0 项</span>
         </div>
-        <div class="field-row">
-          <label class="field" for="dir">保存到（绝对路径）</label>
-          <button id="saveDir" class="small">记住这个目录</button>
-        </div>
-        <input id="dir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
-        <span class="muted dir-state" id="dirState"></span>
         <!-- Where this button reports. It used to reuse the account card's #qMsg,
              which sits above the QR image and the whole cookie block - so every
              result ("pick something first", "queued 3", "failed: ...") was printed
@@ -428,18 +438,10 @@
           <button id="bAdd">加入下载队列</button>
           <span class="muted" id="bSel">已选 0 项</span>
         </div>
-        <!-- 这三页存的是同一个设置，但入口得各给一个：在这一页勾完文件却要切到
-             别的页去改目录，是"百度下到哪儿去了"最常见的来源。 -->
-        <div class="field-row">
-          <label class="field" for="bDir">保存到（绝对路径）</label>
-          <button id="bSaveDir" class="small">记住这个目录</button>
-        </div>
-        <input id="bDir" spellcheck="false" placeholder="/data/homebrew/Pandownload">
-        <span class="muted dir-state" id="bDirState"></span>
         <p class="note" id="bAddMsg" style="display:none"></p>
         <p class="note">
           勾目录会递归整个文件夹（最多 2000 个文件）。这个页面只读网盘，不会移动、改名或删除任何东西。
-          保存位置与另外两页共用同一个设置，改哪一处都算。
+          保存位置在「状态」页统一修改。
         </p>
       </div>
 
@@ -502,14 +504,9 @@
           <button id="add">加入下载队列</button>
           <span class="muted" id="addState2"></span>
         </div>
-        <div class="field-row">
-          <label class="field" for="dir2">保存到（绝对路径）</label>
-          <button id="saveDir2" class="small">记住这个目录</button>
-        </div>
-        <input id="dir2" spellcheck="false" placeholder="/data/homebrew/Pandownload">
-        <span class="muted dir-state" id="dirState2"></span>
         <p class="note">
           文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
+          保存位置在「状态」页统一修改。
         </p>
       </div>
 
@@ -574,7 +571,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.28.1';
+  var PAGE_V = '0.28.2';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -682,12 +679,6 @@
     var dflt = (d.dl && d.dl.dir) || '/data/homebrew/Pandownload';
     if (!dirTouched && !el('dir').value) {
       el('dir').value = dflt;
-    }
-    if (!dirTouched && !el('dir2').value) {
-      el('dir2').value = dflt;
-    }
-    if (!dirTouched && !el('bDir').value) {
-      el('bDir').value = dflt;
     }
 
     el('dot').className = 'dot';
@@ -1379,18 +1370,8 @@
 
   el('probe').onclick = function () { probeRun(false); };
 
-  /* 三个入口改的是同一个设置：在哪一页改，另外两页跟着走。 */
-  function dirSync(from) {
-    dirTouched = true;
-    var v = el(from).value;
-    ['dir', 'dir2', 'bDir'].forEach(function (id) {
-      if (id !== from) el(id).value = v;
-    });
-  }
-
-  el('dir').oninput = function () { dirSync('dir'); };
-  el('dir2').oninput = function () { dirSync('dir2'); };
-  el('bDir').oninput = function () { dirSync('bDir'); };
+  /* 0.28.2：保存路径只在状态页有一个输入框（#dir），夸克 / 百度 / 直链三页共用它。 */
+  el('dir').oninput = function () { dirTouched = true; };
 
   el('add').onclick = function () {
     var raw = el('urls').value;
@@ -1399,7 +1380,7 @@
     btn.disabled = true;
     text('addState2', '正在加入…');
     var body = 'url=' + encodeURIComponent(raw) +
-      '&dir=' + encodeURIComponent(el('dir2').value.trim());
+      '&dir=' + encodeURIComponent(el('dir').value.trim());
     json('POST', '/api/dl/add', body, function (err, d) {
       btn.disabled = false;
       if (err) { text('addState2', '失败：' + err.message); return; }
@@ -1410,18 +1391,16 @@
     });
   };
 
-  /* 「记住这个目录」「清掉已完成」在每个来源页各有一套，所以动作写成函数、
-   * 只把按钮和回显位置作为参数传进来。各处的 dir/dir2/bDir 本来就互相同步，
-   * 读哪个都对。 */
-  function rememberDir(btnId, inputId, msgId) {
-    var btn = el(btnId);
+  /* 「记住这个目录」只在状态页的保存位置卡片里有一个入口（0.28.2）。 */
+  el('saveDir').onclick = function () {
+    var btn = el('saveDir');
     btn.disabled = true;
-    json('POST', '/api/settings', 'dir=' + encodeURIComponent(el(inputId).value.trim()), function (err, d) {
+    json('POST', '/api/settings', 'dir=' + encodeURIComponent(el('dir').value.trim()), function (err, d) {
       btn.disabled = false;
-      if (err) { text(msgId, '目录没保存：' + err.message); return; }
-      text(msgId, '默认目录已保存：' + d.dir);
+      if (err) { text('dirState', '目录没保存：' + err.message); return; }
+      text('dirState', '默认目录已保存：' + d.dir);
     });
-  }
+  };
 
   function clearDone(msgId, src) {
     json('POST', '/api/dl/clear' + (src ? '?src=' + src : ''), '', function (err) {
@@ -1436,10 +1415,6 @@
       pollQueue();
     });
   }
-
-  el('saveDir').onclick = function () { rememberDir('saveDir', 'dir', 'dirState'); };
-  el('saveDir2').onclick = function () { rememberDir('saveDir2', 'dir2', 'dirState2'); };
-  el('bSaveDir').onclick = function () { rememberDir('bSaveDir', 'bDir', 'bDirState'); };
 
   /* 并发上限按来源各设各的：src 指明改的是哪一页那份预算。这里不再连带提交目录，
    * 改一个数字不该顺手把目录也保存一遍。 */
@@ -2462,7 +2437,7 @@
 
     json('POST', '/api/baidu/add',
       'items=' + encodeURIComponent(lines.join('\n')) +
-      '&dir=' + encodeURIComponent(el('bDir').value.trim()),
+      '&dir=' + encodeURIComponent(el('dir').value.trim()),
       function (err, d) {
         done();
         var secs = Math.floor((Date.now() - t0) / 1000);

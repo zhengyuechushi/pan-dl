@@ -363,31 +363,41 @@ jobs:
           pane = s[s.index('id="pane-dl"'):]
           i_urls = pane.index('id="urls"')
           i_add = pane.index('id="add"')
-          i_dir = pane.index('id="dir2"')
-          i_save = pane.index('id="saveDir2"')
           i_qhead = pane.index('<h2>直链下载队列</h2>')
           i_clear = pane.index('id="clear2"')
-          # 0.13.14：记住这个目录移到路径输入框上方（标题行右侧）；队列按钮与列表
-          # 拆进第二张卡「直链下载队列」，清掉已完成跟着队列走。
-          assert i_urls < i_add < i_save < i_dir, \
-              '加入下载队列在粘贴框与保存到之间，记住这个目录在输入框上方'
-          assert i_dir < i_qhead < i_clear, \
-              '清掉已完成跟着队列在第二张卡里，不在目录输入框之后的第一张卡里'
-          # 0.13.13：夸克页的保存目录与下载队列按百度页排版——目录块跟在列表卡里、
-          # 队列单独一张卡；状态页的构建/TLS 两行和几段说明文字已删。
+          # 0.13.14：队列按钮与列表拆进第二张卡「直链下载队列」，清掉已完成跟着队列走。
+          # 0.28.2：直链页不再有自己的保存到输入框（保存路径统一到状态页）。
+          assert i_urls < i_add < i_qhead < i_clear, \
+              '加入下载队列在粘贴框与队列卡之间'
+          assert 'id="dir2"' not in s and 'id="saveDir2"' not in s, \
+              '直链页还留着保存路径'
+          # 0.13.13：夸克页的下载队列单独一张卡；0.28.2 起保存路径也搬去状态页。
           qpane = s[s.index('id="pane-drive"'):s.index('id="pane-baidu"')]
           i_qlist = qpane.index('id="qList"')
-          i_qdir = qpane.index('id="dir"')
-          i_qsave = qpane.index('id="saveDir"')
           i_qqueue = qpane.index('<h2>夸克下载队列</h2>')
           i_qclear = qpane.index('id="clear"')
           i_qpause = qpane.index('id="pauseAll"')
           i_qlast = qpane.index('id="limitSel"')
           i_qtasks = qpane.index('id="tasks"')
-          assert i_qlist < i_qsave < i_qdir < i_qqueue, \
-              '夸克页目录块应在网盘卡里、记住这个目录在输入框上方'
-          assert i_qqueue < min(i_qclear, i_qpause, i_qlast) < i_qtasks, \
+          assert i_qlist < i_qqueue < min(i_qclear, i_qpause, i_qlast) < i_qtasks, \
               '夸克下载队列应单独一张卡，批量按钮和并发在其下'
+          # 0.28.2：保存路径统一到状态页「保存位置」卡片，夹在「安装方式」与「待机」之间；
+          # 夸克 / 百度 / 直链三页都不再出现保存到输入框。
+          i_inst = s.index('<h2>安装方式</h2>')
+          i_savecard = s.index('id="saveDirCard"')
+          i_standby = s.index('<h2>待机</h2>')
+          assert i_inst < i_savecard < i_standby, \
+              '保存位置卡片应在安装方式与待机之间'
+          assert s.count('id="dir"') == 1 and s.count('id="saveDir"') == 1, \
+              '保存路径输入框应只有一个'
+          segs = {
+              'pane-drive': s[s.index('id="pane-drive"'):s.index('id="pane-baidu"')],
+              'pane-baidu': s[s.index('id="pane-baidu"'):s.index('id="pane-dl"')],
+              'pane-dl': s[s.index('id="pane-dl"'):s.index('id="pane-log"')],
+          }
+          for pname, seg in segs.items():
+              assert '保存到（绝对路径）' not in seg and 'id="dir"' not in seg \
+                  and 'id="bDir"' not in seg, pname + ' 还留着保存路径输入框'
           for gone in ('id="build"', 'id="tls"', '两个网盘的入口各测一次',
                        '想测别的地址就填在下面', '这里的并发只算网盘任务'):
               assert gone not in s, '已删的文案/行还在: ' + gone
@@ -565,7 +575,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.28.1' in mk, 'version is not 0.28.1'
+          assert 'APP_VERSION := 0.28.2' in mk, 'version is not 0.28.2'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -747,7 +757,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.28.1\'' in page, 'page version is not 0.28.1'
+          assert 'PAGE_V = \'0.28.2\'' in page, 'page version is not 0.28.2'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -1139,6 +1149,36 @@ jobs:
           print('ok')
           PY
 
+      # 0.28.2: 夸克 / 百度 / 直链三页各自的保存路径合并到状态页「保存位置」卡片
+      # （安装在「安装方式」与「待机」之间），三处入队都读同一个 #dir。
+      - name: Save path only on status page (0.28.2)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          i_inst = page.index('<h2>安装方式</h2>')
+          i_card = page.index('id="saveDirCard"')
+          i_stand = page.index('<h2>待机</h2>')
+          assert i_inst < i_card < i_stand, \
+              '保存位置卡片不在安装方式与待机之间'
+          assert '<h2>保存位置</h2>' in page[i_card:i_stand], \
+              '保存位置卡片没有标题'
+          assert page.count('id="dir"') == 1 and page.count('id="saveDir"') == 1, \
+              '保存路径输入框/按钮应各只有一个'
+          for gone in ('id="dir2"', 'id="bDir"', 'id="saveDir2"', 'id="bSaveDir"',
+                       'id="dirState2"', 'id="bDirState"', 'dirSync'):
+              assert gone not in page, '旧的多入口保存路径还在: ' + gone
+          for pane_id in ('pane-drive', 'pane-baidu', 'pane-dl'):
+              start = page.index('id="%s"' % pane_id)
+              end = page.index('id="pane-%s"' % {'pane-drive': 'baidu',
+                                                 'pane-baidu': 'dl',
+                                                 'pane-dl': 'log'}[pane_id])
+              assert '保存到（绝对路径）' not in page[start:end], \
+                  pane_id + ' 还留着保存路径输入框'
+          print('ok')
+          PY
+
       # 0.13 的四件事：改名 Pan-DL、下载目录换成 Pandownload（并搬走旧的）、
       # 自检同时测两家网盘、左侧五个分类。改名最容易漏在"进程名"和"数据目录"
       # 上：前者决定新旧进程会不会抢 8520，后者决定升级后要不要重新登录。
@@ -1372,13 +1412,12 @@ jobs:
           # 恰好落在确认瞬间的那次请求就白问了。
           assert '#define BD_QR_POLL_READ_MS 8000' in bd, \
               'the long poll is aborted so often it misses the confirm'
-          # 百度页要有自己的保存目录：勾完文件却得切页去改目录，是"下到哪儿去了"
-          # 最常见的来源；三个框改的是同一个设置。
-          assert 'id="bDir"' in page, 'baidu pane has no save path'
-          assert "&dir=' + encodeURIComponent(el('bDir')" in page, \
-              'baidu add does not send the path it shows'
-          assert 'id="bSaveDir"' in page, 'baidu pane cannot save the path'
-          assert "dirSync('bDir')" in page, 'the three path fields disagree'
+          # 0.28.2：保存路径统一到状态页一个入口；三页的入队都读同一个 #dir。
+          assert 'id="bDir"' not in page and 'id="bSaveDir"' not in page, \
+              'baidu pane still has its own save path'
+          assert "&dir=' + encodeURIComponent(el('dir')" in page, \
+              'baidu add does not send the shared save path'
+          assert 'dirSync' not in page, 'per-page path fields are still being synced'
           print('ok')
           PY
 

@@ -584,22 +584,13 @@ check('直链并发在原处回显本页那份', /并发数已设为 4/.test(nod
 console.log('\n直链下载页');
 /* 0.12.4: this pane is now usable on its own - the queue button sits under the
  * paste box instead of making the user switch tabs for them. 0.13.14: the pane
- * is laid out like the drive one - 记住这个目录 sits above the directory input
- * (right of its label), and the queue controls (清掉已完成 …) moved into a
- * second card, so their status echoes go to #bulkState2 rather than #dirState2. */
-nodeFor('dir2').value = '/data/homebrew/Pandownload';
-requests.length = 0;
-nodeFor('saveDir2').onclick();
-/* Found before drain(): drain() shifts the queue, so a request is only
- * inspectable while it is still pending. */
-const save2Req = requests.find((r) => r.url.split('?')[0] === '/api/settings');
-drain();
-check('直链页的「记住这个目录」发到 /api/settings',
-      !!save2Req && /dir=%2Fdata%2Fhomebrew%2FPandownload(&|$)/.test(save2Req.body),
-      save2Req && save2Req.body);
-check('保存成功后在原处告诉用户存到哪',
-      /默认目录已保存/.test(nodeFor('dirState2').textContent),
-      nodeFor('dirState2').textContent);
+ * is laid out like the drive one, and the queue controls (清掉已完成 …) moved
+ * into a second card, so their status echoes go to #bulkState2.
+ * 0.28.2: 保存路径只剩状态页一个输入框（#dir），这里不再测直链页自己的保存按钮。 */
+check('直链入队用状态页那个保存目录',
+      /&dir=' \+ encodeURIComponent\(el\('dir'\)\.value\.trim\(\)\)/.test(
+        html.slice(html.indexOf("el('add').onclick = function"))),
+      'add() does not read #dir');
 
 requests.length = 0;
 nodeFor('clear2').onclick();
@@ -828,7 +819,7 @@ if (bFileCb.onchange) bFileCb.onchange();
 check('百度页已选 1 项', /已选 1 项/.test(nodeFor('bSel').textContent),
       nodeFor('bSel').textContent);
 requests.length = 0;
-nodeFor('bDir').value = '/data/baidu';
+nodeFor('dir').value = '/data/baidu';
 DEFAULTS['/api/baidu/add'] = () => ({
   ok: true, queued: 1, failed: 0, dirs: 0, error: '', raw: '',
 });
@@ -838,21 +829,45 @@ check('百度提交发到 /api/baidu/add', !!bAddReq);
 check('百度 items 带的是完整路径',
       !!bAddReq && /items=%2F%E5%BD%B1%E7%89%87\.mp4%09/.test(bAddReq.body),
       bAddReq && bAddReq.body);
-check('百度入队带上这一页的保存目录',
+check('百度入队带上状态页那个保存目录',
       !!bAddReq && /&dir=%2Fdata%2Fbaidu/.test(bAddReq.body),
       bAddReq && bAddReq.body);
 drain();
 
-console.log('\n三个保存目录框是一个设置');
-nodeFor('dir').value = '/data/x';
+console.log('\n保存路径只在状态页有一个入口');
+/* 0.28.2：夸克 / 百度 / 直链三页的保存路径合并到状态页「保存位置」卡片，
+ * 夹在「安装方式」与「待机」之间。 */
+const iInst = html.indexOf('<h2>安装方式</h2>');
+const iSaveCard = html.indexOf('id="saveDirCard"');
+const iStandby = html.indexOf('<h2>待机</h2>');
+check('保存位置卡片在安装方式与待机之间',
+      iInst >= 0 && iInst < iSaveCard && iSaveCard < iStandby,
+      iInst + ',' + iSaveCard + ',' + iStandby);
+check('页面只有一个保存路径输入框',
+      (html.match(/id="dir"/g) || []).length === 1 &&
+      !/id="(dir2|bDir|saveDir2|bSaveDir|dirState2|bDirState)"/.test(html),
+      'removed per-pane path inputs are still present');
+for (const pane of ['pane-drive', 'pane-baidu', 'pane-dl']) {
+  const body = html.slice(html.indexOf('id="' + pane + '"'));
+  check('「' + pane + '」里不再有保存到', body.indexOf('保存到（绝对路径）') < 0);
+}
+
+requests.length = 0;
+nodeFor('dir').value = '/data/homebrew/Pandownload';
+nodeFor('saveDir').onclick();
+/* Found before drain(): drain() shifts the queue, so a request is only
+ * inspectable while it is still pending. */
+const saveReq = requests.find((r) => r.url.split('?')[0] === '/api/settings');
+drain();
+check('状态页「记住这个目录」发到 /api/settings',
+      !!saveReq && /dir=%2Fdata%2Fhomebrew%2FPandownload(&|$)/.test(saveReq.body),
+      saveReq && saveReq.body);
+check('保存成功后在原处告诉用户存到哪',
+      /默认目录已保存/.test(nodeFor('dirState').textContent),
+      nodeFor('dirState').textContent);
 nodeFor('dir').oninput();
-check('改网盘页的目录，百度页跟着走', nodeFor('bDir').value === '/data/x',
-      nodeFor('bDir').value);
-nodeFor('bDir').value = '/data/y';
-nodeFor('bDir').oninput();
-check('改百度页的目录，另外两页跟着走',
-      nodeFor('dir').value === '/data/y' && nodeFor('dir2').value === '/data/y',
-      nodeFor('dir').value + ',' + nodeFor('dir2').value);
+check('改保存目录不再分发到别处（三页已共用 #dir）',
+      nodeFor('dir').value === '/data/homebrew/Pandownload');
 
 console.log('\n百度页的队列只放百度任务');
 DEFAULTS['/api/dl/list'] = () => ({
