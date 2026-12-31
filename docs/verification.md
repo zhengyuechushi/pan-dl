@@ -33,7 +33,30 @@
 > **0.12.7 把「勾选」和「进目录」彻底分开，勾选不再跨层残留**；
 > **0.12.8 队列支持全部暂停/全部继续/全部取消，目录名不再带斜杠**。
 
-## 0.28.0 分卷流式解压暂停等待验收（最新，先看这节）
+## 0.28.1 helper 替换接管与临时文件清理验收（最新，先看这节）
+
+**前提**：`PAGE_V` = 0.28.1、`/api/health` 版本 `0.28.1`；**必须先重编 helper**（0.28.0 的
+`Main.cpp`/`WfmEngine.h`/`WfmProtocol.h` + 0.28.1 的 `WfmEngine.cpp`）：
+`cd /mnt/d/AI/WorkBuddy/2026-11-13-00-07-04/wfm-7zip-helper && make ps5` →
+`cp wfm-7zip-helper.elf ../pan-dl/embed/` → `cd ../pan-dl && bash ps5/build-wsl.sh`；
+测试前重启 PS5。全程看 `boot.log`。
+
+1. **替换后不再被自己打断**：PS5 上若旧 helper（0.25–0.27 或原版）还在跑，第一次解压时
+   `boot.log` 先出现 `wfm-helper：运行中的 helper 能力位 caps=0x1 缺少 0.28 流式能力，发送内嵌镜像替换`
+   → `wfm-helper：内嵌镜像已接管 socket（caps=0x3）`；随后分卷流式解压正常开始，
+   不再出现启动约 1 秒就 `流式解压结束 rc=5 code=helper_disconnected`，也不再反复
+   `队列中 N 卷齐全，先做下载前预检`。
+2. **内嵌 helper 没重编时的诊断与保护**（用旧 0.26/0.27 的 `embed/wfm-7zip-helper.elf` 编一次
+   0.28.1 验证）：`boot.log` 出现一次 `wfm-helper 警告：... caps=0x1 仍缺少 0.28 流式能力
+   （embed/wfm-7zip-helper.elf 未重编？）`；同一进程内不再重复发送 ELF、不再反复杀掉 helper，
+   分卷仍能边下边解（只是“暂停不超时/断连取消”不生效）。
+3. **遗留 `.wfm-part-*` 自动清理**：输出目录里留着 0.28.0 强杀 helper 留下的
+   `.wfm-part-xxxx-y`（12 MB 等）；用重编后的 helper 再解压任一压缩包到该目录，旧残留被清掉，
+   正常完成/取消的解压不留下任何 `.wfm-part-*`。
+4. **0.28.0 验收项回归**：暂停不取消流式解压、等卷不超时、暂停中取消立即结束、Pan-DL 进程消失
+   helper 中止、RAR/7z/分卷 ZIP 与密码/覆盖确认流程全部复测通过。
+
+## 0.28.0 分卷流式解压暂停等待验收
 
 **前提**：页面顶部无「旧页面」黄条（`PAGE_V` = 0.28.0）；`/api/health` 版本为 `0.28.0`；
 本次 helper 有改动，必须先重编 `wfm-7zip-helper.elf` 放进 `pan-dl/embed/` 再编出

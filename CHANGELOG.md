@@ -1,6 +1,6 @@
 # 版本演进
 
-当前版本：**0.28.0**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
+当前版本：**0.28.1**。产物只有一个文件：`Pan-DL_v<版本>.elf`。
 
 三个阶段：
 **先让它能跑**（0.1–0.3：能加载、能下载、能登录）→
@@ -88,6 +88,7 @@
 | 0.26.0 | **ZIP 分卷边下边解 + 分卷 ZIP 下载前密码预检**：WinZip 分卷 ZIP（`.z01/.z02…` + 末卷 `.zip`）与数字分卷 `.zip.001` 改为边下边解——下载顺序先末卷（`.zip`/`.00N`，helper 打开要先读中央目录/末尾目录）再 1..N，helper 新增 7-Zip 多卷 ZIP 惰性卷流（按卷在首次读取时等待下载完成）与 `.zip.001` 联合虚拟流 ZIP 支持；分卷 ZIP 下载前用 Range 读末卷尾部中央目录判断加密（通用标志位/AES），未提供密码时第一阶段就暂停要求输入密码（与 RAR 分卷预检一致，不再等全部下完才弹密码）；RAR、`.7z.001` 流式不变；需重编内嵌 helper |
 | 0.24.2 | **首次使用默认勾选「自动选择」与「省空间」**：无 `settings.txt` 时 `g_stream_install=1`、`g_trim_install=1`，新装/清空配置后打开页面即两项都勾选；已有 `settings.txt` 按保存值沿用（老用户 `trim=0` 不会自动变成勾选）；其余安装方式互斥、省空间二次确认与两项都不选时清 `trim` 的逻辑不变 |
 | 0.28.0 | **分卷流式解压遇到下载暂停保持等待、不取消**：暂停任意一卷只停下载，后台流式解压继续等待缺卷（进度保持显示），不再因为暂停而中止；只有单个取消/全部取消（含暂停中的卷）或 Pan-DL 进程消失（helper 检测到连接断开）才结束解压；helper 等卷上限改为不超时（`0xFFFFFFFF`），并清理断开连接后残留的流式任务号；需重编内嵌 helper |
+| 0.28.1 | **修 0.28.0 分卷流式解压被内部 helper 替换打断**：helper 替换/拉起改为每进程只做一次、且必须等新进程真正接管 socket（inode 变化 + PING 通）后才返回，不再被未终止的旧 helper 应答后又被新进程杀掉（`helper_disconnected`、反复预检、`.wfm-part-*` 残留）；内嵌镜像缺能力位时写 `boot.log` 警告；helper 解压前清理目标根目录里其它进程遗留的 `.wfm-part-*`；需重编内嵌 helper |
 
 ## 0.13.14：记住目录按钮上移，直链页排版对齐网盘页
 
@@ -1143,6 +1144,44 @@ RAR 预检到 2048 MiB 字典后在 64 MiB 上限处暂停。0.17.4 处理如下
   否则 helper 起不来时按原逻辑回退内置解压。ShadowMountPlus 的 14.00/14.10 ShellCore 偏移只服务它
   自己的游戏挂载/注册，Pan-DL 不依赖 ShellCore，未引入。
 - 版本号升至 0.23.0（Makefile / `assets/index.html` `PAGE_V` / README / 本文件）。
+
+## 0.28.1：修分卷流式解压被内部 helper 替换打断（需重编内嵌 helper）
+
+**现象（0.28.0 实测）**：分卷开始边下边解约 1 秒后 `boot.log` 出现
+`流式解压结束 rc=5 code=helper_disconnected msg=helper 断开连接`，随后退回整包流程、
+反复「队列中 N 卷齐全，先做下载前预检」；输出目录残留多个 `.wfm-part-*`（12 MB 左右，
+helper 被强杀时 `WfmOutStream` 析构来不及删临时文件）。
+
+**根因**（两处叠加）：
+1. 0.28.0 的 helper 源码改过（`Main.cpp` 断连取消、能力位 `WFM_CAP_STREAM_DETACH_CANCEL`），
+   但 `embed/wfm-7zip-helper.elf` 还是 0.26 时代的旧二进制 → 运行中的 helper 永远缺新能力位；
+   Pan-DL 每次 `wfm_helper_ensure` 都判定“要替换”并重发内嵌 ELF，新进程按同名规则终止旧进程。
+   而收尾任务在 `split_stream_adopt` 之前也会先 `wfm_helper_ensure`，于是正在流式解压的 helper
+   必被杀一次，分卷组永远走不到“流式解压完成”。
+2. 即使内嵌镜像正确，旧版 `wfm_helper_ensure` 发完 ELF 后轮询到第一次 PING 成功就返回——
+   此时应答的往往还是尚未被终止的旧进程；它随后被新进程 SIGKILL，刚建立的 `EXTRACT_STREAM`
+   连接随即断开（`helper_disconnected`）。
+
+**修复**：
+- **替换/拉起只做一次 + 等新进程真正接管（`src/wfmhelper.c`）**：
+  - 新增 `g_replace_tried`：同一 Pan-DL 进程最多发送一次内嵌 ELF；之后若能力位仍不全
+    （内嵌镜像过期），沿用当前 helper 不再杀进程，并在 `boot.log` 写一次
+    `wfm-helper 警告：内嵌镜像能力位 caps=0x... 缺少 0.28 流式能力（embed/wfm-7zip-helper.elf 可能未重编）`；
+  - 发送前记录 helper socket 的 `st_dev/st_ino`（`helper_socket_identity`），发送后必须等到
+    socket 被新进程重新 bind（inode 变化）且 PING 通才返回，最长 6 秒；新进程仍未接管时回退
+    沿用旧 helper（仍能 PING 就返回成功，避免整个解压不可用）；
+  - 替换/拉起成功后查询一次能力位：带全 `WFM_HLP_CAP_STREAM_REQUIRED` 就写
+    `wfm-helper：内嵌镜像已接管 socket（caps=0x...）`；缺位写警告并继续（流式等卷仍可用，只是
+    没有不超时/断连取消）。
+- **helper 清理遗留临时文件（`wfm-7zip-helper` `WfmEngine.cpp`）**：`WfmEngineExtractEx` 打开目标根目录后
+  调用 `CleanupStalePartsAt`，删除根目录里 `.wfm-part-<pid>-<n>` 中 pid 不是当前 helper 进程的
+  残留（0.28.0 被强杀留下的那些）；本进程正在写的（含并发解压）不动。只扫根目录一次，不影响解压性能。
+- **版本**：`Makefile` / `assets/index.html` `PAGE_V` 升至 0.28.1；CI 更新版本断言并新增 0.28.1
+  静态断言块；README、`docs/verification.md` 同步。
+- **必须重编内嵌 helper**：0.28.0 与 0.28.1 的 helper 改动（`Main.cpp`/`WfmEngine.h`/`WfmProtocol.h`/
+  `WfmEngine.cpp`）都要编进 `wfm-7zip-helper.elf` 再复制到 `pan-dl/embed/`，否则 `boot.log` 会出现
+  上面那条“内嵌镜像缺能力”警告，流式解压虽不再被打断，但暂停等待不超时/断连取消不生效。
+- 0.28.0 遗留的 `.wfm-part-*` 文件：重编后再解压同目录时 helper 会自动清掉；也可以手动删除。
 
 ## 0.28.0：分卷流式解压遇到下载暂停继续等待（不取消）
 

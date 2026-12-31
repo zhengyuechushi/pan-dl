@@ -1,4 +1,5 @@
 #include "wfmhelper.h"
+#include "boot.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -685,19 +686,48 @@ embedded_helper_present(void) {
          (unsigned long long)rsize <= 128ULL * 1024ULL * 1024ULL;
 }
 
+/* 0.28.1：本进程是否已经用内嵌镜像替换过一次 helper，以及是否已提示过
+ * 内嵌镜像过期。内嵌 helper 自身不带 0.28 能力位（embed/ 里的 ELF 忘记
+ * 重编）时，若每次 ensure 都重发 ELF，新进程会按同名规则反复终止旧进程：
+ * 正在流式解压的连接被断开（helper_disconnected），解压临时文件
+ * .wfm-part-* 留在输出目录里，任务退回整包解压/反复预检。所以只替换一次，
+ * 之后接受当前 helper（旧版能力仍可流式，只是没有不超时/断连取消）。 */
+static int g_replace_tried;
+static int g_replace_warned;
+
+/* socket 文件身份（dev+ino）：helper 启动时 unlink 旧 socket 再 bind 新的，
+ * 接管成功后 inode 会变化，用来判断新进程是否已经真正接手。 */
+static int
+helper_socket_identity(unsigned long long *dev, unsigned long long *ino) {
+  struct stat st;
+
+  if(!dev || !ino || stat(helper_socket_path(), &st) != 0) {
+    return 0;
+  }
+  *dev = (unsigned long long)st.st_dev;
+  *ino = (unsigned long long)st.st_ino;
+  return 1;
+}
+
 /* 0.27.0：只认内嵌 helper，不再扫描其它 helper 路径；0.28.0 起能力位要求
  * 同时带等卷与断连取消（0.25–0.27 的旧内嵌 helper 也会被替换）。
  * - 没有 helper 在跑：释放并加载内嵌镜像；
  * - 已有 helper 在跑且带全部流式能力位（0.28.0+ 内嵌版）：直接复用；
  * - 已有 helper 在跑但能力位不全（原版/旧版/0.25–0.27 版）：释放并加载内嵌镜像，
  *   新进程启动时会按同名规则终止旧进程并接管 socket；若替换失败但旧
- *   helper 仍能应答（PING 正常），退回继续用它，避免整个解压不可用。 */
+ *   helper 仍能应答（PING 正常），退回继续用它，避免整个解压不可用。
+ * 0.28.1：替换/拉起后必须等新进程真正接管 socket（inode 变化且 PING 通）
+ * 才返回；只等 PING 会被尚未被终止的旧进程应答，随后新进程杀旧进程，刚
+ * 建立的流式解压连接就被断开。且整进程最多替换一次（见 g_replace_tried）。 */
 int
 wfm_helper_ensure(char *err, size_t cap) {
   int prc;
   int i;
   int rc = -1;
   int caps;
+  int had_old;
+  unsigned long long old_dev = 0;
+  unsigned long long old_ino = 0;
 
   if(err && cap) {
     err[0] = 0;
@@ -717,12 +747,29 @@ wfm_helper_ensure(char *err, size_t cap) {
       rc = 0;
       goto out;
     }
+    if(g_replace_tried) {
+      /* 已经替换过一次，能力位仍不全：内嵌镜像本身就是旧版。再发一次只会
+       * 再杀一次可能正在解压的 helper，接受现状。 */
+      if(!g_replace_warned) {
+        g_replace_warned = 1;
+        boot_trace("wfm-helper 警告：内嵌镜像能力位 caps=0x%x 缺少 0.28 流式能力"
+                   "（embed/wfm-7zip-helper.elf 可能未重编），沿用当前 helper "
+                   "不再替换；暂停保持等待/断连取消需重编内嵌 helper",
+                   caps);
+      }
+      rc = 0;
+      goto out;
+    }
     /* 现有 helper 不支持 0.28.0 流式等卷/断连取消（原版/旧版）：用内嵌 helper 替换。 */
+    boot_trace("wfm-helper：运行中的 helper 能力位 caps=0x%x 缺少 0.28 流式能力，"
+               "发送内嵌镜像替换（等待新进程接管 socket）", caps);
   } else if(prc == -2) {
     set_err(err, cap,
             "helper socket 已连上但无有效 PONG，保留现有进程不重启");
     goto out;
   }
+  had_old = (prc == 0) && helper_socket_identity(&old_dev, &old_ino);
+  g_replace_tried = 1;
   if(send_helper_elf(err, cap) != 0) {
     if(prc == 0) {
       /* 替换失败但原来的 helper 仍能 PING：回退复用它。 */
@@ -730,19 +777,50 @@ wfm_helper_ensure(char *err, size_t cap) {
     }
     goto out;
   }
-  for(i = 0; i < 50; i++) {
+  for(i = 0; i < 60; i++) {
+    unsigned long long dev = 0;
+    unsigned long long ino = 0;
+
     usleep(100000);
+    /* 旧进程还占着原 socket：新进程尚未接管，继续等（此时 PING 会被旧进程
+     * 应答，提前返回就会踩到上面注释里的断开问题）。 */
+    if(had_old && helper_socket_identity(&dev, &ino) &&
+       dev == old_dev && ino == old_ino) {
+      continue;
+    }
     prc = helper_probe_raw();
     if(prc == 0) {
+      int ncaps = wfm_helper_caps();
+
+      if(ncaps >= 0 &&
+         (((unsigned int)ncaps & WFM_HLP_CAP_STREAM_REQUIRED) ==
+          WFM_HLP_CAP_STREAM_REQUIRED)) {
+        boot_trace("wfm-helper：内嵌镜像已接管 socket（caps=0x%x）", ncaps);
+      } else if(!g_replace_warned) {
+        g_replace_warned = 1;
+        boot_trace("wfm-helper 警告：刚拉起的内嵌镜像能力位 caps=0x%x 仍缺少 "
+                   "0.28 流式能力（embed/wfm-7zip-helper.elf 未重编？），"
+                   "继续使用但暂停保持等待/断连取消不生效",
+                   ncaps >= 0 ? ncaps : 0);
+      }
       rc = 0;
       goto out;
     }
-    if(prc == -2) {
-      set_err(err, cap, "helper 已启动但 PING 无有效 PONG");
-      goto out;
-    }
+    /* prc == -2：socket 已换新但进程还没开始应答（启动中），继续等到超时。 */
   }
-  set_err(err, cap, "helper ELF 已发送但 5 秒内未就绪");
+  prc = helper_probe_raw();
+  if(prc == 0) {
+    /* 新进程没接管成功，但旧 helper 仍能响应：先用着，避免整个解压不可用。 */
+    boot_trace("wfm-helper 警告：发送内嵌镜像 6 秒内未接管 socket，继续使用"
+               "原 helper");
+    rc = 0;
+    goto out;
+  }
+  if(prc == -2) {
+    set_err(err, cap, "helper 已启动但 PING 无有效 PONG");
+  } else {
+    set_err(err, cap, "helper ELF 已发送但 6 秒内未就绪");
+  }
 
 out:
   pthread_mutex_unlock(&g_launch_lock);
