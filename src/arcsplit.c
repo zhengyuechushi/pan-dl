@@ -149,6 +149,22 @@ arc_split_parse_name(const char *name, arc_split_info *out) {
     }
   }
 
+  /* base.zNN（0.25.1 WinZip 分卷 ZIP 的 .z01/.z02…，首卷编号 1） */
+  if(dlen >= 2 && q >= 2 && name[q - 2] == '.' &&
+     (name[q - 1] == 'z' || name[q - 1] == 'Z')) {
+    p = q - 2;
+    if(p > 0 && p < sizeof(out->key)) {
+      num = digits_parse(name + q, dlen);
+      if(num >= 1) {
+        out->kind = ARC_SPLIT_ZIP;
+        out->number = num;
+        memcpy(out->key, name, p);
+        out->key[p] = 0;
+        return ARC_SPLIT_ZIP;
+      }
+    }
+  }
+
   /* base.NNN（7-Zip 等数字分卷） */
   if(dlen >= 2 && q >= 2 && name[q - 1] == '.') {
     p = q - 1;
@@ -161,6 +177,19 @@ arc_split_parse_name(const char *name, arc_split_info *out) {
         out->key[p] = 0;
         return ARC_SPLIT_NUM;
       }
+    }
+  }
+
+  /* base.zip（WinZip 分卷 ZIP 的末卷，中央目录在它这里；编号记 0，是否真的
+   * 是分卷由调用方按队列里有无同组 .zNN 判定，普通 .zip 仍是普通 ZIP） */
+  if(ends_ci(name, ".zip")) {
+    stem = n - 4;
+    if(stem > 0 && stem < sizeof(out->key)) {
+      out->kind = ARC_SPLIT_ZIP;
+      out->number = 0;
+      memcpy(out->key, name, stem);
+      out->key[stem] = 0;
+      return ARC_SPLIT_ZIP;
     }
   }
   return ARC_SPLIT_NONE;
@@ -204,6 +233,13 @@ missing_msg(int kind, int expect, char *err, size_t cap) {
       snprintf(err, cap, "分卷不齐：队列缺少首个分卷（.part01.rar）");
     } else {
       snprintf(err, cap, "分卷不齐：队列缺少第 %d 卷（.part%02d.rar）", expect,
+               expect);
+    }
+  } else if(kind == ARC_SPLIT_ZIP) {
+    if(expect == 1) {
+      snprintf(err, cap, "分卷不齐：队列缺少首个分卷（.z01）");
+    } else {
+      snprintf(err, cap, "分卷不齐：队列缺少第 %d 卷（.z%02d）", expect,
                expect);
     }
   } else {
@@ -255,6 +291,29 @@ arc_split_check_group(const char *cur_name, const char *const *names, int n,
       maxnum = it.number;
     }
   }
+  if(me.kind == ARC_SPLIT_ZIP) {
+    /* WinZip 分卷 ZIP：除了 .z01/.z02… 还必须有末卷 .zip（中央目录在末卷）。 */
+    int has_zip = 0;
+
+    for(i = 0; i < n; i++) {
+      arc_split_info it;
+
+      if(!names[i] || !arc_split_parse_name(names[i], &it)) {
+        continue;
+      }
+      if(it.kind == ARC_SPLIT_ZIP && it.number == 0 &&
+         strcmp(it.key, me.key) == 0) {
+        has_zip = 1;
+        break;
+      }
+    }
+    if(!has_zip) {
+      if(err && errcap) {
+        snprintf(err, errcap, "分卷不齐：队列缺少最后一个 .zip 卷");
+      }
+      return -1;
+    }
+  }
   if(maxnum < start) {
     missing_msg(me.kind, start, err, errcap);
     return -1;
@@ -278,9 +337,29 @@ arc_split_check_group(const char *cur_name, const char *const *names, int n,
       return -1;
     }
     if(expected == start && first && firstcap) {
-      snprintf(first, firstcap, "%s", names[found]);
+      if(me.kind == ARC_SPLIT_ZIP) {
+        /* 分卷 ZIP 由 7-Zip 从末卷 .zip 打开（中央目录在 .zip），解压入口用
+         * .zip；这里的 first 填解压入口卷。 */
+        for(i = 0; i < n; i++) {
+          arc_split_info it;
+
+          if(!names[i] || !arc_split_parse_name(names[i], &it)) {
+            continue;
+          }
+          if(it.kind == ARC_SPLIT_ZIP && it.number == 0 &&
+             strcmp(it.key, me.key) == 0) {
+            snprintf(first, firstcap, "%s", names[i]);
+            break;
+          }
+        }
+      } else {
+        snprintf(first, firstcap, "%s", names[found]);
+      }
     }
     count++;
+  }
+  if(me.kind == ARC_SPLIT_ZIP) {
+    count++; /* 连同末卷 .zip */
   }
   if(out_count) {
     *out_count = count;

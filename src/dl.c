@@ -3255,6 +3255,25 @@ arc_split_active_locked(const arc_split_info *me, const dl_task *cur) {
     }
     return 0;
   }
+  if(me->kind == ARC_SPLIT_ZIP) {
+    if(me->number == 0) {
+      /* 普通 .zip：队列里出现同组 .z01/.z02… 才算 WinZip 分卷 ZIP 的末卷，
+       * 否则保持普通 ZIP 流程。 */
+      for(i = 0; i < g_count; i++) {
+        const dl_task *e = &g_task[i];
+        arc_split_info it;
+
+        if(!e->id || e == cur || strcmp(e->dir, cur->dir) != 0) {
+          continue;
+        }
+        if(arc_split_same_group(me, e->name, &it) && it.number >= 1) {
+          return 1;
+        }
+      }
+      return 0;
+    }
+    return 1;
+  }
   return 1;
 }
 
@@ -4212,8 +4231,9 @@ dl_archive_after_attempt(dl_task *t, int fd, long long have, long long total,
         prune_empty_parents(t);
         t->pause = 1;
         snprintf(t->err, sizeof(t->err),
-                 "分卷 ZIP 暂不支持（请改用 .partNN.rar 或 .7z.001 分卷）");
-        boot_trace("下载完成后安装（压缩包）%s：分卷 ZIP 不支持，任务已暂停",
+                 "分卷 ZIP 不完整：请把同名的 .z01/.z02… 分卷与 .zip 一起加入队列");
+        boot_trace("下载完成后安装（压缩包）%s：分卷 ZIP 缺 .z01/.z02 等分卷，"
+                   "任务已暂停",
                    t->name);
         return -2;
       }
@@ -5697,9 +5717,16 @@ arc_split_stream_gate_locked(const dl_task *t) {
     if(!e) {
       continue;
     }
-    if(e->state == DL_QUEUED || e->state == DL_RUNNING) {
-      return e != t;
+    /* 0.25.1：前序卷只要还没下完（排队 / 下载中 / 暂停等待密码或用户暂停）
+     * 就挡住后面的卷。0.25.0 只挡 QUEUED/RUNNING，首卷停在“等待输入密码”
+     * 时后一卷会抢跑先下完，顺序乱了、流式解压也起不来。已完成 / 失败 /
+     * 取消的卷不挡，避免死锁。 */
+    if(e->state == DL_DONE || e->state == DL_INSTALLED ||
+       e->state == DL_FAILED || e->state == DL_CANCELED ||
+       e->state == DL_MISSING) {
+      continue;
     }
+    return e != t;
   }
   return 0;
 }
@@ -5823,6 +5850,8 @@ split_stream_maybe_start_locked(dl_task *t) {
   int attr_ok;
   pthread_t th;
   int started;
+  const char *srcpwd = "";
+  int srcow = 0;
 
   if(!t || !t->id || !t->arc_split || !auto_install_on()) {
     return;
@@ -5875,6 +5904,35 @@ split_stream_maybe_start_locked(dl_task *t) {
   if(!(anchor->arc_split_ready || anchor->state == DL_DONE ||
        anchor->state == DL_INSTALLED)) {
     return;
+  }
+  /* 0.25.1：密码 / 覆盖确认可能是提交在收尾的末卷（t）上的，而首卷 anchor
+   * 早已 DL_DONE 并清掉了 pwd/overwrite。只抄 anchor 会让流式 helper 拿着空
+   * 密码开跑、失败后末卷又弹“请输入密码”，输对也永远循环。这里优先取刚就绪
+   * 的 t，其次首卷，再扫同组其它成员。 */
+  if(t->pwd[0]) {
+    srcpwd = t->pwd;
+  } else if(anchor->pwd[0]) {
+    srcpwd = anchor->pwd;
+  }
+  if(t->overwrite || anchor->overwrite) {
+    srcow = 1;
+  }
+  if(!srcpwd[0] || !srcow) {
+    for(i = 0; i < g_count; i++) {
+      e = &g_task[i];
+      if(!e->id || strcmp(e->dir, t->dir) != 0) {
+        continue;
+      }
+      if(!arc_split_same_group(&me, e->name, NULL)) {
+        continue;
+      }
+      if(!srcpwd[0] && e->pwd[0]) {
+        srcpwd = e->pwd;
+      }
+      if(e->overwrite) {
+        srcow = 1;
+      }
+    }
   }
   if(fmt == 1) {
     /* 7z：打开时要读末尾目录，末卷也得先就绪。 */
@@ -5934,8 +5992,8 @@ split_stream_maybe_start_locked(dl_task *t) {
   arg->job_id = ++g_split_stream_seq + 0x40000000ULL;
   snprintf(arg->first_path, sizeof(arg->first_path), "%s", final);
   snprintf(arg->out_dir, sizeof(arg->out_dir), "%s", out_dir);
-  snprintf(arg->pwd, sizeof(arg->pwd), "%s", anchor->pwd);
-  arg->overwrite = anchor->overwrite ? 1 : 0;
+  snprintf(arg->pwd, sizeof(arg->pwd), "%s", srcpwd);
+  arg->overwrite = srcow;
   arg->wait_ms = 3600000u; /* 每卷最多等 1 小时；暂停/取消会立刻中止 */
   arg->vol_count = nvol;
   arg->vol_sizes = sizes;
@@ -6236,9 +6294,10 @@ dl_archive_after_finish_inner(dl_task *t) {
       snprintf(t->err, sizeof(t->err), "分卷路径过长，无法解压");
       return -3;
     }
-    boot_trace("下载完成后安装（分卷）%s：%d 卷全部下载完成，从首卷 %s "
+    boot_trace("下载完成后安装（分卷）%s：%d 卷全部下载完成，从%s %s "
                "调用 wfm-7zip-helper 解压",
-               t->name, scnt, first_name);
+               t->name, scnt, zip_name_is_zip(first_name) ? "末卷" : "首卷",
+               first_name);
   } else if(path_join(final, sizeof(final), t->dir, t->name, "") != 0) {
     snprintf(t->err, sizeof(t->err), "压缩包路径过长，无法解压");
     return -3;
