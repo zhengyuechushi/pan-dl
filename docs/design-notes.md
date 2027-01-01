@@ -191,7 +191,8 @@
   `arc_split_remove_archives`，且 `archive_remove_sources` 调用位于 worker 的 `save_locked()` 之后。
 - `clear_archive_secret()` 会清 `arc_split` / `arc_extracting` / `arc_ex_*` / `arc_space_pause`，
   所以 worker 在调用前先把 `arc_split` 记到 `done_arc_split`，`archive_remove_sources()` 依赖它判断
-  走分卷清理（删全组 + `arc_split_drop_siblings()` + 再 `save_locked()` 一次）还是单包 `unlink`。
+  走分卷清理（删全组 + `arc_split_keep_siblings()` 清临时字段/保留任务 + 再 `save_locked()` 一次）还是单包 `unlink`。
+  **0.30.3 起**解压成功不再移除同组其它已完成卷的队列任务（见下方“分卷解压后保留队列任务”）。
 - **分卷峰值空间预检**（`dl_split_space_preflight()`，只在 `dl_split_preflight()` 的 `can_range` 之后
   调用）：RAR 分卷用 `rar_split_scan_volume()`（`rar_pick_pkg_mode(..., need_pkg=0)`，本卷无 pkg 也
   算成功）逐卷累计解压产物。**跨卷条目只计末段**：RAR4 `SPLIT_AFTER`（`0x0002`）、RAR5
@@ -283,6 +284,18 @@
 - **状态字段**（仅内存，`dl_attempt` 开头清零）：`q_relink_n / ws / ts / bad / off / prev_bps /
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
+
+## 分卷解压后保留队列任务（0.30.3）
+
+- 取消原 `arc_split_drop_siblings()`（解压成功时 `memset` 清空同组已完成任务槽并防“已完成但文件
+  已删”）；改为 `arc_split_keep_siblings()`：只对同组其它 `DL_DONE` / `DL_INSTALLED` 成员调
+  `clear_archive_secret()` 清密码与解压临时字段，`err` 为空时写一句“分卷压缩包已全部解压并清理，
+  解压出的文件保留”，**不动** `id` / `state` / `done` / `total` / 队列槽。
+- `archive_remove_sources()` 分卷分支仍先删磁盘全部分卷（在 worker 把状态写入 `downloads.txt`
+  之后，红线不变），再 `prune_empty_parents()`、`arc_split_keep_siblings(t)`、`save_locked()`。
+- 不变量：整组分卷任务持久化在 `downloads.txt`，重启后恢复；分卷文件的删除时机与手动
+  「清掉已完成」（`dl_clear_finished`）不变；保留卷的文件已被清理，页面依据 `exists=false`
+  显示“重新下载”按钮。
 
 ## 下载完成状态显示（0.30.2）
 

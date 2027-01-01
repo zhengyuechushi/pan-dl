@@ -576,7 +576,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.30.2' in mk, 'version is not 0.30.2'
+          assert 'APP_VERSION := 0.30.3' in mk, 'version is not 0.30.3'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -758,7 +758,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.30.2\'' in page, 'page version is not 0.30.2'
+          assert 'PAGE_V = \'0.30.3\'' in page, 'page version is not 0.30.3'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -1078,6 +1078,36 @@ jobs:
                 'extracting progress leaked into the task card'
           assert "items[i].state === 'running' && items[i].dl_done" in page, \
                 'group count ignores download-finished rows'
+          print('ok')
+          PY
+
+      # 0.30.3: 分卷全部解压完成后保留整组分卷任务，不再把同组其它已完成卷从队
+      # 列移除（只清临时字段并补一句说明），分卷文件仍按原逻辑在状态落盘后清理。
+      - name: Keep split siblings in queue after extraction (0.30.3)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          dl = io.open('src/dl.c', encoding='utf-8').read()
+          assert 'arc_split_drop_siblings' not in dl and \
+                 'memset(e, 0, sizeof(*e));' not in dl, \
+                'split siblings are still dropped from the queue after extraction'
+          k0 = dl.index('arc_split_keep_siblings(dl_task *keep)')
+          k1 = dl.index('/* 0.17.9', k0)
+          keep = dl[k0:k1]
+          assert 'clear_archive_secret(e);' in keep and \
+                 'e->state != DL_DONE && e->state != DL_INSTALLED' in keep and \
+                 'e->id = 0' not in keep and 'memset(e, 0' not in keep, \
+                'kept split siblings lose their queue slot'
+          r0 = dl.index('static void\narchive_remove_sources')
+          r1 = dl.index('static int\ndl_archive_after_finish_inner', r0)
+          rm = dl[r0:r1]
+          assert 'arc_split_keep_siblings(t);' in rm and \
+                 'arc_split_remove_archives(t)' in rm and \
+                 'save_locked();' in rm, \
+                'archive removal no longer keeps split siblings saved in the queue'
+          assert '（队列保留全部分卷任务）' in dl, \
+                'boot log does not mention kept split tasks'
           print('ok')
           PY
 

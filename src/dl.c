@@ -3771,10 +3771,12 @@ arc_split_remove_archives(dl_task *t) {
   return deleted;
 }
 
-/* 解压成功后把同组其它卷的已完成任务从队列移除，避免留下“已完成但文件
- * 已删”的分卷任务。其它卷 worker 必须已落定状态（DL_DONE/INSTALLED）。 */
+/* 0.30.3：解压成功后保留同组其它卷的已完成任务，不再从队列移除（用户要求
+ * 队列里能看到整组分卷）。只清掉它们的压缩包密码等临时字段，并补一句文案说明
+ * 分卷已随整组解压清理；状态（DL_DONE/DL_INSTALLED）、字节数与任务号都不动，
+ * 持久化照常保留，用户可手动“清掉已完成”。 */
 static void
-arc_split_drop_siblings(dl_task *keep) {
+arc_split_keep_siblings(dl_task *keep) {
   arc_split_info me;
   int i;
 
@@ -3793,7 +3795,10 @@ arc_split_drop_siblings(dl_task *keep) {
         continue;
       }
       clear_archive_secret(e);
-      memset(e, 0, sizeof(*e));
+      if(!e->err[0]) {
+        snprintf(e->err, sizeof(e->err),
+                 "分卷压缩包已全部解压并清理，解压出的文件保留");
+      }
     }
   }
   pthread_mutex_unlock(&g_lock);
@@ -6899,7 +6904,8 @@ archive_finish_commit(dl_task *t, const char *out_dir, const char *rel,
 /* 0.24.0：解压成功后的原压缩包/分卷删除。调用时机必须是 worker 已把任务状态
  * （DL_INSTALLED）持久化到 downloads.txt 之后：此前删包随后掉电，重启后任务还是
  * 排队态且原包已没，会整包重下。持久化后再删，最坏情况只是崩在删除前、留下
- * 原压缩包/分卷（不会被重下）。分卷组顺带移除同组已完成卷的任务并再保存一次。 */
+ * 原压缩包/分卷（不会被重下）。分卷组只清同组已完成卷的临时字段、保留任务并
+ * 再保存一次（0.30.3 起不从队列移除整组分卷）。 */
 static void
 archive_remove_sources(dl_task *t, int was_split) {
   if(!t || !t->fallback_pkg[0] || !t->fallback_is_after) {
@@ -6908,10 +6914,10 @@ archive_remove_sources(dl_task *t, int was_split) {
   if(was_split) {
     int deleted = arc_split_remove_archives(t);
 
-    boot_trace("下载完成后安装（分卷）%s：全部文件已解压，删除 %d 个分卷压缩包",
-               t->name, deleted);
+    boot_trace("下载完成后安装（分卷）%s：全部文件已解压，删除 %d 个分卷压缩包"
+               "（队列保留全部分卷任务）", t->name, deleted);
     prune_empty_parents(t);
-    arc_split_drop_siblings(t);
+    arc_split_keep_siblings(t);
     pthread_mutex_lock(&g_lock);
     save_locked();
     pthread_mutex_unlock(&g_lock);
