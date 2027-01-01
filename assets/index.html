@@ -50,24 +50,6 @@
     padding: 18px 20px; margin-bottom: 14px;
   }
   .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: #7b8794; margin: 0 0 14px; font-weight: 600; }
-  /* 0.31.2：默认折叠的卡片（网络自检）。summary 整行可点，隐藏原生三角，
-   * 左侧自绘箭头在展开时旋转 90°；标题沿用 .card h2 的字号/字距，去掉下边距。 */
-  details.card.fold > summary {
-    display: flex; align-items: center; gap: 9px; cursor: pointer; user-select: none;
-    list-style: none; outline: none;
-  }
-  details.card.fold > summary::-webkit-details-marker { display: none; }
-  details.card.fold > summary::before {
-    content: '▸'; color: #7aa2ff; font-size: 12px; width: 12px; text-align: center;
-    transition: transform .15s; flex: 0 0 auto;
-  }
-  details.card.fold[open] > summary::before { transform: rotate(90deg); }
-  details.card.fold > summary h2 { margin: 0; }
-  details.card.fold > summary:hover h2 { color: #c9d2dc; }
-  details.card.fold[open] > summary { margin-bottom: 14px; }
-  details.card.fold > summary .fold-hint { margin-left: auto; color: #6b7683; font-size: 12px; }
-  details.card.fold > summary .fold-hint::after { content: '点开'; }
-  details.card.fold[open] > summary .fold-hint::after { content: '收起'; }
   .row { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px dashed #232a33; }
   .row:last-child { border-bottom: 0; }
   .row.opt-row { align-items: center; cursor: pointer; user-select: none; padding: 13px 10px; margin: 0 -10px; border-radius: 10px; }
@@ -200,6 +182,24 @@
   .grp-body .task .name { font-size: 13px; color: #c9d2dc; }
   .grp-body .task { border-left: 1px solid #232a33; padding-left: 12px; }
   .result { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: #c9d2dc; white-space: pre-wrap; word-break: break-all; margin-top: 12px; }
+  /* 0.31.2：网络自检每条只显示标题行（✓/✗ 目标地址），DNS/TLS/证书/HTTP 明细
+   * 默认折叠在 details.probe-item 里，点标题行展开；隐藏默认三角，左侧自绘箭头旋转。 */
+  details.probe-item { border-top: 1px dashed #232a33; padding: 8px 0; }
+  details.probe-item:first-child { border-top: 0; padding-top: 0; }
+  details.probe-item > summary {
+    display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none;
+    list-style: none; outline: none; font-size: 13px; word-break: break-all;
+  }
+  details.probe-item > summary::-webkit-details-marker { display: none; }
+  details.probe-item > summary::before {
+    content: '▸'; color: #7aa2ff; font-size: 12px; width: 12px; text-align: center;
+    transition: transform .15s; flex: 0 0 auto;
+  }
+  details.probe-item[open] > summary::before { transform: rotate(90deg); }
+  details.probe-item > summary:hover { filter: brightness(1.18); }
+  details.probe-item > summary.ok { color: #4ade80; }
+  details.probe-item > summary.bad { color: #f87171; }
+  .probe-body { margin: 6px 0 0 20px; white-space: pre-wrap; word-break: break-all; color: #8b97a5; line-height: 1.65; }
   .crumb { font-size: 13px; color: #8b97a5; margin-bottom: 10px; word-break: break-all; }
   .crumb a { color: #7aa2ff; cursor: pointer; }
   .crumb a:hover { text-decoration: underline; }
@@ -321,21 +321,18 @@
         <p class="note" id="standbyInfo">—</p>
       </div>
 
-      <!-- 0.31.2：整张卡片默认折叠收纳，只露标题一行，点开才显示测试地址、按钮与结果。
-           标题仍在 summary 内保留 <h2>，外观与其它卡片一致；用原生 details/summary，
-           PS5 浏览器与页面里「扫不了码？」的折叠说明同一条路。 -->
-      <details class="card fold" id="probeCard">
-        <summary><h2>网络自检</h2><span class="fold-hint"></span></summary>
-        <div class="fold-body">
-          <label class="field">另外测一个地址（可留空）</label>
-          <input id="probeUrl" value="" placeholder="https://…" spellcheck="false">
-          <div class="toolbar">
-            <button id="probe">开始自检</button>
-            <span class="muted" id="probeState"></span>
-          </div>
-          <div class="result" id="probeOut"></div>
+      <div class="card">
+        <h2>网络自检</h2>
+        <label class="field">另外测一个地址（可留空）</label>
+        <input id="probeUrl" value="" placeholder="https://…" spellcheck="false">
+        <div class="toolbar">
+          <button id="probe">开始自检</button>
+          <span class="muted" id="probeState"></span>
         </div>
-      </details>
+        <!-- 0.31.2：每个目标只露「✓/✗ 地址」标题行，DNS/TLS/证书/HTTP 明细默认折叠在
+             details 里，点标题行展开；卡片本身保持展开。 -->
+        <div class="result" id="probeOut"></div>
+      </div>
 
       <div class="card">
         <h2>结束运行</h2>
@@ -1476,11 +1473,27 @@
     return lines;
   }
 
+  /* 0.31.2：每条自检结果渲染成一个 details 条目：标题行只露「✓/✗ 目标地址」，
+   * DNS/TLS/证书/HTTP 明细收在折叠体里默认不展开，点标题行查看；边测边追加，
+   * 已展开的条目不因后续结果出现而重置。 */
+  function probeNode(ok, head, lines) {
+    var box = document.createElement('details');
+    box.className = 'probe-item';
+    var sum = document.createElement('summary');
+    sum.className = 'probe-head ' + (ok ? 'ok' : 'bad');
+    sum.textContent = head;
+    var body = document.createElement('div');
+    body.className = 'probe-body';
+    body.textContent = lines.join('\n');
+    box.appendChild(sum);
+    box.appendChild(body);
+    return box;
+  }
+
   function probeRun(auto) {
     var btn = el('probe');
     var targets = PROBE_HOSTS.slice();
     var extra = el('probeUrl').value.trim();
-    var out = [];
     var i = 0;
 
     if (extra) targets.push(extra);
@@ -1488,11 +1501,14 @@
     text('probeState', auto ? '首次启动，正在自检…' : '正在测试…');
     el('probeOut').textContent = '';
 
+    function append(ok, head, lines) {
+      el('probeOut').appendChild(probeNode(ok, head, lines));
+    }
+
     function step() {
       if (i >= targets.length) {
         btn.disabled = false;
         text('probeState', '');
-        el('probeOut').textContent = out.join('\n');
         return;
       }
       var url = targets[i++];
@@ -1500,14 +1516,13 @@
       json('GET', '/api/net/selftest?format=json&url=' + encodeURIComponent(url), null,
         function (err, d) {
           if (err) {
-            out.push('✗ ' + url);
-            out.push('  ' + err.message);
+            append(false, '✗ ' + url, ['  ' + err.message]);
           } else {
-            out = out.concat(probeLines(d, url));
+            var lines = probeLines(d, url);
+            var head = lines.shift();
+            append(!!d.ok, head, lines);
           }
-          out.push('');
           /* 边测边显示：一个不通不该让另外两个的结论一起等。 */
-          el('probeOut').textContent = out.join('\n');
           step();
         });
     }

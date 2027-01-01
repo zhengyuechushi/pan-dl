@@ -1245,34 +1245,41 @@ jobs:
           print('ok')
           PY
 
-      # 0.31.2: 状态页「网络自检」整张卡片改为原生 details/summary，默认折叠
-      # （不带 open），只露标题一行，点开才显示测试地址、按钮与结果。
-      - name: Collapse network self-check card by default (0.31.2)
+      # 0.31.2: 网络自检卡片保持展开；每个目标结果渲染为 details.probe-item，
+      # 标题行只露「✓/✗ 地址」，DNS/TLS/证书/HTTP 明细默认折叠、点标题行展开。
+      - name: Collapse network self-check details by default (0.31.2)
         run: |
           set -e
           python3 - <<'PY'
           import io
           page = io.open('assets/index.html', encoding='utf-8').read()
           test = io.open('tools/test-page.mjs', encoding='utf-8').read()
-          tag = '<details class="card fold" id="probeCard">'
-          assert tag in page and (tag[:-1] + ' open>') not in page, \
-              'network self-check card is not collapsed by default'
-          s = page.index(tag)
-          e = page.index('</details>', s)
-          block = page[s:e]
-          assert '<summary><h2>网络自检</h2>' in block and \
-                 'id="probeUrl"' in block and 'id="probe"' in block and \
-                 'id="probeOut"' in block, \
-              'self-check controls are not inside the collapsible card'
-          assert 'details.card.fold > summary {' in page and \
-                 'details.card.fold > summary::-webkit-details-marker' in page and \
-                 'details.card.fold[open] > summary::before' in page and \
-                 'details.card.fold > summary h2 { margin: 0; }' in page, \
-              'collapsible card styles are missing'
-          assert '网络自检卡片默认折叠（0.31.2）' in test and \
-                 '网络自检卡片改为 details 且默认折叠（无 open 属性）' in test and \
-                 '折叠标题为网络自检，自检输入框/按钮/结果都在折叠体内' in test, \
-              'page tests for the collapsed self-check card are missing'
+          assert 'id="probeCard"' not in page and \
+                 'class="card fold"' not in page and \
+                 '<h2>网络自检</h2>' in page and \
+                 '<div class="result" id="probeOut"></div>' in page, \
+              'network self-check card itself should stay expanded'
+          s = page.index('function probeNode(ok, head, lines)')
+          seg = page[s:page.index("el('probe').onclick", s)]
+          assert "document.createElement('details')" in seg and \
+                 "box.className = 'probe-item';" in seg and \
+                 "sum.className = 'probe-head ' + (ok ? 'ok' : 'bad');" in seg and \
+                 "body.className = 'probe-body';" in seg and \
+                 'el(\'probeOut\').appendChild(probeNode(ok, head, lines));' in seg and \
+                 'textContent = out.join' not in seg, \
+              'self-check details are not rendered as collapsed items'
+          assert 'details.probe-item > summary {' in page and \
+                 'details.probe-item > summary::-webkit-details-marker' in page and \
+                 'details.probe-item[open] > summary::before' in page and \
+                 'details.probe-item > summary.ok { color: #4ade80; }' in page and \
+                 'details.probe-item > summary.bad { color: #f87171; }' in page and \
+                 '.probe-body {' in page, \
+              'collapsible self-check detail styles are missing'
+          assert '网络自检明细默认折叠（0.31.2）' in test and \
+                 '自检每个目标渲染为默认折叠的 details 条目' in test and \
+                 '标题行只显示 ✓/✗ 与目标地址，明细收在折叠体内' in test and \
+                 '结果条目折叠样式：可点标题行、隐藏默认三角、展开时箭头旋转' in test, \
+              'page tests for the collapsed self-check details are missing'
           print('ok')
           PY
 

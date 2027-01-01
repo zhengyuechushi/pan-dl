@@ -1886,26 +1886,61 @@ check('跳过自动安装时不显示解压/安装进度条',
       !progShown('baidu') && !progShown('drive') && !progShown('link'),
       ['drive', 'baidu', 'link'].map((k) => qprog[k].box.style.display).join(','));
 
-console.log('\n网络自检卡片默认折叠（0.31.2）');
-/* 0.31.2：状态页「网络自检」整张卡片改为原生 details/summary，默认不带 open，
- * 只露标题一行（右侧提示「点开」），展开后才显示测试地址、开始按钮与结果。 */
+console.log('\n网络自检明细默认折叠（0.31.2）');
+/* 0.31.2：网络自检卡片保持展开；每个目标结果是 details.probe-item，标题行
+ * 只显示「✓/✗ 地址」，DNS/TLS/证书/HTTP 明细默认折叠，点标题行展开。 */
 {
-  const s = html.indexOf('<details class="card fold" id="probeCard">');
-  const e = s >= 0 ? html.indexOf('</details>', s) : -1;
-  const block = s >= 0 && e > s ? html.slice(s, e + 10) : '';
-  const openTag = s >= 0 ? html.slice(s, html.indexOf('>', s) + 1) : '';
-  check('网络自检卡片改为 details 且默认折叠（无 open 属性）',
-        block.length > 0 && !/\bopen\b/.test(openTag), openTag);
-  check('折叠标题为网络自检，自检输入框/按钮/结果都在折叠体内',
-        block.indexOf('<summary><h2>网络自检</h2>') >= 0 &&
-        block.indexOf('id="probeUrl"') > block.indexOf('<summary>') &&
-        block.indexOf('id="probe"') > block.indexOf('id="probeUrl"') &&
-        block.indexOf('id="probeOut"') > block.indexOf('id="probe"'));
-  check('折叠样式：summary 可点、隐藏默认三角、展开时箭头旋转',
-        /details\.card\.fold\s*>\s*summary\s*\{[^}]*cursor:\s*pointer/.test(html) &&
-        /details\.card\.fold\s*>\s*summary::-webkit-details-marker\s*\{\s*display:\s*none/.test(html) &&
-        /details\.card\.fold\[open\]\s*>\s*summary::before\s*\{[^}]*rotate\(90deg\)/.test(html) &&
-        /details\.card\.fold\s*>\s*summary\s+h2\s*\{[^}]*margin:\s*0/.test(html));
+  check('网络自检卡片保持展开，不折叠整卡',
+        html.indexOf('id="probeCard"') < 0 &&
+        !/details[^>]*class="[^"]*card fold/.test(html) &&
+        /<div class="result" id="probeOut"><\/div>/.test(html));
+  const prevProbeRoute = route;
+  route = (method, url) => {
+    if (url.indexOf('/api/net/selftest') === 0) {
+      const u = decodeURIComponent((url.split('url=')[1] || ''));
+      const good = u.indexOf('fail') < 0;
+      return { status: 200, text: JSON.stringify({
+        ok: good, url: u, host: u.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+        ip: good ? '1.2.3.4' : '', resolver: good ? 'DoH' : '', dns_ms: 12,
+        tls: good ? 'TLS 1.3' : '', cert: good ? 'CN=test' : '',
+        cert_expires: '2027-12-31', cert_issuer: 'Test CA',
+        status: good ? 200 : 0, bytes: 4096, total_ms: 55,
+        error: good ? '' : '连接超时', stage: 'tcp',
+      }) };
+    }
+    return prevProbeRoute(method, url);
+  };
+  nodeFor('probeUrl').value = 'https://fail.example/';
+  requests.length = 0;
+  nodeFor('probe').onclick();
+  drain();
+  const probeItems = nodeFor('probeOut').children;
+  check('自检每个目标渲染为默认折叠的 details 条目',
+        probeItems.length === 3 &&
+        probeItems.every((n) => n.tagName === 'DETAILS' && n.className === 'probe-item' && !n.open),
+        probeItems.map((n) => `${n.tagName}.${n.className}.open=${!!n.open}`).join(','));
+  const probeHeads = probeItems.map((n) => n.children[0]);
+  const probeBodies = probeItems.map((n) => n.children[1]);
+  check('标题行只显示 ✓/✗ 与目标地址，明细收在折叠体内',
+        probeHeads.every((s) => s.tagName === 'SUMMARY') &&
+        probeHeads[0].textContent === '✓ https://pan.quark.cn/' &&
+        probeHeads[1].textContent === '✓ https://pan.baidu.com/' &&
+        probeHeads[2].textContent === '✗ https://fail.example/' &&
+        probeHeads[0].className === 'probe-head ok' &&
+        probeHeads[2].className === 'probe-head bad' &&
+        /TLS 1\.3/.test(probeBodies[0].textContent) &&
+        /HTTP 200 · 4096 字节 · 55 ms/.test(probeBodies[0].textContent) &&
+        /失败于 tcp：连接超时/.test(probeBodies[2].textContent) &&
+        !/✓ https:/.test(probeBodies[0].textContent),
+        probeHeads.map((s) => s.textContent).join(' | '));
+  check('结果条目折叠样式：可点标题行、隐藏默认三角、展开时箭头旋转',
+        /details\.probe-item\s*>\s*summary\s*\{[^}]*cursor:\s*pointer/.test(html) &&
+        /details\.probe-item\s*>\s*summary::-webkit-details-marker\s*\{\s*display:\s*none/.test(html) &&
+        /details\.probe-item\[open\]\s*>\s*summary::before\s*\{[^}]*rotate\(90deg\)/.test(html) &&
+        /details\.probe-item\s*>\s*summary\.ok\s*\{\s*color:\s*#4ade80/.test(html) &&
+        /details\.probe-item\s*>\s*summary\.bad\s*\{\s*color:\s*#f87171/.test(html));
+  route = prevProbeRoute;
+  nodeFor('probeUrl').value = '';
 }
 
 console.log('');
