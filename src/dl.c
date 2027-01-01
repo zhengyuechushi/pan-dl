@@ -224,6 +224,8 @@ static int g_standby_n;
 /* 0.17.8：正在解压一整个分卷组的任务 id（0=没有）。分卷组成员各自下载，
  * 全部下载完成的任务通过它选举唯一一个执行 helper 解压。 */
 static int g_arc_split_busy;
+/* 0.30.1：批量入队期间 >0，pump_locked 暂不启动任务（见 dl_batch_begin）。 */
+static int g_pump_hold;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Guards settings.txt only. save_settings is called from dl_set_default_dir and
  * dl_set_limit while they hold g_lock, so it cannot reuse g_lock without
@@ -6070,7 +6072,8 @@ arc_extract_cancel(void *ctx) {
  * .z01…+.zip，且开启了自动安装）：
  *   - 下载按卷顺序进行：RAR 1..N；7z/.zip.001 先末卷再 1..N-1；WinZip 分卷
  *     ZIP 先末卷 .zip 再 .z01..N（helper 打开要先读末尾目录/中央目录），由
- *     pump_locked 里的 arc_split_stream_gate_locked 保证同组同时只下一卷；
+ *     pump_locked 里的 arc_split_stream_gate_locked 保证同组按卷序起跑，
+ *     同时最多下「该来源并发数」卷（0.30.0；0.30.1 起整批入队后统一调度）；
  *   - 入口卷与首卷就绪后立即起后台线程调用 helper EXTRACT_STREAM，
  *     helper 缺下一卷时阻塞等待它出现，下载与解压重叠；
  *   - 全部卷下载完成后由原来的收尾选举任务 dl_archive_after_finish_inner 接管
@@ -7560,74 +7563,115 @@ recount_running_locked(void) {
 static void
 pump_locked(void) {
   int i;
+  int started_any;
 
-  recount_running_locked();
-  for(i = 0; i < g_count; i++) {
-    dl_task *t = &g_task[i];
-    int slot;
-    pthread_attr_t attr;
-    const pthread_attr_t *use = NULL;
-    pthread_t th;
-    int attr_ok;
-    int started;
-
-    if(!t->id || t->state != DL_QUEUED) {
-      continue;
-    }
-    /* 0.25.0 分卷边下边解：同组分卷按序下载，7z 先末卷再 1..N-1。 */
-    if(arc_split_stream_gate_locked(t)) {
-      continue;
-    }
-    /* 0.19.0 待机守卫：静默期间不启动非安全盘（USB 等）的排队任务，等唤醒
-     * 并过了宽限期后再启动，避免刚暂停一个又起一个。 */
-    if(g_standby_quiet && !storage_is_safe(t->dir)) {
-      continue;
-    }
-    slot = task_src(t) - 1;
-    if(slot < 0 || slot >= DL_SRC_SLOTS) {
-      continue;
-    }
-    /* A baidu download with no session to fetch it with is a guaranteed 412,
-     * and four of those turn into a failed task that looks like a broken
-     * feature. Left queued instead, and started by dl_set_baidu_cookie the
-     * moment a login lands - which is also what makes a baidu task restored
-     * from downloads.txt wait for the session that the boot sequence loads a
-     * few lines later. */
-    if(task_src(t) == DL_SRC_BAIDU && !g_hdr_bd[0]) {
-      continue;
-    }
-    /* Each source has its own budget, checked per candidate rather than by the
-     * loop condition: a drive file must be skipped while the drive slots are
-     * full even when the link budget has room, and vice versa. That is what the
-     * counters are for, and why they are per source and recounted above. */
-    if(g_running[slot] >= g_limit[slot]) {
-      continue;
-    }
-    t->cancel = 0;
-    t->attempts = 0;
-    t->err[0] = 0;
-    t->state = DL_RUNNING;
-    /* One attempt's frame is around 30 KB - a 7 KB http_result (it carries the
-     * cookie jar), a 7 KB copy of the header block, and the HTTP client's
-     * scratch - and the platform's default thread stack is not something to
-     * gamble a download on. Naming it is what keeps "works until a link needs
-     * a big header block" from being a mystery on the console. */
-    attr_ok = (pthread_attr_init(&attr) == 0);
-    if(attr_ok && pthread_attr_setstacksize(&attr, 512u * 1024u) == 0) {
-      use = &attr;
-    }
-    started = pthread_create(&th, use, dl_worker, t);
-    if(attr_ok) {
-      pthread_attr_destroy(&attr);
-    }
-    if(started != 0) {
-      t->state = DL_FAILED;
-      snprintf(t->err, sizeof(t->err), "无法创建下载线程");
-      continue;
-    }
-    pthread_detach(th);
-    g_running[slot]++;
+  /* 0.30.1：批量入队（一次加一组文件）期间不调度，等全部入队后再统一决策，
+   * 否则先加进来的分卷会被顺序闸门当成没有前序卷而抢跑。 */
+  if(g_pump_hold > 0) {
+    return;
   }
+  recount_running_locked();
+  for(;;) {
+    started_any = 0;
+    for(i = 0; i < g_count; i++) {
+      dl_task *t = &g_task[i];
+      int slot;
+      pthread_attr_t attr;
+      const pthread_attr_t *use = NULL;
+      pthread_t th;
+      int attr_ok;
+      int started;
+
+      if(!t->id || t->state != DL_QUEUED) {
+        continue;
+      }
+      /* 0.25.0 分卷边下边解：同组分卷按序下载，7z 先末卷再 1..N-1。 */
+      if(arc_split_stream_gate_locked(t)) {
+        continue;
+      }
+      /* 0.19.0 待机守卫：静默期间不启动非安全盘（USB 等）的排队任务，等唤醒
+       * 并过了宽限期后再启动，避免刚暂停一个又起一个。 */
+      if(g_standby_quiet && !storage_is_safe(t->dir)) {
+        continue;
+      }
+      slot = task_src(t) - 1;
+      if(slot < 0 || slot >= DL_SRC_SLOTS) {
+        continue;
+      }
+      /* A baidu download with no session to fetch it with is a guaranteed 412,
+       * and four of those turn into a failed task that looks like a broken
+       * feature. Left queued instead, and started by dl_set_baidu_cookie the
+       * moment a login lands - which is also what makes a baidu task restored
+       * from downloads.txt wait for the session that the boot sequence loads a
+       * few lines later. */
+      if(task_src(t) == DL_SRC_BAIDU && !g_hdr_bd[0]) {
+        continue;
+      }
+      /* Each source has its own budget, checked per candidate rather than by the
+       * loop condition: a drive file must be skipped while the drive slots are
+       * full even when the link budget has room, and vice versa. That is what the
+       * counters are for, and why they are per source and recounted above. */
+      if(g_running[slot] >= g_limit[slot]) {
+        continue;
+      }
+      t->cancel = 0;
+      t->attempts = 0;
+      t->err[0] = 0;
+      t->state = DL_RUNNING;
+      /* One attempt's frame is around 30 KB - a 7 KB http_result (it carries the
+       * cookie jar), a 7 KB copy of the header block, and the HTTP client's
+       * scratch - and the platform's default thread stack is not something to
+       * gamble a download on. Naming it is what keeps "works until a link needs
+       * a big header block" from being a mystery on the console. */
+      attr_ok = (pthread_attr_init(&attr) == 0);
+      if(attr_ok && pthread_attr_setstacksize(&attr, 512u * 1024u) == 0) {
+        use = &attr;
+      }
+      started = pthread_create(&th, use, dl_worker, t);
+      if(attr_ok) {
+        pthread_attr_destroy(&attr);
+      }
+      if(started != 0) {
+        t->state = DL_FAILED;
+        snprintf(t->err, sizeof(t->err), "无法创建下载线程");
+        continue;
+      }
+      pthread_detach(th);
+      g_running[slot]++;
+      started_any = 1;
+    }
+    /* 0.30.1：任务数组顺序不定，前面被闸门挡住的任务可能在后面的前序卷
+     * 启动之后才满足条件；一趟只扫一次会让空出的并发槽等到下一次事件，
+     * 所以只要本趟启动过任务就再扫一趟，直到没有任务可启动。 */
+    if(!started_any) {
+      break;
+    }
+  }
+}
+
+/* 0.30.1：批量入队。成组的文件（例如一次勾选展开的一整个分卷目录）逐个
+ * dl_add 时，中间不让 pump_locked 决策；否则先入队的卷会在同组其它卷还
+ * 不存在时被顺序闸门当成首卷放行，下载顺序就乱了。全部入队后由
+ * dl_batch_end 统一调度一次。可嵌套；期间的其它调度请求一并推迟到最外层
+ * end。 */
+void
+dl_batch_begin(void) {
+  pthread_mutex_lock(&g_lock);
+  g_pump_hold++;
+  pthread_mutex_unlock(&g_lock);
+}
+
+void
+dl_batch_end(void) {
+  pthread_mutex_lock(&g_lock);
+  if(g_pump_hold > 0) {
+    g_pump_hold--;
+  }
+  if(g_pump_hold == 0) {
+    pump_locked();
+    save_locked();
+  }
+  pthread_mutex_unlock(&g_lock);
 }
 
 /* ------------------------------------------------------------ public API */

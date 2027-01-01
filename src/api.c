@@ -1796,6 +1796,8 @@ api_quark_add(struct MHD_Connection *conn, const char *body, size_t size) {
   {
     int i;
 
+    /* 0.30.1：整批加完再调度，否则分卷组会按目录列举顺序边加边起跑。 */
+    dl_batch_begin();
     for(i = 0; i < cc.count; i++) {
       if(dl_add(NULL, arr[i].fid,
                 arr[i].name[0] ? arr[i].name : NULL,
@@ -1808,6 +1810,7 @@ api_quark_add(struct MHD_Connection *conn, const char *body, size_t size) {
       }
       queued++;
     }
+    dl_batch_end();
   }
   free(arr);
   boot_trace("add: 完成 入队 %d 失败 %d 耗时 %ld 秒%s%.160s", queued, failed,
@@ -2402,6 +2405,8 @@ api_baidu_add(struct MHD_Connection *conn, const char *body, size_t size) {
   {
     int i;
 
+    /* 0.30.1：整批加完再调度，理由同夸克入队。 */
+    dl_batch_begin();
     for(i = 0; i < cc.count; i++) {
       if(dl_add_src(NULL, arr[i].path,
                     arr[i].name[0] ? arr[i].name : NULL,
@@ -2415,6 +2420,7 @@ api_baidu_add(struct MHD_Connection *conn, const char *body, size_t size) {
       }
       queued++;
     }
+    dl_batch_end();
   }
   free(arr);
   boot_trace("baidu add: 完成 入队 %d 失败 %d 耗时 %ld 秒%s%.160s", queued,

@@ -284,6 +284,17 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 分卷并发起跑顺序修复（0.30.1）
+
+- `dl_batch_begin()/dl_batch_end()`：`g_pump_hold` 计数（持 `g_lock` 修改），非 0 时
+  `pump_locked()` 直接返回；`dl_batch_end()` 归零后调用一次 `pump_locked()` 并 `save_locked()`。
+  夸克目录添加（`api_quark_add`）与百度目录添加（`api_baidu_add`）的 `dl_add` / `dl_add_src`
+  循环包在 begin/end 之间，使顺序闸门在第一次调度前就能看到整组分卷。
+- `pump_locked()` 外层加 `for(;;)`：内层扫完所有任务后只要本趟启动过任务（`started_any`）就
+  再扫一趟，直到没有任务可启动；`g_running` 随启动即时累加，不会超并发。解决任务数组顺序
+  导致的“靠前被闸门挡住、靠前序卷后启动”时空闲并发槽要等下一事件的问题。
+- 顺序闸门逻辑不变；不变量：并发上限、起跑顺序、暂停/等待仍挡后卷均同 0.30.0。
+
 ## 分卷组内并发下载（0.30.0）
 
 - `arc_split_stream_gate_locked()` 仍负责启动顺序：按 `order[]`（RAR 1..N；7z/zip.001 末卷再

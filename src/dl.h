@@ -126,6 +126,12 @@ int dl_add(const char *url, const char *fid, const char *name, const char *dir,
 int dl_add_src(const char *url, const char *fid, const char *name,
                const char *dir, int src, char *err, size_t cap);
 
+/* 0.30.1：批量入队。begin 之后入队的任务暂不启动，end 时统一按顺序闸门
+ * 调度一次；用于一次添加整组文件（分卷压缩包）时避免先入队的卷抢跑。
+ * 必须配对调用。 */
+void dl_batch_begin(void);
+void dl_batch_end(void);
+
 /* The session a quark download has to present, and the last word on it.
  *
  * A CDN-hosted quark link answers HTTP 412 to any request that does not look
