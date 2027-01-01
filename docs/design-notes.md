@@ -284,6 +284,18 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 分卷组内并发下载（0.30.0）
+
+- `arc_split_stream_gate_locked()` 仍负责启动顺序：按 `order[]`（RAR 1..N；7z/zip.001 末卷再
+  1..N-1；WinZip .zip 再 .z01…）扫描，本卷 `t` 之前：
+  - 终态成员（DONE/INSTALLED/FAILED/CANCELED/MISSING）跳过、不占名额；
+  - 非终态但不是 `DL_RUNNING`（QUEUED/PAUSED 等）→ 返回 1 挡住（保留 0.25.1 等密码/暂停不抢跑）；
+  - `DL_RUNNING` 前序卷计入 `ahead`；`ahead >= limit` 返回 1。`limit` 取
+    `g_limit[task_src(t)-1]`（来源并发数，最小 1）；到达本卷时 `ahead < limit` 才放行。
+- `pump_locked()` 无需改动：任务完成/恢复时照旧调用，下一卷自然满足条件补位。
+- 不变量：同组同时运行卷数 ≤ 来源并发上限，起跑顺序与旧版一致；前序卷暂停仍挡住后卷。
+  helper 只等每卷完成后的成品文件，先就绪的后续卷不影响解压顺序，也没有并发解压。
+
 ## 分片错误提示清理（0.29.1）
 
 - `seg_worker()` 在某片成功完成（置位 `pool->bits`、`pool->part` 清零、`pool->complete++`）的

@@ -6257,8 +6257,14 @@ split_stream_cancel_task_locked(const dl_task *t) {
   }
 }
 
-/* 需持有 g_lock：pump_locked 的分卷顺序下载闸门。返回 1 表示跳过该任务，
- * 等顺序在它前面的卷先下（前序卷已暂停/失败时放行，避免死锁）。 */
+/* 需持有 g_lock：pump_locked 的分卷顺序下载闸门。返回 1 表示跳过该任务。
+ * 0.25.1：前序卷只要还没下完（排队 / 下载中 / 暂停等待密码或用户暂停）就
+ * 挡住后面的卷。0.30.0 起同组不再强制同时只下一卷：允许按「该来源并发数」
+ * 同时下载多卷，但起跑顺序仍强制——顺序在前的卷必须已经在下载中（RUNNING），
+ * 且这些在飞的前序卷数量未到并发上限，才放行本卷；前序卷排队中或暂停中
+ * （等密码 / 空间 / 用户暂停）照旧挡住，后卷不能抢跑。已完成 / 失败 / 取消 /
+ * 缺失的卷不挡也不占名额。流式解压仍由 helper 按需等卷，先下完的后续卷只是
+ * 提前就绪，不改变解压顺序。 */
 static int
 arc_split_stream_gate_locked(const dl_task *t) {
   arc_split_info me;
@@ -6268,6 +6274,9 @@ arc_split_stream_gate_locked(const dl_task *t) {
   int start;
   int norder = 0;
   int order[DL_MAX];
+  int ahead = 0;
+  int slot;
+  int limit;
 
   if(!t || !t->id || !t->name[0] || !auto_install_on()) {
     return 0;
@@ -6314,22 +6323,37 @@ arc_split_stream_gate_locked(const dl_task *t) {
       order[norder++] = i;
     }
   }
+  slot = task_src(t) - 1;
+  limit = (slot >= 0 && slot < DL_SRC_SLOTS) ? g_limit[slot] : 1;
+  if(limit < 1) {
+    limit = 1;
+  }
   for(i = 0; i < norder; i++) {
     dl_task *e = split_member_locked(t->dir, &me, order[i]);
 
     if(!e) {
       continue;
     }
-    /* 0.25.1：前序卷只要还没下完（排队 / 下载中 / 暂停等待密码或用户暂停）
-     * 就挡住后面的卷。0.25.0 只挡 QUEUED/RUNNING，首卷停在“等待输入密码”
-     * 时后一卷会抢跑先下完，顺序乱了、流式解压也起不来。已完成 / 失败 /
-     * 取消的卷不挡，避免死锁。 */
+    if(e == t) {
+      /* 本卷之前的前序卷都已在下载且未满并发上限（上面的循环保证）。 */
+      return ahead >= limit ? 1 : 0;
+    }
+    /* 0.25.1：已完成 / 失败 / 取消 / 缺失的卷不挡，避免死锁；不占在飞名额。 */
     if(e->state == DL_DONE || e->state == DL_INSTALLED ||
        e->state == DL_FAILED || e->state == DL_CANCELED ||
        e->state == DL_MISSING) {
       continue;
     }
-    return e != t;
+    /* 0.25.1：前序卷还在排队或暂停（等密码、空间、用户暂停）就挡住本卷。
+     * 0.30.0：只有已在下载（RUNNING）的前序卷才允许与后卷并行，且计入在飞
+     * 数，到并发上限即挡住。 */
+    if(e->state != DL_RUNNING) {
+      return 1;
+    }
+    ahead++;
+    if(ahead >= limit) {
+      return 1;
+    }
   }
   return 0;
 }
