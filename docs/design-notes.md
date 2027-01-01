@@ -285,6 +285,19 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 账号卡片状态与扫码按钮调整（0.31.4）
+
+- 账号卡片结构：`<span class="k">状态 <span class="acct-state bad" id="qState">未登录</span></span>`
+  + `<span class="v" id="qStateV"></span>`（百度对应 `bState` / `bStateV`）。状态词用全局
+  `.ok`（绿 `#4ade80`）/ `.bad`（红 `#f87171`）着色，`.acct-state` 只控制字号与左间距。
+- `acctState(stateId, detailId, logged, detail)` 统一写状态词、颜色类与右侧详情；
+  `qAcctDetail(d)` / `bAcctDetail(d)` 生成昵称与容量文本；覆盖扫码成功、Cookie 登录成功、
+  状态回填、列目录/入队返回 `need_login`、退出登录等路径。
+- `qrBtnLabel(id, logged)` 在登录后把扫码按钮文案设为「重新扫码」，未登录/退出后设回「扫码登录」。
+- 删除所有「已登录，下面是网盘根目录。想换账号就点「退出登录」再扫。」赋值，登录成功处清空
+  `qrHint` / `bQrHint`；CSS `#qrHint:empty, #bQrHint:empty { display: none; }` 让空提示不占位。
+- 夸克页目录卡片标题 `<h2>网盘</h2>` → `<h2>夸克网盘</h2>`。
+
 ## 状态页卡片顺序调整（0.31.3）
 
 - `assets/index.html` 的 `#pane-status` 内六个 `.card` 块按新顺序重排：

@@ -987,8 +987,10 @@ const bQrPoll = requests.find((r) => r.url.indexOf('/api/baidu/qr') === 0);
 check('轮询带上了 sign', !!bQrPoll && /act=poll&sign=SIGN123/.test(bQrPoll.url),
       bQrPoll && bQrPoll.url);
 drain();
-check('没人扫时不改状态', nodeFor('bStateV').textContent === '未登录',
-      nodeFor('bStateV').textContent);
+check('没人扫时不改状态', nodeFor('bState').textContent === '未登录' &&
+      /acct-state bad/.test(nodeFor('bState').className) &&
+      nodeFor('bStateV').textContent === '',
+      nodeFor('bState').textContent + ' / ' + nodeFor('bStateV').textContent);
 
 bQrAnswer = { ok: true, state: 'scanned' };
 requests.length = 0;
@@ -1945,6 +1947,68 @@ console.log('\n网络自检明细默认折叠（0.31.2）');
         /details\.probe-item\s*>\s*summary\.bad\s*\{\s*color:\s*#f87171/.test(html));
   route = prevProbeRoute;
   nodeFor('probeUrl').value = '';
+}
+
+console.log('\n账号卡片状态与扫码按钮（0.31.4）');
+/* 0.31.4：已登录/未登录紧挨「状态」标签并用颜色区分（ok 绿 / bad 红），右侧只放昵称/容量；
+ * 登录后不再显示「已登录，下面是网盘根目录…」引导语；扫码按钮登录后变「重新扫码」；
+ * 夸克页「网盘」卡片改名「夸克网盘」。 */
+{
+  check('账号卡片状态词紧挨状态标签并带颜色类',
+        /<span class="k">状态 <span class="acct-state bad" id="qState">未登录<\/span><\/span><span class="v" id="qStateV"><\/span>/.test(html) &&
+        /<span class="k">状态 <span class="acct-state bad" id="bState">未登录<\/span><\/span><span class="v" id="bStateV"><\/span>/.test(html) &&
+        /\.acct-state\s*\{[^}]*margin-left:\s*4px/.test(html) &&
+        /\.ok\s*\{\s*color:\s*#4ade80/.test(html) &&
+        /\.bad\s*\{\s*color:\s*#f87171/.test(html));
+  check('登录后的引导语不再存在，空提示自动隐藏',
+        html.indexOf('已登录，下面') < 0 && html.indexOf('想换账号就点') < 0 &&
+        /#qrHint:empty,\s*#bQrHint:empty\s*\{\s*display:\s*none/.test(html));
+  check('夸克网盘卡片标题改为「夸克网盘」',
+        html.indexOf('<h2>夸克网盘</h2>') >= 0 && html.indexOf('<h2>网盘</h2>') < 0);
+  check('登录后扫码按钮改为「重新扫码」',
+        /function qrBtnLabel\(id, logged\)/.test(html) &&
+        /text\(id, logged \? '重新扫码' : '扫码登录'\)/.test(html) &&
+        /qrBtnLabel\('qQr', true\)/.test(html) && /qrBtnLabel\('bQr', true\)/.test(html) &&
+        /qrBtnLabel\('qQr', false\)/.test(html) && /qrBtnLabel\('bQr', false\)/.test(html));
+
+  const prevAcctRoute = route;
+  route = (method, url) => {
+    if (url === '/api/quark/login') {
+      return { status: 200, text: JSON.stringify({
+        ok: true, count: 2, keys: '__pus, __puus', nickname: '夸克测试',
+        total_bytes: 1024, used_bytes: 256,
+      }) };
+    }
+    if (url === '/api/quark/logout') return { status: 200, text: '{}' };
+    if (url.indexOf('/api/quark/list') === 0) {
+      return { status: 200, text: JSON.stringify({ ok: true, entries: [] }) };
+    }
+    return prevAcctRoute(method, url);
+  };
+  requests.length = 0;
+  nodeFor('qCookie').value = '__pus=x; __puus=y';
+  nodeFor('qLogin').onclick();
+  drain();
+  check('夸克登录成功后状态变为已登录（绿色）、按钮变重新扫码、引导语清空',
+        nodeFor('qState').textContent === '已登录' &&
+        nodeFor('qState').className === 'acct-state ok' &&
+        /夸克测试/.test(nodeFor('qStateV').textContent) &&
+        /共 1\.0 KB/.test(nodeFor('qStateV').textContent) &&
+        nodeFor('qQr').textContent === '重新扫码' &&
+        nodeFor('qrHint').textContent === '',
+        nodeFor('qState').className + ' / ' + nodeFor('qStateV').textContent +
+        ' / ' + nodeFor('qQr').textContent + ' / ' + nodeFor('qrHint').textContent);
+  requests.length = 0;
+  nodeFor('qLogout').onclick();
+  drain();
+  check('夸克退出登录后回到未登录（红色）、按钮回扫码登录',
+        nodeFor('qState').textContent === '未登录' &&
+        nodeFor('qState').className === 'acct-state bad' &&
+        nodeFor('qStateV').textContent === '' &&
+        nodeFor('qQr').textContent === '扫码登录' &&
+        /扫码登录/.test(nodeFor('qrHint').textContent),
+        nodeFor('qState').className + ' / ' + nodeFor('qQr').textContent);
+  route = prevAcctRoute;
 }
 
 console.log('');

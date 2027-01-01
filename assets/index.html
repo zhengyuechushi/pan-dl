@@ -84,6 +84,11 @@
     .row.opt-row input[type=checkbox] { width: 36px; height: 36px; min-width: 36px; }
   }
   .k { color: #8b97a5; }
+  /* 0.31.4：账号卡片的已登录/未登录状态词紧挨「状态」标签，用颜色区分；
+   * 颜色复用全局 .ok（绿）/ .bad（红），这里只管字号与间距。 */
+  .acct-state { margin-left: 4px; font-size: 12px; font-weight: 600; }
+  /* 登录后不再显示的引导语：空内容时连外边距一起收掉。 */
+  #qrHint:empty, #bQrHint:empty { display: none; }
   .v { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; text-align: right; word-break: break-all; }
   .ok { color: #4ade80; }
   .bad { color: #f87171; }
@@ -348,7 +353,8 @@
     <section class="pane" id="pane-drive">
       <div class="card">
         <h2>夸克账号</h2>
-        <div class="row"><span class="k">状态</span><span class="v" id="qStateV">未登录</span></div>
+        <!-- 0.31.4：状态词紧挨「状态」标签并着色（已登录绿 / 未登录红），右侧只放昵称与容量详情。 -->
+        <div class="row"><span class="k">状态 <span class="acct-state bad" id="qState">未登录</span></span><span class="v" id="qStateV"></span></div>
         <div class="qr-box">
           <canvas id="qrCanvas" width="0" height="0"></canvas>
           <p class="note" id="qrHint" style="margin:8px 0 0">点下面的「扫码登录」，然后用手机上的夸克 App 扫这个码。</p>
@@ -388,7 +394,7 @@
       </div>
 
       <div class="card">
-        <h2>网盘</h2>
+        <h2>夸克网盘</h2>
         <div class="crumb" id="qCrumb"></div>
         <div id="qList"><p class="note" style="margin:0">登录后这里会列出网盘根目录。</p></div>
         <div class="toolbar">
@@ -443,7 +449,7 @@
     <section class="pane" id="pane-baidu">
       <div class="card">
         <h2>百度账号</h2>
-        <div class="row"><span class="k">状态</span><span class="v" id="bStateV">未登录</span></div>
+        <div class="row"><span class="k">状态 <span class="acct-state bad" id="bState">未登录</span></span><span class="v" id="bStateV"></span></div>
         <!-- 百度给的是二维码**图片地址**，不是夸克那种内容串，所以这里是一张
              <img>，不在浏览器里画。PS5 直接去 passport.baidu.com 取图。 -->
         <div class="qr-box">
@@ -627,7 +633,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.31.3';
+  var PAGE_V = '0.31.4';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1806,6 +1812,29 @@
     box.style.display = s ? 'block' : 'none';
   }
 
+  /* 0.31.4：账号卡片状态词（已登录/未登录）放在「状态」标签旁，按 logged 切换颜色类
+   * （ok 绿 / bad 红）；右侧详情只放昵称、容量或失败说明。 */
+  function acctState(stateId, detailId, logged, detail) {
+    var st = el(stateId);
+    st.textContent = logged ? '已登录' : '未登录';
+    st.className = 'acct-state ' + (logged ? 'ok' : 'bad');
+    text(detailId, detail || '');
+  }
+
+  /* 扫码按钮登录前是「扫码登录」，登录后改为「重新扫码」。 */
+  function qrBtnLabel(id, logged) {
+    text(id, logged ? '重新扫码' : '扫码登录');
+  }
+
+  function qAcctDetail(d) {
+    var s = d.nickname || '';
+    if (d.total_bytes) {
+      s += (s ? ' · ' : '') + '共 ' + fmtSize(d.total_bytes) +
+        '，已用 ' + fmtSize(d.used_bytes);
+    }
+    return s;
+  }
+
   /* ----- 扫码登录 ----- */
 
   /* The QR image is the official one: getTokenForQrcodeLogin hands out a token,
@@ -1887,12 +1916,11 @@
         }
         qrClear();
         qShowRaw('');
-        text('qrHint', '已登录，下面就是网盘根目录。');
+        text('qrHint', '');
         text('qMsg', '扫码成功');
         qaMsg('');
-        text('qStateV', (d.nickname || '已登录') +
-          (d.total_bytes ? ' · 共 ' + fmtSize(d.total_bytes) +
-            '，已用 ' + fmtSize(d.used_bytes) : ''));
+        acctState('qState', 'qStateV', true, qAcctDetail(d));
+        qrBtnLabel('qQr', true);
         qPath = [{ fid: '0', name: '根目录' }];
         qSel = {};
         qSetSel();
@@ -2031,7 +2059,10 @@
       qaMsg('');
       if (err) { qaMsg('列目录失败：' + err.message, 'bad'); return; }
       if (!d.ok) {
-        if (d.need_login) { text('qStateV', '未登录'); }
+        if (d.need_login) {
+          acctState('qState', 'qStateV', false, '');
+          qrBtnLabel('qQr', false);
+        }
         qaMsg(d.error || '列目录失败', 'bad');
         qShowRaw(d.raw || '');
         return;
@@ -2067,10 +2098,9 @@
       qrClear();
       text('qCookieMsg', '登录成功 · 解析到 ' + d.count + ' 个 cookie 字段');
       qaMsg('');
-      text('qrHint', '已登录，下面就是网盘根目录。');
-      text('qStateV', (d.nickname || '已登录') +
-        (d.total_bytes ? ' · 共 ' + fmtSize(d.total_bytes) +
-          '，已用 ' + fmtSize(d.used_bytes) : ''));
+      text('qrHint', '');
+      acctState('qState', 'qStateV', true, qAcctDetail(d));
+      qrBtnLabel('qQr', true);
       qPath = [{ fid: '0', name: '根目录' }];
       qSel = {};
       qSetSel();
@@ -2081,7 +2111,8 @@
   el('qLogout').onclick = function () {
     qrClear();
     json('POST', '/api/quark/logout', '', function () {
-      text('qStateV', '未登录');
+      acctState('qState', 'qStateV', false, '');
+      qrBtnLabel('qQr', false);
       text('qMsg', '已退出登录');
       qaMsg('');
       text('qrHint', '点上面的「扫码登录」，然后用手机上的夸克 App 扫这个码。');
@@ -2143,7 +2174,8 @@
           return;
         }
         if (d.need_login) {
-          text('qStateV', '未登录');
+          acctState('qState', 'qStateV', false, '');
+          qrBtnLabel('qQr', false);
           qaMsg('登录已失效，重新点上面的「扫码登录」', 'bad');
           pollDiag();
           pollQueue();
@@ -2175,12 +2207,16 @@
    * re-list the directory every two seconds and undo whatever the user is
    * looking at. */
   json('GET', '/api/quark/status', null, function (err, d) {
-    if (err || !d || !d.logged_in) return;
-    /* 已经登录时不该再劝人扫码：把提示换成事实，二维码区保持隐藏。 */
-    text('qrHint', '已登录，下面是网盘根目录。想换账号就点「退出登录」再扫。');
-    text('qStateV', (d.nickname || '已登录') +
-      (d.total_bytes ? ' · 共 ' + fmtSize(d.total_bytes) +
-        '，已用 ' + fmtSize(d.used_bytes) : ''));
+    if (err || !d) return;
+    if (!d.logged_in) {
+      acctState('qState', 'qStateV', false, '');
+      qrBtnLabel('qQr', false);
+      return;
+    }
+    /* 已经登录时不再显示引导语（二维码区保持隐藏），状态词与按钮文案就够说明当前状态。 */
+    text('qrHint', '');
+    acctState('qState', 'qStateV', true, qAcctDetail(d));
+    qrBtnLabel('qQr', true);
     qLoad();
   });
 
@@ -2360,7 +2396,7 @@
         }
         bQrClear();
         bShowRaw('');
-        text('bQrHint', '已登录，下面是网盘根目录。想换账号就点「退出登录」再扫。');
+        text('bQrHint', '');
         text('bQrMsg', '扫码成功');
         baMsg('');
         bStatus();
@@ -2402,17 +2438,27 @@
     }, 30000);
   };
 
+  function bAcctDetail(d) {
+    var s = d.nickname || '';
+    if (d.total_bytes) {
+      s += (s ? ' ' : '') + '（已用 ' + fmtSize(d.used_bytes) + ' / ' +
+        fmtSize(d.total_bytes) + '）';
+    }
+    return s;
+  }
+
   function bStatus() {
     json('GET', '/api/baidu/status', null, function (err, d) {
       if (err) { text('bStateV', '读不到状态：' + err.message); return; }
-      if (!d.logged_in) { text('bStateV', '未登录'); return; }
-      // 已登录时把引导文案换成事实，和夸克页一致：刷新页面后不该还劝人扫码。
-      text('bQrHint', '已登录，下面是网盘根目录。想换账号就点「退出登录」再扫。');
-      var s = d.nickname ? ('已登录：' + d.nickname) : '已登录';
-      if (d.total_bytes) {
-        s += '（已用 ' + fmtSize(d.used_bytes) + ' / ' + fmtSize(d.total_bytes) + '）';
+      if (!d.logged_in) {
+        acctState('bState', 'bStateV', false, '');
+        qrBtnLabel('bQr', false);
+        return;
       }
-      text('bStateV', s);
+      /* 已登录时不再显示引导语，状态词与按钮文案说明当前状态。 */
+      text('bQrHint', '');
+      acctState('bState', 'bStateV', true, bAcctDetail(d));
+      qrBtnLabel('bQr', true);
     });
   }
 
@@ -2495,7 +2541,10 @@
         baMsg('');
         if (err) { baMsg('列目录失败：' + err.message, 'bad'); return; }
         if (!d.ok) {
-          if (d.need_login) { text('bStateV', '未登录'); }
+          if (d.need_login) {
+            acctState('bState', 'bStateV', false, '');
+            qrBtnLabel('bQr', false);
+          }
           /* 原始响应也一并显示：百度这套接口没有文档，字段名是照着别人的实现
            * 推出来的，空列表和错字段名在屏幕上长得一样。 */
           baMsg(d.error || '列目录失败', 'bad');
@@ -2530,7 +2579,7 @@
         bShowRaw('');
         el('bCookie').value = '';
         bQrClear();
-        text('bQrHint', '已登录，下面是网盘根目录。想换账号就点「退出登录」再扫。');
+        text('bQrHint', '');
         text('bCookieMsg', '已登录（' + (d.count || 0) + ' 个 cookie：' +
           (d.keys || '') + '）');
         bStatus();
@@ -2549,7 +2598,8 @@
        * 点进去只得到一句"还没有登录"。 */
       text('bQrMsg', err ? ('退出失败：' + err.message) : '已退出');
       text('bQrHint', '点上面的「扫码登录」重新拿一张码。');
-      text('bStateV', '未登录');
+      acctState('bState', 'bStateV', false, '');
+      qrBtnLabel('bQr', false);
       bPath = [{ path: '/', name: '根目录' }];
       bSel = {};
       bSetSel();
