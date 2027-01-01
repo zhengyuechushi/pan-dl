@@ -2019,6 +2019,13 @@ seg_worker(void *arg) {
       pool->bits[r->idx >> 3] |= (unsigned char)(1u << (r->idx & 7));
       pool->part[r->idx] = 0;
       pool->complete++;
+      /* 0.29.1：分片重试成功、真正推进后清掉上一次失败留下的提示。此前
+       * 某片超时重试成功，t->err 里的“读取超时”会一直留在页面上，看起来像
+       * 卡死（issue #2）。只在本次分段还没有失败结果时清，真正的失败提示
+       * 留给任务报错。 */
+      if(pool->result == 0 && !pool->abort) {
+        r->t->err[0] = 0;
+      }
     }
     /* A range that stopped halfway keeps its offset here; it is folded into the
      * saved map at the stop, once the data behind it has been synced. The offset
