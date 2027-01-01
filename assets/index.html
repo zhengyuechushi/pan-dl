@@ -633,7 +633,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.31.4';
+  var PAGE_V = '0.31.5';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1826,11 +1826,12 @@
     text(id, logged ? '重新扫码' : '扫码登录');
   }
 
+  /* 0.31.5：与百度账号卡片同一格式：昵称（已用 X / Y）。 */
   function qAcctDetail(d) {
     var s = d.nickname || '';
     if (d.total_bytes) {
-      s += (s ? ' · ' : '') + '共 ' + fmtSize(d.total_bytes) +
-        '，已用 ' + fmtSize(d.used_bytes);
+      s += (s ? ' ' : '') + '（已用 ' + fmtSize(d.used_bytes) + ' / ' +
+        fmtSize(d.total_bytes) + '）';
     }
     return s;
   }

@@ -1993,7 +1993,7 @@ console.log('\n账号卡片状态与扫码按钮（0.31.4）');
         nodeFor('qState').textContent === '已登录' &&
         nodeFor('qState').className === 'acct-state ok' &&
         /夸克测试/.test(nodeFor('qStateV').textContent) &&
-        /共 1\.0 KB/.test(nodeFor('qStateV').textContent) &&
+        /夸克测试 （已用 256 B \/ 1\.0 KB）/.test(nodeFor('qStateV').textContent) &&
         nodeFor('qQr').textContent === '重新扫码' &&
         nodeFor('qrHint').textContent === '',
         nodeFor('qState').className + ' / ' + nodeFor('qStateV').textContent +

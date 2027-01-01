@@ -285,6 +285,15 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 夸克账号详情格式与百度统一（0.31.5）
+
+- `qAcctDetail(d)` 与 `bAcctDetail(d)` 现在完全同构：`昵称` + （有昵称则加一个空格）+
+  `（已用 ` + `fmtSize(used_bytes)` + ` / ` + `fmtSize(total_bytes)` + `）`；
+  去掉了原来的「 · 共 X，已用 Y」写法。
+- `test-page.mjs` 的夸克 Cookie 登录断言由 `/共 1\.0 KB/` 改为
+  `/夸克测试 （已用 256 B \/ 1\.0 KB）/`；CI 新增 0.31.5 步骤比对两个格式化函数的模板，
+  并断言旧写法（`共 `、`，已用`）已从 `qAcctDetail` 中消失。
+
 ## 账号卡片状态与扫码按钮调整（0.31.4）
 
 - 账号卡片结构：`<span class="k">状态 <span class="acct-state bad" id="qState">未登录</span></span>`
