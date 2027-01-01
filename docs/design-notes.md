@@ -285,6 +285,22 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 解压提示跟随当前分卷 + 完成说明移到队底（0.30.4）
+
+- **当前分卷**：`split_stream_frontier_locked(dir, me)`（需持 `g_lock`）按逻辑卷序找“已连续下载
+  完成到的最新一卷”（`arc_split_ready` 或 `state` 为 `DL_DONE`/`DL_INSTALLED`）。每有一卷下完，
+  `split_stream_maybe_start_locked()` 在已有同组 RUNNING 任务分支里把 `job->anchor_id` 从旧卷搬到
+  新卷（清旧卷 `arc_extracting/ex_*`，若已有进度则写到新卷）；`adopted=1` 后不搬（显示归收尾任务）。
+- **`dl_json()` 取值**：对每个任务先扫 `g_split_stream`，若存在 `used && state==RUNNING && !adopted &&
+  anchor_id==t->id` 的流式任务，直接输出该任务的 `ex_done/ex_total` 且 `extracting=true`——刚下完
+  的卷 worker 收尾的 `clear_archive_secret()` 会清掉任务字段，直接取 job 状态才不会闪掉/回退首卷。
+- **完成说明**：页面三页队列底部新增 `.note.res-state`（与 `.ext-state`/`.inst-state` 同位置），
+  `renderDoneNotes()` 列出本页 `state` 为 `done`/`installed` 且 `err` 非空的任务说明（按文本去重，
+  同组多卷的清理说明只显示一次）；`taskNode()` 只在非 `done`/`installed` 时把 `err` 拼在大小行后
+  （失败/取消/暂停原因仍留在任务行）。
+- 不变量：helper 协议、流式解压顺序、`split_stream_adopt()` 接管逻辑、任务状态与持久化均不变；
+  `anchor_id` 仍由初始首卷赋值（`job->anchor_id = anchor->id;`），之后仅表示“当前显示镜像卷”。
+
 ## 分卷解压后保留队列任务（0.30.3）
 
 - 取消原 `arc_split_drop_siblings()`（解压成功时 `memset` 清空同组已完成任务槽并防“已完成但文件

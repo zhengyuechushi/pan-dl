@@ -6109,8 +6109,9 @@ arc_extract_cancel(void *ctx) {
 typedef struct {
   int used;
   int state;
-  int anchor_id; /* 0.25.2：首卷任务 id，后台流式解压进度镜像到它的解压字段 */
-  int adopted;   /* 0.25.2：收尾任务已接管进度显示，不再写回首卷 */
+  int anchor_id; /* 0.25.2：首卷任务 id；0.30.4 起存“当前显示解压进度”的分卷任务
+                  * id，随下载前沿从首卷切到最新就绪的卷 */
+  int adopted;   /* 0.25.2：收尾任务已接管进度显示，不再写回镜像任务 */
   char dir[300];
   char key[512];
   unsigned long long job_id;
@@ -6222,10 +6223,12 @@ split_stream_find_locked(const char *dir, const char *key) {
   return NULL;
 }
 
-/* 需持有 g_lock：把后台流式解压的进度写到首卷任务（anchor）的解压字段。
- * 0.25.2：之前进度只留在 split_stream_job 里，要等全部卷下载完、收尾任务接管
- * （split_stream_adopt）才复制给任务，页面在边下边解期间没有任何“解压中”显示；
- * 现在首卷一就绪开跑就镜像过去，接管时再从这个任务挪到收尾任务。 */
+/* 需持有 g_lock：把后台流式解压的进度写到当前镜像任务（j->anchor_id）的解压
+ * 字段。0.25.2：之前进度只留在 split_stream_job 里，要等全部卷下载完、收尾
+ * 任务接管（split_stream_adopt）才复制给任务，页面在边下边解期间没有任何
+ * “解压中”显示；现在首卷一就绪开跑就镜像过去，接管时再挪到收尾任务。
+ * 0.30.4：镜像目标随下载前沿切换（见 split_stream_frontier_locked），
+ * 页面提示跟着当前正在解压的那一卷走，不再一直停在首卷。 */
 static void
 split_stream_show_progress_locked(const split_stream_job *j, int on,
                                   long long done, long long total) {
@@ -6251,6 +6254,31 @@ split_stream_show_progress_locked(const split_stream_job *j, int on,
     }
     return;
   }
+}
+
+/* 0.30.4：需持有 g_lock。按逻辑卷序找“已连续下载完成到的最新一卷”：
+ * 流式解压按卷序读取，最多只能读到这里，页面解压提示跟着它切换。
+ * （格式顺序：RAR 1..N；.7z.001/.zip.001 先末卷再 1..N，但缺口仍按 1 起算；
+ *  WinZip 分卷入口 .zip 编号 0 由闸门先下，卷序 1..N 为 .z01…。） */
+static dl_task *
+split_stream_frontier_locked(const char *dir, const arc_split_info *me) {
+  int start = (me->kind == ARC_SPLIT_OLD) ? 0 : 1;
+  dl_task *last = NULL;
+  int i;
+
+  for(i = start; i < 4096; i++) {
+    dl_task *e = split_member_locked(dir, me, i);
+
+    if(!e) {
+      break;
+    }
+    if(!(e->arc_split_ready || e->state == DL_DONE ||
+         e->state == DL_INSTALLED)) {
+      break;
+    }
+    last = e;
+  }
+  return last;
 }
 
 /* 需持有 g_lock：成员卷被取消/失败时让 helper 中止流式解压。0.28.0 起下载暂停
@@ -6521,6 +6549,19 @@ split_stream_maybe_start_locked(dl_task *t) {
       continue;
     }
     if(!strcmp(j->dir, t->dir) && !strcmp(j->key, me.key)) {
+      /* 0.30.4：刚有一卷下完，把进度镜像切到最新的连续就绪分卷；已接管
+       * （adopted）后显示归收尾任务，不再搬。 */
+      if(!j->adopted) {
+        dl_task *front = split_stream_frontier_locked(t->dir, &me);
+
+        if(front && front->id != j->anchor_id) {
+          split_stream_show_progress_locked(j, 0, 0, 0);
+          j->anchor_id = front->id;
+          if(j->ex_done > 0 || j->ex_total > 0) {
+            split_stream_show_progress_locked(j, 1, j->ex_done, j->ex_total);
+          }
+        }
+      }
       return;
     }
   }
@@ -8910,6 +8951,25 @@ dl_json(char *out, size_t cap) {
     {
       long long speed = 0;
       long long now = now_ms();
+      /* 0.30.4：分卷流式解压的进度以 split_stream_job 为准，输出给当前镜像
+       * 分卷（anchor_id）。刚下完的卷其 worker 收尾会清掉任务上的解压字段，
+       * 这里直接取 job 状态，页面提示不会因为切换分卷而闪掉或停在首卷。 */
+      int ext_on = t->arc_extracting;
+      long long ex_d = t->arc_ex_done;
+      long long ex_t = t->arc_ex_total;
+      int si;
+
+      for(si = 0; si < SPLIT_STREAM_MAX; si++) {
+        split_stream_job *sj = &g_split_stream[si];
+
+        if(sj->used && sj->state == SPLIT_STREAM_RUNNING && !sj->adopted &&
+           sj->anchor_id == t->id) {
+          ext_on = 1;
+          ex_d = sj->ex_done;
+          ex_t = sj->ex_total;
+          break;
+        }
+      }
 
       if(t->state == DL_RUNNING) {
         if(t->sample_ms && now > t->sample_ms) {
@@ -8934,8 +8994,8 @@ dl_json(char *out, size_t cap) {
              t->attempts,
              t->done, t->total,
              speed, exists < 0 ? "null" : (exists ? "true" : "false"),
-             t->arc_extracting ? "true" : "false",
-             t->arc_ex_done, t->arc_ex_total,
+             ext_on ? "true" : "false",
+             ex_d, ex_t,
              t->dl_finished ? "true" : "false") < 0 ||
          jstr(out, cap, &used, t->name) < 0 ||
          app(out, cap, &used, ",\"dir\":") < 0 ||

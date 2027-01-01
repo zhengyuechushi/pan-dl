@@ -122,6 +122,12 @@ const extStateNodes = ['drive', 'baidu', 'link'].map((key) => {
   n.setAttribute('data-src', key);
   return n;
 });
+const resStateNodes = ['drive', 'baidu', 'link'].map((key) => {
+  const n = makeNode('p');
+  n.style.display = 'none';
+  n.setAttribute('data-src', key);
+  return n;
+});
 
 const document = {
   title: '',
@@ -138,6 +144,7 @@ const document = {
   querySelectorAll: (sel) => {
     if (sel === '.inst-state') return instStateNodes.slice();
     if (sel === '.ext-state') return extStateNodes.slice();
+    if (sel === '.res-state') return resStateNodes.slice();
     if (sel === '.nav-item') {
       const out = [];
       for (const name of ['status', 'drive', 'dl', 'log']) {
@@ -1677,6 +1684,52 @@ check('非解压任务不显示解压提示',
       /已完成/.test(exText) && !/解压中/.test(exText) &&
       extNode('drive').style.display === 'none' && extNode('drive').textContent === '',
       exText);
+
+console.log('\n完成说明位置（0.30.4）');
+/* 0.30.4：已完成/已安装任务的收尾说明（跳过自动安装原因、分卷清理说明）不再
+ * 接在任务行大小后面，改到队列底部（与解压/安装进度同一位置）显示；同一句
+ * 在多卷上重复时只显示一次；失败任务的错误原因仍留在任务行上。 */
+function resNode(key) {
+  return resStateNodes.find((n) => n.getAttribute('data-src') === key);
+}
+exListAnswer = Object.assign({}, exListAnswer, {
+  tasks: [
+    { id: 81, state: 'done', src: 'drive', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '密码分卷rar/PPSA30553.part08.rar', dir: '/d', exists: false,
+      extracting: false, ex_done: 0, ex_total: 0, dl_done: false,
+      err: '游戏已安装（PPSA30553），已跳过自动安装，解压出的安装包保留' },
+    { id: 82, state: 'done', src: 'drive', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '密码分卷rar/PPSA30553.part05.rar', dir: '/d', exists: false,
+      extracting: false, ex_done: 0, ex_total: 0, dl_done: false,
+      err: '分卷压缩包已全部解压并清理，解压出的文件保留' },
+    { id: 83, state: 'done', src: 'drive', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '密码分卷rar/PPSA30553.part04.rar', dir: '/d', exists: false,
+      extracting: false, ex_done: 0, ex_total: 0, dl_done: false,
+      err: '分卷压缩包已全部解压并清理，解压出的文件保留' },
+    { id: 84, state: 'failed', src: 'drive', done: 10, total: 100, attempts: 2,
+      speed: 0, name: '坏的.rar', dir: '/d', exists: null,
+      extracting: false, ex_done: 0, ex_total: 0, dl_done: false,
+      err: '失败（4 次尝试）' },
+  ],
+});
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+let resText = allText(nodeFor('tasks'));
+check('完成说明不再挤在任务行大小后面',
+      !/游戏已安装/.test(resText) && !/分卷压缩包已全部解压并清理/.test(resText),
+      resText);
+check('完成说明显示在队列底部（与解压/安装进度同位置）',
+      resNode('drive').style.display === 'block' &&
+      /游戏已安装（PPSA30553），已跳过自动安装，解压出的安装包保留/.test(resNode('drive').textContent) &&
+      /分卷压缩包已全部解压并清理，解压出的文件保留/.test(resNode('drive').textContent) &&
+      resNode('link').style.display === 'none' && resNode('baidu').style.display === 'none',
+      resNode('drive').textContent);
+check('同组多个分卷的同一句清理说明只显示一次',
+      resNode('drive').textContent.split('分卷压缩包已全部解压并清理，解压出的文件保留').length === 2,
+      resNode('drive').textContent);
+check('失败任务的错误原因仍显示在任务行上',
+      /失败（4 次尝试）/.test(resText), resText);
 
 console.log('');
 if (failures) {

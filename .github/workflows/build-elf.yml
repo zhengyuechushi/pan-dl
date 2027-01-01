@@ -576,7 +576,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.30.3' in mk, 'version is not 0.30.3'
+          assert 'APP_VERSION := 0.30.4' in mk, 'version is not 0.30.4'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -758,7 +758,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.30.3\'' in page, 'page version is not 0.30.3'
+          assert 'PAGE_V = \'0.30.4\'' in page, 'page version is not 0.30.4'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -1108,6 +1108,50 @@ jobs:
                 'archive removal no longer keeps split siblings saved in the queue'
           assert '（队列保留全部分卷任务）' in dl, \
                 'boot log does not mention kept split tasks'
+          print('ok')
+          PY
+
+      # 0.30.4: 解压提示的分卷名随下载前沿切换（不再一直停在首卷）；已完成/已安装
+      # 任务的说明（跳过自动安装原因、分卷清理说明）移到队列底部与解压/安装进度同位置。
+      - name: Follow current split volume and move done notes below queue (0.30.4)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          dl = io.open('src/dl.c', encoding='utf-8').read()
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          f0 = dl.index('split_stream_frontier_locked(const char *dir')
+          f1 = dl.index('split_stream_cancel_task_locked', f0)
+          front = dl[f0:f1]
+          assert 'e->arc_split_ready' in front and 'e->state == DL_DONE' in front and \
+                 'e->state == DL_INSTALLED' in front, \
+                'split frontier ignores downloaded volumes'
+          m0 = dl.index('split_stream_maybe_start_locked(dl_task *t)')
+          m1 = dl.index('split_stream_adopt(dl_task *t', m0)
+          mb = dl[m0:m1]
+          assert 'split_stream_frontier_locked(t->dir, &me);' in mb and \
+                 "if(!strcmp(j->dir, t->dir) && !strcmp(j->key, me.key)) {" in mb, \
+                'streaming job does not follow the current split volume'
+          follow = mb[mb.index('if(!strcmp(j->dir, t->dir) && !strcmp(j->key, me.key)) {'):]
+          assert 'front && front->id != j->anchor_id' in follow and \
+                 'split_stream_show_progress_locked(j, 0, 0, 0);' in follow and \
+                 'j->anchor_id = front->id;' in follow, \
+                'progress mirror is not moved to the new frontier volume'
+          d0 = dl.index('dl_json(char *out, size_t cap)')
+          dj = dl[d0:]
+          assert 'split_stream_job *sj = &g_split_stream[si];' in dj and \
+                 'sj->state == SPLIT_STREAM_RUNNING' in dj and \
+                 'sj->anchor_id == t->id' in dj and \
+                 'ext_on ? "true" : "false"' in dj and \
+                 'ex_d, ex_t,' in dj, \
+                'dl_json does not report the stream job progress on the current volume'
+          assert page.count('class="note res-state"') == 3 and \
+                 'renderDoneNotes(all);' in page and \
+                 'function renderDoneNotes(tasks)' in page and \
+                 'var finalState = (t.state === \'done\' || t.state === \'installed\');' in page and \
+                 '!finalState && t.err' in page, \
+                'done notes are not moved to the queue-bottom note area'
+          assert "var PAGE_V = '0.30.4';" in page, 'page version is not 0.30.4'
           print('ok')
           PY
 

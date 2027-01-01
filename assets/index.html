@@ -384,6 +384,7 @@
         <div id="tasks"></div>
         <p class="note ext-state" data-src="drive" style="display:none"></p>
         <p class="note inst-state" data-src="drive" style="display:none"></p>
+        <p class="note res-state" data-src="drive" style="display:none"></p>
       </div>
     </section>
 
@@ -489,6 +490,7 @@
         <div id="tasks3"></div>
         <p class="note ext-state" data-src="baidu" style="display:none"></p>
         <p class="note inst-state" data-src="baidu" style="display:none"></p>
+        <p class="note res-state" data-src="baidu" style="display:none"></p>
       </div>
     </section>
 
@@ -534,6 +536,7 @@
         <div id="tasks2"></div>
         <p class="note ext-state" data-src="link" style="display:none"></p>
         <p class="note inst-state" data-src="link" style="display:none"></p>
+        <p class="note res-state" data-src="link" style="display:none"></p>
       </div>
     </section>
 
@@ -571,7 +574,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.30.3';
+  var PAGE_V = '0.30.4';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -743,7 +746,11 @@
       var sp = fmtSpeed(t.speed);
       if (sp) line += ' · ' + sp;
     }
-    meta.textContent = line + (t.err ? ' · ' + t.err : '');
+    /* 0.30.4：已完成/已安装任务的说明（跳过自动安装原因、分卷清理说明）不再
+     * 挤在大小行后面，改由队列底部 .res-state 与解压/安装进度同位置显示；
+     * 失败/取消/暂停等错误原因仍留在任务行上。 */
+    var finalState = (t.state === 'done' || t.state === 'installed');
+    meta.textContent = line + (!finalState && t.err ? ' · ' + t.err : '');
     box.appendChild(meta);
 
     if (dstate === 'running' || dstate === 'queued' || dstate === 'done' ||
@@ -1166,6 +1173,27 @@
       nodes[i].textContent = lines.join('；');
     }
   }
+  /* 0.30.4：已完成/已安装任务的收尾说明（如「游戏已安装（PPSA…），已跳过自动
+   * 安装，解压出的安装包保留」「分卷压缩包已全部解压并清理，解压出的文件保留」）
+   * 显示在队列底部，与解压/安装进度同位置；同组多个分卷的同一句只显示一次。 */
+  function renderDoneNotes(tasks) {
+    var nodes = document.querySelectorAll('.res-state');
+    for (var i = 0; i < nodes.length; i++) {
+      var srcKey = nodes[i].getAttribute('data-src');
+      var lines = [];
+      var seen = {};
+      for (var j = 0; j < tasks.length; j++) {
+        var t = tasks[j];
+        if (t.state !== 'done' && t.state !== 'installed') continue;
+        if (!t.err || taskSrcKey(t) !== srcKey) continue;
+        if (seen[t.err]) continue;
+        seen[t.err] = 1;
+        lines.push(t.err);
+      }
+      nodes[i].style.display = lines.length ? 'block' : 'none';
+      nodes[i].textContent = lines.join('；');
+    }
+  }
   function pollInstall() {
     if (instPollBusy) return;
     instPollBusy = true;
@@ -1295,6 +1323,7 @@
       renderQueue(el('tasks2'), link, '还没有直链任务。');
       renderQueue(el('tasks3'), baidu, '还没有百度任务。');
       renderExtractNotes(all);
+      renderDoneNotes(all);
       pollInstall();
       /* 按钮的文案和可用状态跟着本页列表走：全都完了就变灰，全停了就变「继续」。 */
       syncBulk('drive', el('pauseAll'), el('cancelAll'), drive);
