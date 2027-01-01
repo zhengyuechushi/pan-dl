@@ -219,9 +219,17 @@ void dl_standby_guard(int quiet);
 void dl_power_running(int *safe, int *unsafe, int *waiting);
 
 /* 0.19.0 百度单文件分片连接数（settings.txt 的 bd_conns=，默认 8、范围 1–16）。
- * 只影响百度任务的 dl_segmented 工作线程数；夸克与直链仍固定 SEG_CONNS(8)。 */
+ * 只影响百度任务的 dl_segmented 工作线程数。 */
 int dl_bd_conns(void);
 int dl_set_bd_conns(int n);
+
+/* 0.31.6 夸克 / 直链单文件分片连接数（settings.txt 的 q_conns= / link_conns=，
+ * 默认 8、范围 1–16），与 bd_conns 同规则；三者分别作用于 Drive / 直链 /
+ * 百度任务的 dl_segmented 工作线程数。 */
+int dl_q_conns(void);
+int dl_set_q_conns(int n);
+int dl_link_conns(void);
+int dl_set_link_conns(int n);
 
 /* 0.22.0 安装方式「自动选择」（settings.txt 的 stream=0/1，默认开；与
  * inst_after 互斥，设 1 时清掉 inst_after，也可与它都不选）：≥ SEG_MIN_BYTES

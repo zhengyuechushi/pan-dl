@@ -1019,6 +1019,8 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
   char trimv[8];
   char instafterv[8];
   char connsv[8];
+  char qconnsv[8];
+  char lconnsv[8];
   char standbyv[8];
   char reply[800];
   char safe[400];
@@ -1057,6 +1059,17 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
       dl_set_bd_conns(atoi(connsv));
       touched = 1;
     }
+    /* 0.31.6 夸克（q_conns）与直链（link_conns）的单文件连接数，与 bd_conns 同规则。 */
+    if(form_field(body, size, "q_conns", qconnsv, sizeof(qconnsv)) &&
+       qconnsv[0]) {
+      dl_set_q_conns(atoi(qconnsv));
+      touched = 1;
+    }
+    if(form_field(body, size, "link_conns", lconnsv, sizeof(lconnsv)) &&
+       lconnsv[0]) {
+      dl_set_link_conns(atoi(lconnsv));
+      touched = 1;
+    }
     if(form_field(body, size, "stream", streamv, sizeof(streamv)) &&
        streamv[0]) {
       dl_set_stream(atoi(streamv) ? 1 : 0);
@@ -1078,16 +1091,18 @@ api_settings(struct MHD_Connection *conn, const char *body, size_t size,
     }
     if(!touched) {
       return send_json(conn, MHD_HTTP_BAD_REQUEST,
-                       "{\"ok\":false,\"error\":\"缺少 dir、limit、bd_conns、stream、trim、inst_after 或 standby 字段\"}");
+                       "{\"ok\":false,\"error\":\"缺少 dir、limit、bd_conns、q_conns、link_conns、stream、trim、inst_after 或 standby 字段\"}");
     }
   }
   json_escape(safe, sizeof(safe), dl_default_dir());
   snprintf(reply, sizeof(reply),
            "{\"ok\":true,\"dir\":\"%s\",\"limit_drive\":%d,\"limit_link\":%d,"
-           "\"limit_baidu\":%d,\"bd_conns\":%d,\"stream\":%d,\"trim\":%d,"
+           "\"limit_baidu\":%d,\"bd_conns\":%d,\"q_conns\":%d,"
+           "\"link_conns\":%d,\"stream\":%d,\"trim\":%d,"
            "\"inst_after\":%d,\"standby\":%d,\"tasks\":%d,\"running\":%d}",
            safe, dl_limit(DL_SRC_DRIVE), dl_limit(DL_SRC_LINK),
-           dl_limit(DL_SRC_BAIDU), dl_bd_conns(), dl_stream_enabled(),
+           dl_limit(DL_SRC_BAIDU), dl_bd_conns(), dl_q_conns(),
+           dl_link_conns(), dl_stream_enabled(),
            dl_stream_trim_enabled(), dl_inst_after_enabled(),
            dl_standby_mode(), dl_count(), dl_running(DL_SRC_ALL));
   return send_json(conn, MHD_HTTP_OK, reply);

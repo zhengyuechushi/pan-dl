@@ -285,6 +285,25 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 夸克/直链连接数量可调 + 队列提示对齐百度（0.31.6）
+
+- 后端：`dl.c` 新增 `g_q_conns` / `g_link_conns`（默认 `SEG_CONNS` = 8），`set_bd_conns_value`
+  泛化为 `set_conns_value(int *dst, int n)`（1–16 钳制）；`load_settings` 解析
+  `q_conns=` / `link_conns=`，`save_settings` 追加两行；`dl_q_conns` / `dl_set_q_conns` /
+  `dl_link_conns` / `dl_set_link_conns` 与百度读写同构；新增
+  `static int task_conns(const dl_task *t)`，按 `task_src(t)` 返回对应来源的连接数，
+  取代 `dl_archive_store_stream` 与 `dl_attempt` 里的
+  `task_src(t) == DL_SRC_BAIDU ? dl_bd_conns() : SEG_CONNS`。`dl_json` 与 `api_settings`
+  的返回体新增 `q_conns` / `link_conns`，POST 接受同名字段。
+- 页面：夸克队列工具栏在 `limitState` 后加「连接数量」`#connSel`（1–16，默认 8）与
+  `#connState`，直链队列同样加 `#connSel2` / `#connState2`；`setConns(selId, field, msgId)`
+  只提交单个字段；`pollQueue` 回填两个选择器并把 `每任务连接 N 条` 拼进 `#qInfo` /
+  `#q2Info`。夸克队列的静态 `.part` 提示替换为 `<p class="note" id="qInfo"></p>`；
+  百度网盘卡片底部删除保存位置那一句。
+- 测试：`tools/test-page.mjs` 的 0.31.6 用例用局部 `route` 覆盖 `/api/settings` 与
+  `/api/dl/list`（外层 route 已被 0.31.0 进度用例替换为只认两个路径的版本，不能再指望
+  `DEFAULTS`）；CI 冒烟测试补 `q_conns` / `link_conns` 默认、修改、落盘与钳制。
+
 ## 夸克账号详情格式与百度统一（0.31.5）
 
 - `qAcctDetail(d)` 与 `bAcctDetail(d)` 现在完全同构：`昵称` + （有昵称则加一个空格）+

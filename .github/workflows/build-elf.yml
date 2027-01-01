@@ -500,13 +500,22 @@ jobs:
               'the segmented path is no longer entered for big files'
           assert 'prc == 0 && task_src(t) != DL_SRC_BAIDU' not in dl, \
               'baidu is still excluded from the segmented engine'
-          assert 'task_src(t) == DL_SRC_BAIDU ? dl_bd_conns() : SEG_CONNS' in dl, \
-              'baidu is not given its own configurable connection count'
-          assert 'int dl_set_bd_conns(int n)' in dlh, \
-              'the baidu connection count setter is missing'
+          # 0.31.6 起连接数按来源分三份：bd_conns / q_conns / link_conns，统一经 task_conns() 取。
+          assert 'int conns = task_conns(t);' in dl and \
+                 'return dl_bd_conns();' in dl and 'return dl_q_conns();' in dl and \
+                 'return dl_link_conns();' in dl, \
+              'per-source connection counts are not selected through task_conns()'
+          assert 'int dl_set_bd_conns(int n)' in dlh and \
+                 'int dl_set_q_conns(int n)' in dlh and \
+                 'int dl_set_link_conns(int n)' in dlh, \
+              'a connection count setter is missing'
           assert 'bd_conns=' in dl and '\\\"bd_conns\\\":%d' in dl, \
               'bd_conns is not persisted and reported'
-          assert 'bd_conns' in api, 'the settings endpoint does not accept bd_conns'
+          assert 'q_conns=' in dl and 'link_conns=' in dl and \
+                 '\\\"q_conns\\\":%d' in dl and '\\\"link_conns\\\":%d' in dl, \
+              'q_conns / link_conns are not persisted and reported'
+          assert 'bd_conns' in api and 'q_conns' in api and 'link_conns' in api, \
+              'the settings endpoint does not accept bd_conns / q_conns / link_conns'
           # 0.13.12: 百度分片被 403/412 拒绝 -> 换新直链重入（位图保留已完成分片）；
           # 整个连接池仍被拒 -> 收拢连续前缀降回单连接，不让任务就此失败。
           assert 'bd_mint_link(' in dl, 'baidu links are not re-minted in one place'
@@ -579,7 +588,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.31.5' in mk, 'version is not 0.31.5'
+          assert 'APP_VERSION := 0.31.6' in mk, 'version is not 0.31.6'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -761,7 +770,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.31.5\'' in page, 'page version is not 0.31.5'
+          assert 'PAGE_V = \'0.31.6\'' in page, 'page version is not 0.31.6'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -951,7 +960,7 @@ jobs:
                  'pthread_join(pool.mon, NULL);' in dl, \
               'quark low-speed watchdog is missing'
           assert '!strncmp(line, "q_relink=", 9)' in dl and \
-                 '"q_relink=%d\\n"' in dl, \
+                 '"q_relink=%d' in dl, \
               'q_relink setting is not persisted'
           assert dl.count('seg == SEG_RELINK && !t->cancel && t->fid[0]') == 3, \
               'a segmented loop does not handle SEG_RELINK for quark'
@@ -1154,7 +1163,7 @@ jobs:
                  'var finalState = (t.state === \'done\' || t.state === \'installed\');' in page and \
                  '!finalState && t.err' in page, \
                 'done notes are not moved to the queue-top progress area'
-          assert "var PAGE_V = '0.31.5';" in page, 'page version is not 0.31.5'
+          assert "var PAGE_V = '0.31.6';" in page, 'page version is not 0.31.6'
           print('ok')
           PY
       # 0.31.0: 进度提示从队列底部移到队列顶部、字号加大加粗，并带一个跟随百分比的
@@ -1362,6 +1371,52 @@ jobs:
           assert '夸克测试 （已用 256 B \/ 1\\.0 KB）' in test and \
                  '共 1\\.0 KB' not in test, \
               'page test for the quark account detail format is missing'
+          print('ok')
+          PY
+
+      # 0.31.6: 百度网盘卡片去掉「保存位置在『状态』页统一修改。」；夸克/直链队列新增
+      # 「连接数量」下拉（q_conns / link_conns，1–16，默认 8）；夸克队列提示语改成与百度
+      # 相同的统计行（本页任务数 / 并发上限 / 每任务连接）。
+      - name: Quark and direct-link connection count plus queue hints (0.31.6)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          dl = io.open('src/dl.c', encoding='utf-8').read()
+          test = io.open('tools/test-page.mjs', encoding='utf-8').read()
+          bcard = page[page.index('<h2>百度网盘</h2>'):page.index('<h2>百度下载队列</h2>')]
+          assert '保存位置在' not in bcard, \
+              '百度网盘卡片仍显示保存位置提示'
+          assert '<p class="note" id="qInfo"></p>' in page, \
+              'quark queue card has no dynamic stats line'
+          qcard = page[page.index('<h2>夸克下载队列</h2>'):page.index('data-src="drive"')]
+          assert '<p class="note">\n          文件先写成' not in qcard and \
+                 '<p class="note" id="qInfo"></p>' in qcard, \
+              'quark queue card still shows the .part hint'
+          for sel, lim in (('connSel', 'limitSel'), ('connSel2', 'limitSel2')):
+              assert ('<span class="muted">连接数量</span>\n          <select id="%s"' % sel) in page, \
+                  '%s is not right after the concurrency selector' % sel
+              assert page.index('id="%s"' % lim) < page.index('id="%s"' % sel), \
+                  '%s is not beside %s' % (sel, lim)
+              seg = page[page.index('<select id="%s"' % sel):]
+              seg = seg[:seg.index('</select>')]
+              assert seg.count('<option value=') == 16 and \
+                     '<option value="8" selected>8</option>' in seg, \
+                  '%s options are not 1-16 with 8 selected' % sel
+          assert 'setConns(\'connSel\', \'q_conns\', \'connState\')' in page and \
+                 "setConns('connSel2', 'link_conns', 'connState2')" in page, \
+              'connection selectors are not wired to q_conns / link_conns'
+          assert '每任务连接 ' + "' + (qConns || 8) + ' 条" in page and \
+                 '每任务连接 ' + "' + (linkConns || 8) + ' 条" in page, \
+              'queue stats lines do not show the per-task connection count'
+          assert 'static int g_q_conns = SEG_CONNS;' in dl and \
+                 'static int g_link_conns = SEG_CONNS;' in dl and \
+                 'static int\ntask_conns(const dl_task *t)' in dl, \
+              'backend per-source connection counts are missing'
+          assert '夸克/直链连接数量与队列提示（0.31.6）' in test and \
+                 '夸克队列提示语与百度同格式：本页任务数 / 并发上限 / 每任务连接' in test, \
+              'page tests for 0.31.6 are missing'
           print('ok')
           PY
 
@@ -1978,6 +2033,21 @@ jobs:
           curl -fsS -X POST --data 'bd_conns=99' "$base/api/settings" | tee set-conns-max.json
           echo
           grep -q '"bd_conns":16' set-conns-max.json
+
+          # 0.31.6: 夸克 / 直链单文件连接数同样默认 8、可改、写盘、越界钳制。
+          echo "--- quark/link per-file connection count ---"
+          grep -q '"q_conns":8' settings-def.json
+          grep -q '"link_conns":8' settings-def.json
+          curl -fsS -X POST --data 'q_conns=12&link_conns=6' "$base/api/settings" | tee set-conns-ql.json
+          echo
+          grep -q '"q_conns":12' set-conns-ql.json
+          grep -q '"link_conns":6' set-conns-ql.json
+          grep -q '^q_conns=12$' .smoke-data/settings.txt
+          grep -q '^link_conns=6$' .smoke-data/settings.txt
+          curl -fsS -X POST --data 'q_conns=99&link_conns=0' "$base/api/settings" | tee set-conns-ql-clamp.json
+          echo
+          grep -q '"q_conns":16' set-conns-ql-clamp.json
+          grep -q '"link_conns":1' set-conns-ql-clamp.json
 
           # 0.19.0: 待机保持默认自动（standby=1），可关、写盘；电源/保活状态随 JSON 上报。
           echo "--- standby keep (default auto) ---"

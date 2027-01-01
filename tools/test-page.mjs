@@ -2011,6 +2011,102 @@ console.log('\n账号卡片状态与扫码按钮（0.31.4）');
   route = prevAcctRoute;
 }
 
+console.log('\n夸克/直链连接数量与队列提示（0.31.6）');
+{
+  /* 0.31.6：
+   * ① 百度网盘卡片底部不再显示「保存位置在「状态」页统一修改。」；
+   * ② 夸克与直链队列各有一个「连接数量」下拉（1–16，默认 8，紧跟在并发旁），
+   *    分别回填 q_conns / link_conns 并只提交本字段；
+   * ③ 夸克下载队列的提示语改成和百度一样：本页任务数 / 并发上限 / 每任务连接。 */
+  const bCard = html.slice(html.indexOf('<h2>百度网盘</h2>'),
+                            html.indexOf('<h2>百度下载队列</h2>'));
+  check('百度网盘卡片底部不再有保存位置提示',
+        bCard.length > 0 && bCard.indexOf('保存位置在') < 0 &&
+        (html.match(/保存位置在「状态」页统一修改。/g) || []).length === 1,
+        bCard.slice(-160));
+
+  check('夸克队列卡片不再显示 .part 提示，改为动态统计行 #qInfo',
+        !/<p class="note">\s*文件先写成/.test(html.slice(html.indexOf('<h2>夸克下载队列</h2>'),
+                                                         html.indexOf('<div class="qprog" data-src="drive"')) ) &&
+        /<p class="note" id="qInfo"><\/p>/.test(html));
+
+  const optsOf = (id) => {
+    const m = html.match(new RegExp('<select id="' + id + '"[\\s\\S]*?</select>'));
+    const opts = m ? [...m[0].matchAll(/<option value="(\d+)"/g)].map((x) => Number(x[1])) : [];
+    return { m, opts };
+  };
+  const c1 = optsOf('connSel');
+  const c2 = optsOf('connSel2');
+  check('夸克队列的连接数量下拉：紧跟在并发旁、1–16、默认 8',
+        c1.opts.length === 16 && c1.opts[0] === 1 && c1.opts[15] === 16 &&
+        /<span class="muted">连接数量<\/span>\s*<select id="connSel"/.test(html) &&
+        /id="limitSel"[\s\S]*?id="connSel"/.test(html) &&
+        /<option value="8" selected>/.test(c1.m ? c1.m[0] : ''),
+        c1.m ? c1.m[0].slice(0, 80) : 'no connSel');
+  check('直链队列的连接数量下拉：紧跟在并发旁、1–16、默认 8',
+        c2.opts.length === 16 && c2.opts[0] === 1 && c2.opts[15] === 16 &&
+        /<span class="muted">连接数量<\/span>\s*<select id="connSel2"/.test(html) &&
+        /id="limitSel2"[\s\S]*?id="connSel2"/.test(html) &&
+        /<option value="8" selected>/.test(c2.m ? c2.m[0] : ''),
+        c2.m ? c2.m[0].slice(0, 80) : 'no connSel2');
+
+  const prevRoute = route;
+  route = (method, url) => {
+    const path = url.split('?')[0];
+    if (path === '/api/settings') {
+      return { status: 200, text: JSON.stringify({
+        ok: true, dir: '/data/homebrew/Pandownload', limit_drive: 2, limit_link: 2,
+        limit_baidu: 1, bd_conns: 8, q_conns: 12, link_conns: 6, tasks: 0, running: 0,
+      }) };
+    }
+    if (path === '/api/dl/list') {
+      return { status: 200, text: JSON.stringify({
+        ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1,
+        bd_conns: 8, q_conns: 12, link_conns: 6, tasks: [],
+      }) };
+    }
+    return prevRoute(method, url);
+  };
+
+  requests.length = 0;
+  const qSel = nodeFor('connSel');
+  qSel.value = '12';
+  if (qSel.onchange) qSel.onchange();
+  const qReq = requests.find((r) => r.url.split('?')[0] === '/api/settings' &&
+                               /(^|&)q_conns=12(&|$)/.test(r.body || ''));
+  check('改夸克连接数量只发 q_conns=12 到 /api/settings', !!qReq &&
+        !/(^|&)(limit|dir|src|bd_conns|link_conns)=/.test(qReq.body || ''),
+        qReq && qReq.body);
+  drain();
+  check('夸克连接数量原地回显', /连接数量已设为 12/.test(nodeFor('connState').textContent),
+        nodeFor('connState').textContent);
+
+  requests.length = 0;
+  const lSel = nodeFor('connSel2');
+  lSel.value = '6';
+  if (lSel.onchange) lSel.onchange();
+  const lReq = requests.find((r) => r.url.split('?')[0] === '/api/settings' &&
+                               /(^|&)link_conns=6(&|$)/.test(r.body || ''));
+  check('改直链连接数量只发 link_conns=6 到 /api/settings', !!lReq &&
+        !/(^|&)(limit|dir|src|bd_conns|q_conns)=/.test(lReq.body || ''),
+        lReq && lReq.body);
+  drain();
+  check('直链连接数量原地回显', /连接数量已设为 6/.test(nodeFor('connState2').textContent),
+        nodeFor('connState2').textContent);
+
+  check('队列轮询回填夸克/直链连接数量选择器',
+        nodeFor('connSel').value === '12' && nodeFor('connSel2').value === '6',
+        nodeFor('connSel').value + '/' + nodeFor('connSel2').value);
+  check('夸克队列提示语与百度同格式：本页任务数 / 并发上限 / 每任务连接',
+        /^本页 0 个任务，并发上限 2 个，每任务连接 12 条$/.test(nodeFor('qInfo').textContent),
+        nodeFor('qInfo').textContent);
+  check('直链队列提示语也带上每任务连接',
+        /并发上限 2 个（本页单独设置），每任务连接 6 条/.test(nodeFor('q2Info').textContent),
+        nodeFor('q2Info').textContent);
+
+  route = prevRoute;
+}
+
 console.log('');
 if (failures) {
   console.log(`${failures} 项失败`);

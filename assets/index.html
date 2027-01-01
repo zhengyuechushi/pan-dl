@@ -430,10 +430,31 @@
             <option value="5">5</option>
           </select>
           <span class="muted" id="limitState"></span>
+          <!-- 0.31.6：夸克单文件连接数（q_conns，1–16，默认 8），与百度「连接数量」一致。 -->
+          <span class="muted">连接数量</span>
+          <select id="connSel" class="small">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8" selected>8</option>
+            <option value="9">9</option>
+            <option value="10">10</option>
+            <option value="11">11</option>
+            <option value="12">12</option>
+            <option value="13">13</option>
+            <option value="14">14</option>
+            <option value="15">15</option>
+            <option value="16">16</option>
+          </select>
+          <span class="muted" id="connState"></span>
         </div>
-        <p class="note">
-          文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
-        </p>
+        <!-- 0.31.6：与百度下载队列同一条统计文案（本页任务数 / 并发上限 / 每任务连接），
+             不再显示「文件先写成 .part…」提示。 -->
+        <p class="note" id="qInfo"></p>
         <!-- 0.31.0：进度提示在队列顶部，提示语加大加粗；解压/安装共用一个进度条（安装时替换）。 -->
         <div class="qprog" data-src="drive" style="display:none">
           <div class="qprog-text" data-src="drive"></div>
@@ -497,7 +518,6 @@
         <p class="note" id="bAddMsg" style="display:none"></p>
         <p class="note">
           勾目录会递归整个文件夹（最多 2000 个文件）。这个页面只读网盘，不会移动、改名或删除任何东西。
-          保存位置在「状态」页统一修改。
         </p>
       </div>
 
@@ -587,6 +607,27 @@
             <option value="5">5</option>
           </select>
           <span class="muted" id="limitState2"></span>
+          <!-- 0.31.6：直链单文件连接数（link_conns，1–16，默认 8）。 -->
+          <span class="muted">连接数量</span>
+          <select id="connSel2" class="small">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8" selected>8</option>
+            <option value="9">9</option>
+            <option value="10">10</option>
+            <option value="11">11</option>
+            <option value="12">12</option>
+            <option value="13">13</option>
+            <option value="14">14</option>
+            <option value="15">15</option>
+            <option value="16">16</option>
+          </select>
+          <span class="muted" id="connState2"></span>
         </div>
         <!-- 直链任务只在这一页列出来；网盘页那份列表只放网盘任务。 -->
         <p class="note" id="q2Info"></p>
@@ -633,7 +674,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.31.5';
+  var PAGE_V = '0.31.6';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -1391,6 +1432,15 @@
       if (bdConns && el('connSel3').value !== String(bdConns)) {
         el('connSel3').value = String(bdConns);
       }
+      /* 0.31.6：夸克 / 直链各自的单文件连接数，各自回填到本页选择器。 */
+      var qConns = data.q_conns || 0;
+      if (qConns && el('connSel').value !== String(qConns)) {
+        el('connSel').value = String(qConns);
+      }
+      var linkConns = data.link_conns || 0;
+      if (linkConns && el('connSel2').value !== String(linkConns)) {
+        el('connSel2').value = String(linkConns);
+      }
       var instAfterOn = !!data.inst_after;
       if (el('instAfterOn').checked !== instAfterOn) {
         el('instAfterOn').checked = instAfterOn;
@@ -1449,7 +1499,10 @@
       /* 这一页的并发是独立的一份，所以「等待中」只可能是本页的槽位占满了，
        * 不会出现「别的页面在跑，这里干等」那种看起来像卡死的情况。 */
       text('q2Info', '本页 ' + link.length + ' 个任务，' + running + ' 个下载中，并发上限 ' +
-        limLink + ' 个（本页单独设置）');
+        limLink + ' 个（本页单独设置），每任务连接 ' + (linkConns || 8) + ' 条');
+      /* 0.31.6：夸克下载队列的统计文案与百度一致：本页任务数 / 并发上限 / 每任务连接。 */
+      text('qInfo', '本页 ' + drive.length + ' 个任务，并发上限 ' + limDrive +
+        ' 个，每任务连接 ' + (qConns || 8) + ' 条');
       /* 百度的并发默认是 1；每个任务默认 8 条分片连接（0.18.2 起可调 1–16）。
        * 叠两个文件就是 16 条连接打同一个账号，这是风控最敏感的特征，所以这里把话说清楚。 */
       text('q3Info', '本页 ' + baidu.length + ' 个任务，并发上限 ' + limBaidu +
@@ -1597,6 +1650,18 @@
 
   el('limitSel').onchange = function () { setLimit('limitSel', 'drive', 'limitState'); };
   el('limitSel2').onchange = function () { setLimit('limitSel2', 'link', 'limitState2'); };
+
+  /* 0.31.6 单文件连接数（夸克 q_conns / 直链 link_conns）：只提交本字段，不连带并发或目录。 */
+  function setConns(selId, field, msgId) {
+    var n = parseInt(el(selId).value, 10) || 8;
+    json('POST', '/api/settings', field + '=' + n, function (err, d) {
+      if (err) { text(msgId, '连接数量没保存：' + err.message); return; }
+      text(msgId, '连接数量已设为 ' + (field === 'q_conns' ? d.q_conns : d.link_conns));
+      pollQueue();
+    });
+  }
+  el('connSel').onchange = function () { setConns('connSel', 'q_conns', 'connState'); };
+  el('connSel2').onchange = function () { setConns('connSel2', 'link_conns', 'connState2'); };
 
   /* 安装方式（0.22.0）：自动选择（stream）与先下后装（inst_after）二选一，
    * 也可以都不勾选；都不勾选时不自动安装，隐藏「省空间」。省空间（trim，

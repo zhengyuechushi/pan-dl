@@ -174,6 +174,10 @@ static int g_limit[DL_SRC_SLOTS] = {DL_DEFAULT_LIMIT, DL_DEFAULT_LIMIT,
                                     DL_DEFAULT_LIMIT_BD};
 /* 0.18.2 百度单文件分片连接数（settings.txt 的 bd_conns=，默认 8、范围 1–16）。 */
 static int g_bd_conns = SEG_CONNS_BD;
+/* 0.31.6 夸克（drive）与直链（link）单文件分片连接数，与百度同规则：
+ * settings.txt 的 q_conns= / link_conns=，默认 8（SEG_CONNS）、范围 1–16。 */
+static int g_q_conns = SEG_CONNS;
+static int g_link_conns = SEG_CONNS;
 /* 0.22.0 安装方式：自动选择（stream）与先下后装（inst_after）二选一，也可
  * 都不选；两者都不选时不自动安装，省空间隐藏且不生效（设置入口会清掉 trim）。
  * 勾选任意一项即开启自动安装。0.24.2 起首次使用（没有 settings.txt）默认
@@ -267,6 +271,7 @@ static int g_bd_classic;
 static void pump_locked(void);
 static void save_locked(void);
 static int task_src(const dl_task *t);
+static int task_conns(const dl_task *t);
 static const char *task_ua(const dl_task *t);
 static void hdr_snapshot_for(const dl_task *t, char *out, size_t cap);
 static int dl_segmented(dl_task *t, int fd, long long disk, long long total,
@@ -651,17 +656,18 @@ set_limit_value(int slot, int n) {
   g_limit[slot] = n;
 }
 
-/* 0.18.2 百度单文件连接数：与并发上限一样只做 1–16 的钳制，不在这里加锁或存盘
- * （load_settings 在队列可用前调用，dl_set_bd_conns 持有 g_lock 时调用）。 */
+/* 0.18.2 单文件连接数：与并发上限一样只做 1–16 的钳制，不在这里加锁或存盘
+ * （load_settings 在队列可用前调用，dl_set_*_conns 持有 g_lock 时调用）。
+ * 0.31.6 起百度 / 夸克 / 直链三个来源共用这一个钳制函数。 */
 static void
-set_bd_conns_value(int n) {
+set_conns_value(int *dst, int n) {
   if(n < 1) {
     n = 1;
   }
   if(n > DL_CONNS_MAX) {
     n = DL_CONNS_MAX;
   }
-  g_bd_conns = n;
+  *dst = n;
 }
 
 static void
@@ -704,7 +710,13 @@ load_settings(void) {
     } else if(!strncmp(line, "inst_after=", 11)) {
       g_inst_after = atoi(line + 11) ? 1 : 0;
     } else if(!strncmp(line, "bd_conns=", 9)) {
-      set_bd_conns_value(atoi(line + 9));
+      set_conns_value(&g_bd_conns, atoi(line + 9));
+    } else if(!strncmp(line, "q_conns=", 8)) {
+      /* 0.31.6 夸克单文件连接数；旧配置没有此行时保持默认 8。 */
+      set_conns_value(&g_q_conns, atoi(line + 8));
+    } else if(!strncmp(line, "link_conns=", 11)) {
+      /* 0.31.6 直链单文件连接数；旧配置没有此行时保持默认 8。 */
+      set_conns_value(&g_link_conns, atoi(line + 11));
     } else if(!strncmp(line, "standby=", 8)) {
       /* 0.22.2 待机休眠模式：0 关闭 / 1 自动 / 2 永不休眠。旧配置只有 0/1，
        * 没有这一行时默认自动。 */
@@ -750,10 +762,10 @@ save_settings(void) {
   fprintf(f,
           "dir=%s\nlimit_drive=%d\nlimit_link=%d\nlimit_baidu=%d\n"
           "stream=%d\ntrim=%d\ninst_after=%d\nbd_conns=%d\nstandby=%d\n"
-          "q_relink=%d\n",
+          "q_relink=%d\nq_conns=%d\nlink_conns=%d\n",
           g_dir, g_limit[0], g_limit[1], g_limit[2], g_stream_install,
           g_trim_install, g_inst_after, g_bd_conns, g_standby_mode,
-          g_q_relink);
+          g_q_relink, g_q_conns, g_link_conns);
   if(fclose(f) == 0) {
     rename(tmp, path);
   }
@@ -3292,7 +3304,7 @@ static int
 dl_archive_store_stream(dl_task *t, int fd, long long have, long long total,
                         const char *part, const char *final,
                         const rar_pkg_info *info, int is_zip) {
-  int conns = task_src(t) == DL_SRC_BAIDU ? dl_bd_conns() : SEG_CONNS;
+  int conns = task_conns(t);
   int bd_refreshes = 0;
   int seg;
   int frc;
@@ -5401,8 +5413,9 @@ dl_attempt(dl_task *t) {
                    t->name, why[0] ? why : "游戏本体未安装");
       }
     }
-    /* All three sources use the segmented engine: 8 connections for quark and
-     * pasted links; baidu uses the configurable bd_conns (default 8, 1–16).
+    /* All three sources use the segmented engine; each has its own configurable
+     * per-file connection count (q_conns / link_conns / bd_conns, default 8,
+     * range 1–16) — see task_conns().
      * Baidu's CDN plays by Range as the probe just proved and the ranges share
      * one signed link; when the CDN refuses a range with 403/412 the attempt
      * mints a fresh link and resumes from the saved map, and when the whole
@@ -5410,7 +5423,7 @@ dl_attempt(dl_task *t) {
      * single-connection path below finishes the file.
      * A file under SEG_MIN_BYTES still goes straight to single connection. */
     if(total >= SEG_MIN_BYTES && prc == 0) {
-      int conns = task_src(t) == DL_SRC_BAIDU ? dl_bd_conns() : SEG_CONNS;
+      int conns = task_conns(t);
       int bd_refreshes = 0;
       int seg;
       int use_trim = 0;
@@ -8752,13 +8765,79 @@ dl_set_bd_conns(int n) {
 
   pthread_mutex_lock(&g_lock);
   before = g_bd_conns;
-  set_bd_conns_value(n);
+  set_conns_value(&g_bd_conns, n);
   if(g_bd_conns != before) {
     save_settings();
   }
   n = g_bd_conns;
   pthread_mutex_unlock(&g_lock);
   return n;
+}
+
+/* 0.31.6 夸克 / 直链单文件连接数读写（与 dl_bd_conns 同构）。 */
+int
+dl_q_conns(void) {
+  int n;
+
+  pthread_mutex_lock(&g_lock);
+  n = g_q_conns;
+  pthread_mutex_unlock(&g_lock);
+  return n;
+}
+
+int
+dl_set_q_conns(int n) {
+  int before;
+
+  pthread_mutex_lock(&g_lock);
+  before = g_q_conns;
+  set_conns_value(&g_q_conns, n);
+  if(g_q_conns != before) {
+    save_settings();
+  }
+  n = g_q_conns;
+  pthread_mutex_unlock(&g_lock);
+  return n;
+}
+
+int
+dl_link_conns(void) {
+  int n;
+
+  pthread_mutex_lock(&g_lock);
+  n = g_link_conns;
+  pthread_mutex_unlock(&g_lock);
+  return n;
+}
+
+int
+dl_set_link_conns(int n) {
+  int before;
+
+  pthread_mutex_lock(&g_lock);
+  before = g_link_conns;
+  set_conns_value(&g_link_conns, n);
+  if(g_link_conns != before) {
+    save_settings();
+  }
+  n = g_link_conns;
+  pthread_mutex_unlock(&g_lock);
+  return n;
+}
+
+/* 0.31.6：按任务来源取单文件连接数——百度 bd_conns、夸克 q_conns、直链
+ * link_conns，三者默认都是 8、页面可调 1–16。 */
+static int
+task_conns(const dl_task *t) {
+  int src = task_src(t);
+
+  if(src == DL_SRC_BAIDU) {
+    return dl_bd_conns();
+  }
+  if(src == DL_SRC_LINK) {
+    return dl_link_conns();
+  }
+  return dl_q_conns();
 }
 
 int
@@ -8907,12 +8986,14 @@ dl_json(char *out, size_t cap) {
      jstr(out, cap, &used, g_dir) < 0 ||
      app(out, cap, &used,
          ",\"limit_drive\":%d,\"limit_link\":%d,\"limit_baidu\":%d,"
-         "\"bd_conns\":%d,\"stream\":%d,\"trim\":%d,\"inst_after\":%d,"
+         "\"bd_conns\":%d,\"q_conns\":%d,\"link_conns\":%d,"
+         "\"stream\":%d,\"trim\":%d,\"inst_after\":%d,"
          "\"standby\":%d,\"power_state\":%d,\"power_keep\":%d,"
          "\"power_supported\":%d,"
          "\"running_drive\":%d,\"running_link\":%d,\"running_baidu\":%d,"
          "\"tasks\":[",
-         g_limit[0], g_limit[1], g_limit[2], g_bd_conns, g_stream_install,
+         g_limit[0], g_limit[1], g_limit[2], g_bd_conns, g_q_conns, g_link_conns,
+         g_stream_install,
          g_trim_install, g_inst_after, g_standby_mode,
          power_current_state(), power_keeping(), power_keep_supported(),
          g_running[0], g_running[1], g_running[2]) < 0) {
