@@ -576,7 +576,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.31.1' in mk, 'version is not 0.31.1'
+          assert 'APP_VERSION := 0.31.2' in mk, 'version is not 0.31.2'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -758,7 +758,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.31.1\'' in page, 'page version is not 0.31.1'
+          assert 'PAGE_V = \'0.31.2\'' in page, 'page version is not 0.31.2'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -1151,7 +1151,7 @@ jobs:
                  'var finalState = (t.state === \'done\' || t.state === \'installed\');' in page and \
                  '!finalState && t.err' in page, \
                 'done notes are not moved to the queue-top progress area'
-          assert "var PAGE_V = '0.31.1';" in page, 'page version is not 0.31.1'
+          assert "var PAGE_V = '0.31.2';" in page, 'page version is not 0.31.2'
           print('ok')
           PY
       # 0.31.0: 进度提示从队列底部移到队列顶部、字号加大加粗，并带一个跟随百分比的
@@ -1242,6 +1242,37 @@ jobs:
                  '百度页下载中在任务行显示跳过自动安装原因（如游戏已安装）' in test and \
                  '跳过自动安装时不显示解压/安装进度条' in test, \
                 'page tests for the 0.31.1 skip reason are missing'
+          print('ok')
+          PY
+
+      # 0.31.2: 状态页「网络自检」整张卡片改为原生 details/summary，默认折叠
+      # （不带 open），只露标题一行，点开才显示测试地址、按钮与结果。
+      - name: Collapse network self-check card by default (0.31.2)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          test = io.open('tools/test-page.mjs', encoding='utf-8').read()
+          tag = '<details class="card fold" id="probeCard">'
+          assert tag in page and (tag[:-1] + ' open>') not in page, \
+              'network self-check card is not collapsed by default'
+          s = page.index(tag)
+          e = page.index('</details>', s)
+          block = page[s:e]
+          assert '<summary><h2>网络自检</h2>' in block and \
+                 'id="probeUrl"' in block and 'id="probe"' in block and \
+                 'id="probeOut"' in block, \
+              'self-check controls are not inside the collapsible card'
+          assert 'details.card.fold > summary {' in page and \
+                 'details.card.fold > summary::-webkit-details-marker' in page and \
+                 'details.card.fold[open] > summary::before' in page and \
+                 'details.card.fold > summary h2 { margin: 0; }' in page, \
+              'collapsible card styles are missing'
+          assert '网络自检卡片默认折叠（0.31.2）' in test and \
+                 '网络自检卡片改为 details 且默认折叠（无 open 属性）' in test and \
+                 '折叠标题为网络自检，自检输入框/按钮/结果都在折叠体内' in test, \
+              'page tests for the collapsed self-check card are missing'
           print('ok')
           PY
 

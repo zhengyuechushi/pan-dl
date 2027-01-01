@@ -1886,6 +1886,28 @@ check('跳过自动安装时不显示解压/安装进度条',
       !progShown('baidu') && !progShown('drive') && !progShown('link'),
       ['drive', 'baidu', 'link'].map((k) => qprog[k].box.style.display).join(','));
 
+console.log('\n网络自检卡片默认折叠（0.31.2）');
+/* 0.31.2：状态页「网络自检」整张卡片改为原生 details/summary，默认不带 open，
+ * 只露标题一行（右侧提示「点开」），展开后才显示测试地址、开始按钮与结果。 */
+{
+  const s = html.indexOf('<details class="card fold" id="probeCard">');
+  const e = s >= 0 ? html.indexOf('</details>', s) : -1;
+  const block = s >= 0 && e > s ? html.slice(s, e + 10) : '';
+  const openTag = s >= 0 ? html.slice(s, html.indexOf('>', s) + 1) : '';
+  check('网络自检卡片改为 details 且默认折叠（无 open 属性）',
+        block.length > 0 && !/\bopen\b/.test(openTag), openTag);
+  check('折叠标题为网络自检，自检输入框/按钮/结果都在折叠体内',
+        block.indexOf('<summary><h2>网络自检</h2>') >= 0 &&
+        block.indexOf('id="probeUrl"') > block.indexOf('<summary>') &&
+        block.indexOf('id="probe"') > block.indexOf('id="probeUrl"') &&
+        block.indexOf('id="probeOut"') > block.indexOf('id="probe"'));
+  check('折叠样式：summary 可点、隐藏默认三角、展开时箭头旋转',
+        /details\.card\.fold\s*>\s*summary\s*\{[^}]*cursor:\s*pointer/.test(html) &&
+        /details\.card\.fold\s*>\s*summary::-webkit-details-marker\s*\{\s*display:\s*none/.test(html) &&
+        /details\.card\.fold\[open\]\s*>\s*summary::before\s*\{[^}]*rotate\(90deg\)/.test(html) &&
+        /details\.card\.fold\s*>\s*summary\s+h2\s*\{[^}]*margin:\s*0/.test(html));
+}
+
 console.log('');
 if (failures) {
   console.log(`${failures} 项失败`);

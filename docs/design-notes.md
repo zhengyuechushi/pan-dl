@@ -285,6 +285,19 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 网络自检卡片默认折叠收纳（0.31.2）
+
+- 状态页「网络自检」卡片由 `<div class="card">` 改为
+  `<details class="card fold" id="probeCard">`，默认不带 `open`；标题行
+  `<summary><h2>网络自检</h2><span class="fold-hint"></span></summary>`，
+  原输入框 / 按钮 / 状态行 / 结果区包进 `.fold-body`。控件 id 不变，脚本无需改动。
+- 样式：`details.card.fold > summary` 为可点整行（隐藏默认三角，左侧 `::before` 自绘 `▸`，
+  `[open]` 时 `rotate(90deg)`）；`> summary h2 { margin: 0 }` 复用 `.card h2` 外观；
+  `[open] > summary { margin-bottom: 14px }` 只在展开时留标题下间距；
+  `.fold-hint::after` 折叠显示「点开」、展开显示「收起」。
+- 页面加载的自动自检 `probeRun(true)` 仍运行，结果写进折叠体内；`test-page.mjs` 增加源码级
+  断言（`details` 默认无 `open`、自检控件在折叠体内、折叠样式存在），不依赖真实 DOM 展开行为。
+
 ## 下载中显示跳过自动安装原因（0.31.1）
 
 - `dl_pkg_decide_remote()` 预检判定 `DL_PKG_DECIDE_SKIP`（如「游戏已安装（TITLE_ID）」、
