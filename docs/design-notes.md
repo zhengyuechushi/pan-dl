@@ -285,6 +285,18 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 下载中显示跳过自动安装原因（0.31.1）
+
+- `dl_pkg_decide_remote()` 预检判定 `DL_PKG_DECIDE_SKIP`（如「游戏已安装（TITLE_ID）」、
+  「非游戏本体（…）」）时写 `t->inst_skip=1` 与 `inst_skip_why`，跳过边下边装/自动安装；
+  该原因原先只在 `boot.log` 可见。
+- `dl_json()`：当 `state==DL_RUNNING && !t->err[0] && t->inst_skip && t->inst_skip_why[0]`
+  时，临时把 `err` 输出为「<inst_skip_why>，已跳过自动安装（仅下载并保留文件）」（局部缓冲，
+  不写回 `t->err`、不改状态/持久化）；页面 `taskNode()` 对非完成态显示 `t.err`，因此下载中即可
+  看到原因。完成态仍由 worker 写 `t->err` 并按 0.31.0 在队列顶部说明区显示。
+- 判定逻辑不变：已有游戏跳过自动安装是设计行为（0.24.0/0.31.0）；来源页之间（夸克/百度/直链）
+  共用同一预检与跳过路径，不存在百度单独的边下边装开关。
+
 ## 队列顶部进度面板（0.31.0）
 
 - 三页队列底部原来的 `.ext-state` / `.inst-state` / `.res-state` 合并成队列顶部（`#tasks*` 之前）

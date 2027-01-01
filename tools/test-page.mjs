@@ -1861,6 +1861,31 @@ check('等待 PS5 拉取时显示不确定进度条',
       progFill('link').style.width === '',
       progText('link').textContent + ' / ' + progBar('link').className);
 
+console.log('\n下载中显示跳过自动安装原因（0.31.1）');
+/* 0.31.1：pkg 预检判定跳过边下边装/自动安装（典型是 PS5 已安装同一游戏）时，
+ * dl_json 在任务 err 为空且仍在运行时临时输出跳过原因，页面直接显示在任务行，
+ * 不再让人误以为该来源页没启用边下边装；不显示安装/解压进度条。 */
+progListAnswer = {
+  ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 2, bd_conns: 2,
+  tasks: [
+    { id: 95, state: 'running', src: 'baidu', done: 300, total: 1000, attempts: 0,
+      speed: 10, name: 'PPSA30553.pkg', dir: '/d', exists: null,
+      extracting: false, ex_done: 0, ex_total: 0, dl_done: false,
+      err: '游戏已安装（PPSA30553），已跳过自动安装（仅下载并保留文件）' },
+  ],
+};
+progInstAnswer = { ok: true, state: 'idle' };
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+let skipText = allText(nodeFor('tasks3'));
+check('百度页下载中在任务行显示跳过自动安装原因（如游戏已安装）',
+      /游戏已安装（PPSA30553），已跳过自动安装（仅下载并保留文件）/.test(skipText) &&
+      /下载中/.test(skipText), skipText);
+check('跳过自动安装时不显示解压/安装进度条',
+      !progShown('baidu') && !progShown('drive') && !progShown('link'),
+      ['drive', 'baidu', 'link'].map((k) => qprog[k].box.style.display).join(','));
+
 console.log('');
 if (failures) {
   console.log(`${failures} 项失败`);

@@ -576,7 +576,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.31.0' in mk, 'version is not 0.31.0'
+          assert 'APP_VERSION := 0.31.1' in mk, 'version is not 0.31.1'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -758,7 +758,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.31.0\'' in page, 'page version is not 0.31.0'
+          assert 'PAGE_V = \'0.31.1\'' in page, 'page version is not 0.31.1'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -1151,7 +1151,7 @@ jobs:
                  'var finalState = (t.state === \'done\' || t.state === \'installed\');' in page and \
                  '!finalState && t.err' in page, \
                 'done notes are not moved to the queue-top progress area'
-          assert "var PAGE_V = '0.31.0';" in page, 'page version is not 0.31.0'
+          assert "var PAGE_V = '0.31.1';" in page, 'page version is not 0.31.1'
           print('ok')
           PY
       # 0.31.0: 进度提示从队列底部移到队列顶部、字号加大加粗，并带一个跟随百分比的
@@ -1212,6 +1212,36 @@ jobs:
                  'pkg 边下边装直接显示安装进度条' in test and \
                  '解压进度条跟随百分比（42%）' in test, \
                 'page tests for the 0.31.0 progress panel are missing'
+          print('ok')
+          PY
+      # 0.31.1: pkg 预检判定跳过边下边装/自动安装（如 PS5 已安装同一游戏）时，
+      # 下载中的任务行直接显示跳过原因（dl_json 在 err 为空且运行时临时输出），
+      # 避免误判成某个来源页没启用边下边装。
+      - name: Show auto-install skip reason while downloading (0.31.1)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          dl = io.open('src/dl.c', encoding='utf-8').read()
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          test = io.open('tools/test-page.mjs', encoding='utf-8').read()
+          j0 = dl.index('dl_json(char *out, size_t cap)')
+          dj = dl[j0:dl.index('dl_shutdown(void)', j0)]
+          assert 'const char *err_out;' in dj and 'char skip_note[160];' in dj and \
+                 'err_out = t->err;' in dj and \
+                 "if(t->state == DL_RUNNING && !t->err[0] && t->inst_skip &&" in dj and \
+                 't->inst_skip_why[0]) {' in dj and \
+                 '"%s，已跳过自动安装（仅下载并保留文件）", t->inst_skip_why);' in dj and \
+                 'err_out = skip_note;' in dj and \
+                 'jstr(out, cap, &used, err_out) < 0 ||' in dj and \
+                 'jstr(out, cap, &used, t->err) < 0 ||' not in dj, \
+                'dl_json does not report the auto-install skip reason while running'
+          assert '!finalState && t.err' in page, \
+                'task row no longer shows err for running tasks'
+          assert '下载中显示跳过自动安装原因（0.31.1）' in test and \
+                 '百度页下载中在任务行显示跳过自动安装原因（如游戏已安装）' in test and \
+                 '跳过自动安装时不显示解压/安装进度条' in test, \
+                'page tests for the 0.31.1 skip reason are missing'
           print('ok')
           PY
 

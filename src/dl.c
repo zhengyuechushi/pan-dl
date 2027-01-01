@@ -8922,6 +8922,8 @@ dl_json(char *out, size_t cap) {
   for(i = 0; i < g_count; i++) {
     dl_task *t = &g_task[i];
     int exists = -1;
+    const char *err_out;
+    char skip_note[160];
 
     if(!t->id) {
       continue;
@@ -8982,6 +8984,17 @@ dl_json(char *out, size_t cap) {
         t->sample_done = t->done;
         t->sample_ms = now;
       }
+      /* 0.31.1：pkg 预检判定「跳过边下边装/自动安装」（如 PS5 已安装同一游戏、
+       * 非游戏本体）时，原因原先只写进 boot.log，下载中页面上看不出来，容易被
+       * 当成边下边装失效或来源页差异。这里仅在任务行错误字段为空且仍在运行时
+       * 把跳过原因作为临时提示输出，不改 t->err（完成态的说明由 err 另行写入）。 */
+      err_out = t->err;
+      if(t->state == DL_RUNNING && !t->err[0] && t->inst_skip &&
+         t->inst_skip_why[0]) {
+        snprintf(skip_note, sizeof(skip_note),
+                 "%s，已跳过自动安装（仅下载并保留文件）", t->inst_skip_why);
+        err_out = skip_note;
+      }
       if(app(out, cap, &used,
              "{\"id\":%d,\"state\":\"%s\",\"src\":\"%s\",\"attempts\":%d,"
              "\"done\":%lld,\"total\":%lld,\"speed\":%lld,\"exists\":%s,"
@@ -9006,7 +9019,7 @@ dl_json(char *out, size_t cap) {
              ",\"need_pwd\":%s,\"need_overwrite\":%s,\"err\":",
              t->need_pwd ? "true" : "false",
              t->need_overwrite ? "true" : "false") < 0 ||
-         jstr(out, cap, &used, t->err) < 0 ||
+         jstr(out, cap, &used, err_out) < 0 ||
          app(out, cap, &used, "}") < 0) {
         pthread_mutex_unlock(&g_lock);
         return -1;
