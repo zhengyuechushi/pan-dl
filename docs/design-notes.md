@@ -284,6 +284,18 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 下载完成状态显示（0.30.2）
+
+- 新增仅内存字段 `dl_task.dl_finished`（默认 0）：`dl_worker()` 在 `dl_attempt` 返回 0 之后、任何
+  解压/安装收尾之前，持 `g_lock` 置 1；`pump_locked()` 启动任务时清 0，worker 落最终状态
+  （DL_DONE/DL_INSTALLED/PAUSED/CANCELED/FAILED）时也清 0。
+- `dl_json()` 输出 `"dl_done":true|false`（`dl_finished`），表示“下载字节已完成、收尾进行中”。
+- 页面 `taskNode()` 计算 `dstate = (t.state === 'running' && t.dl_done) ? 'done' : t.state`，状态
+  文案、进度条、按钮可见性都用 `dstate`；分组计数 `done` 与“本页 N 个下载中”也计入/排除
+  `running && dl_done`。
+- 不变量：后端 `t->state` 仍只在收尾结束后落定，调度/并发槽/续传/持久化逻辑不受影响；解压进度仍
+  只在队列下方 `.ext-state` 提示里（任务卡仍不出现 `extracting`）。
+
 ## 分卷并发起跑顺序修复（0.30.1）
 
 - `dl_batch_begin()/dl_batch_end()`：`g_pump_hold` 计数（持 `g_lock` 修改），非 0 时

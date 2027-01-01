@@ -125,6 +125,11 @@ typedef struct {
   int arc_extracting;
   long long arc_ex_done;
   long long arc_ex_total;
+  /* 0.30.2：下载字节已全部完成、后面还有解压/安装等收尾（仅内存，/api/dl/list
+   * 输出 dl_done 给页面）。为 1 时页面把这个任务行按“已完成”显示，解压/安装
+   * 进度仍看队列下方的提示。不参与调度与持久化；重新排队或落到暂停/失败/取消
+   * 时清 0。 */
+  int dl_finished;
   /* 0.24.0 分卷组峰值空间预检：本卷所在组已检查过（仅内存；空间不足暂停整组
    * 时清掉，恢复后重新检查）。arc_space_pause 标记本任务是因空间不足被整组
    * 暂停的，恢复任意一卷时据此把同组一卷带回队列。 */
@@ -7271,6 +7276,16 @@ dl_worker(void *arg) {
     }
   }
 
+  /* 0.30.2：下载字节已全部落盘。后面如果还有解压/安装等收尾（压缩包、分卷最后
+   * 一卷、单卷存储直装），先置 dl_finished 让页面把这一行显示成已完成；收尾
+   * 进度仍在队列下方的解压/安装提示里。任务状态本身仍由收尾流程落定，调度、
+   * 续传与持久化都不变。 */
+  if(rc == 0) {
+    pthread_mutex_lock(&g_lock);
+    t->dl_finished = 1;
+    pthread_mutex_unlock(&g_lock);
+  }
+
   /* 0.22.0：单卷存储模式压缩包完整下载完成后，不解压，直接以包内 pkg 偏移
    * 映射发起安装（仅先下后装，或自动选择下包太小/无 Range 时会走到这里；
    * 省空间开启时安装数据拉完后删除原压缩包）。 */
@@ -7319,6 +7334,7 @@ dl_worker(void *arg) {
      * pause that raced it lost). Report done, not paused: the file is complete.
      * 省空间边下边装完成没有安装包文件，记成独立的 DL_INSTALLED。 */
     t->state = t->notkept ? DL_INSTALLED : DL_DONE;
+    t->dl_finished = 0;
     t->standby_pause = 0;
     t->standby_reextract = 0;
     if(t->inst_skip && t->inst_skip_why[0]) {
@@ -7344,6 +7360,7 @@ dl_worker(void *arg) {
     int standby = t->standby_pause;
 
     t->state = DL_PAUSED;
+    t->dl_finished = 0;
     t->pause = 0;
     t->cancel = 0;
     t->arc_split_resume = 0;
@@ -7367,6 +7384,7 @@ dl_worker(void *arg) {
     }
   } else if(t->cancel || rc == -2) {
     t->state = DL_CANCELED;
+    t->dl_finished = 0;
     t->standby_pause = 0;
     t->standby_reextract = 0;
     split_stream_cancel_task_locked(t);
@@ -7380,6 +7398,7 @@ dl_worker(void *arg) {
     boot_trace("任务 #%d 已取消，.part / .part.map 已清理", t->id);
   } else {
     t->state = DL_FAILED;
+    t->dl_finished = 0;
     t->standby_pause = 0;
     t->standby_reextract = 0;
     split_stream_cancel_task_locked(t);
@@ -7617,6 +7636,7 @@ pump_locked(void) {
       t->cancel = 0;
       t->attempts = 0;
       t->err[0] = 0;
+      t->dl_finished = 0;
       t->state = DL_RUNNING;
       /* One attempt's frame is around 30 KB - a 7 KB http_result (it carries the
        * cookie jar), a 7 KB copy of the header block, and the HTTP client's
@@ -8900,7 +8920,7 @@ dl_json(char *out, size_t cap) {
              "{\"id\":%d,\"state\":\"%s\",\"src\":\"%s\",\"attempts\":%d,"
              "\"done\":%lld,\"total\":%lld,\"speed\":%lld,\"exists\":%s,"
              "\"extracting\":%s,\"ex_done\":%lld,\"ex_total\":%lld,"
-             "\"name\":",
+             "\"dl_done\":%s,\"name\":",
              t->id, state_name(t->state),
              task_src(t) == DL_SRC_DRIVE   ? "drive"
              : task_src(t) == DL_SRC_BAIDU ? "baidu"
@@ -8909,7 +8929,8 @@ dl_json(char *out, size_t cap) {
              t->done, t->total,
              speed, exists < 0 ? "null" : (exists ? "true" : "false"),
              t->arc_extracting ? "true" : "false",
-             t->arc_ex_done, t->arc_ex_total) < 0 ||
+             t->arc_ex_done, t->arc_ex_total,
+             t->dl_finished ? "true" : "false") < 0 ||
          jstr(out, cap, &used, t->name) < 0 ||
          app(out, cap, &used, ",\"dir\":") < 0 ||
          jstr(out, cap, &used, t->dir) < 0 ||

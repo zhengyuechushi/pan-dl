@@ -4,8 +4,8 @@
 局域网的手机/电脑）扫码登录夸克网盘或百度网盘、浏览目录、勾选文件或文件夹，下载到主机磁盘。
 产物是**单个 ELF**，没有安装包、没有依赖、没有 zip。
 
-- 当前版本：**0.30.1**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
-- 形态：`Pan-DL_v0.30.1.elf`（内嵌压缩的 wfm-7zip-helper，体积约 1.6–1.8 MB；其中 ~200 KB 是根证书库）
+- 当前版本：**0.30.2**（版本演进见 [CHANGELOG.md](CHANGELOG.md)）
+- 形态：`Pan-DL_v0.30.2.elf`（内嵌压缩的 wfm-7zip-helper，体积约 1.6–1.8 MB；其中 ~200 KB 是根证书库）
 - 获取：[Releases](https://github.com/zhengyuechushi/pan-dl/releases) 直接下这个文件；
   自己编译的产物在 Actions 的 artifacts 里；本机编译的 ELF 归档在 `dist/elf/`
   （当前版本在 `dist/elf/`，历史版本在 `dist/elf/history/`，`dist/` 不入库）
@@ -13,8 +13,8 @@
 
 ## 一分钟装机
 
-1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.30.1.elf`；
-2. **看通知**：屏幕右上出现 `Pan-DL v0.30.1 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
+1. **加载**：Payload Manager 导入，或 `nc <PS5-IP> 9021 < Pan-DL_v0.30.2.elf`；
+2. **看通知**：屏幕右上出现 `Pan-DL v0.30.2 (c) zhengyuechushi` 和 `http://<PS5-IP>:8520` —— 出现即服务已就绪；
 3. **点图标**：退回主屏幕等 2~3 秒，出现「Pan-DL 网盘下载」；点它，系统自己打开控制页。
    图标没出来也不影响使用，浏览器手输 `http://<PS5-IP>:8520` 一样。
 
@@ -104,6 +104,9 @@
   **0.30.1 修起跑顺序**：一次添加整组分卷时改为全部入队后再统一调度（夸克/百度目录添加走批量
   入队），同一趟调度里补满并发槽——不会再因为目录列举顺序或任务数组顺序让后卷抢先起跑，
   也不会出现并发 2 却只起 1 卷；顺序闸门规则不变。
+  **0.30.2 下载完成即显示已完成**：解压/安装收尾期间任务行不再一直显示“下载中”——下载字节
+  一完成该行就按“已完成”显示（列表新增 `dl_done`），解压/安装进度仍在队列下方的提示里；
+  任务内部状态、续传、调度与持久化都不变。
 
 **下载引擎**：
 
@@ -346,7 +349,7 @@ CI 会比对，不一致直接失败。
 
 | 文档 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.30.1 的演进，以及每版踩过的坑 |
+| [CHANGELOG.md](CHANGELOG.md) | 从 0.1.x 到 0.30.2 的演进，以及每版踩过的坑 |
 | [docs/verification.md](docs/verification.md) | 实机验收手册：每一步该看到什么、失败怎么读 |
 | [docs/design-notes.md](docs/design-notes.md) | 接手必读：线程模型、锁、落盘、为什么这么写 |
 | [docs/quark-api.md](docs/quark-api.md) | 夸克接口哪些是实测的、哪些是推断的 |

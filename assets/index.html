@@ -571,7 +571,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.30.1';
+  var PAGE_V = '0.30.2';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -709,6 +709,9 @@
   function taskNode(t) {
     var box = document.createElement('div');
     box.className = 'task';
+    /* 0.30.2：下载字节已全部完成、后台还在做解压/安装收尾时，这一行按“已完成”
+     * 显示；收尾进度仍在队列下方的解压/安装提示里，后端状态本身不变。 */
+    var dstate = (t.state === 'running' && t.dl_done) ? 'done' : t.state;
 
     var top = document.createElement('div');
     top.className = 'top';
@@ -720,41 +723,41 @@
     var right = document.createElement('span');
     right.className = 'muted';
     right.style.fontSize = '12.5px';
-    right.textContent = STATE[t.state] || t.state;
+    right.textContent = STATE[dstate] || t.state;
     top.appendChild(right);
     box.appendChild(top);
 
     var meta = document.createElement('div');
     meta.className = 'meta';
     var line = fmtSize(t.done) + (t.total > 0 ? ' / ' + fmtSize(t.total) : '');
-    if (t.state === 'running' && t.attempts > 1) line += ' · 第 ' + t.attempts + ' 次尝试';
+    if (dstate === 'running' && t.attempts > 1) line += ' · 第 ' + t.attempts + ' 次尝试';
     /* The bytes are gone but the size is still known, so show that instead of
      * "0 / 285.8 MB", which reads like a download that failed at byte zero. */
-    if (t.state === 'missing') line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') + '文件已不在了';
-    if (t.state === 'installed') {
+    if (dstate === 'missing') line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') + '文件已不在了';
+    if (dstate === 'installed') {
       /* 具体保留了哪个文件（原压缩包 / 解压出的 pkg / 已自动转本地安装）由 t.err 说明 */
       line = (t.total > 0 ? fmtSize(t.total) + ' · ' : '') +
         (t.err ? '已完成安装' : '已完成安装，安装包未保留');
     }
-    if (t.state === 'running') {
+    if (dstate === 'running') {
       var sp = fmtSpeed(t.speed);
       if (sp) line += ' · ' + sp;
     }
     meta.textContent = line + (t.err ? ' · ' + t.err : '');
     box.appendChild(meta);
 
-    if (t.state === 'running' || t.state === 'queued' || t.state === 'done' ||
-        t.state === 'installed') {
+    if (dstate === 'running' || dstate === 'queued' || dstate === 'done' ||
+        dstate === 'installed') {
       var bar = document.createElement('div');
-      bar.className = 'bar' + (t.state === 'done' || t.state === 'installed' ? ' done' : '');
+      bar.className = 'bar' + (dstate === 'done' || dstate === 'installed' ? ' done' : '');
       var fill = document.createElement('i');
-      var pct = t.total > 0 ? Math.min(100, (t.done / t.total) * 100) : (t.state === 'running' ? 12 : 0);
+      var pct = t.total > 0 ? Math.min(100, (t.done / t.total) * 100) : (dstate === 'running' ? 12 : 0);
       fill.style.width = pct.toFixed(1) + '%';
       bar.appendChild(fill);
       box.appendChild(bar);
     }
 
-    if (t.state === 'running' || t.state === 'queued' || t.state === 'paused') {
+    if (dstate === 'running' || dstate === 'queued' || dstate === 'paused') {
       var bar2 = document.createElement('div');
       bar2.className = 'toolbar';
       bar2.style.marginTop = '8px';
@@ -783,8 +786,8 @@
       };
       bar2.appendChild(cancel);
       box.appendChild(bar2);
-    } else if (t.state === 'failed' || t.state === 'canceled' || t.state === 'missing' ||
-               t.state === 'installed' || (t.state === 'done' && t.exists === false)) {
+    } else if (dstate === 'failed' || dstate === 'canceled' || dstate === 'missing' ||
+               dstate === 'installed' || (dstate === 'done' && t.exists === false)) {
       /* 失败的链接多半是过期了；已完成但文件被删了，同一句话：再下一次。 */
       var again = document.createElement('button');
       again.className = 'small';
@@ -941,7 +944,8 @@
     var done = 0;
     var groupSpeed = 0;
     for (var i = 0; i < items.length; i++) {
-      if (items[i].state === 'done' || items[i].state === 'installed') done++;
+      if (items[i].state === 'done' || items[i].state === 'installed' ||
+          (items[i].state === 'running' && items[i].dl_done)) done++;
       if (items[i].state === 'running') groupSpeed += (items[i].speed || 0);
     }
     count.textContent = done + ' / ' + items.length;
@@ -1278,7 +1282,7 @@
       for (var i = 0; i < all.length; i++) {
         if (all[i].src === 'link') {
           link.push(all[i]);
-          if (all[i].state === 'running') { running++; }
+          if (all[i].state === 'running' && !all[i].dl_done) { running++; }
         } else if (all[i].src === 'baidu') {
           /* 三个来源共用一份队列，靠 src 分成三个视图。少了这一支，百度任务会
            * 落进网盘那份列表里，看起来像是夸克下的。 */

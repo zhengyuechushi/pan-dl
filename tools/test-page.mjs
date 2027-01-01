@@ -1605,7 +1605,7 @@ let exListAnswer = {
   tasks: [
     { id: 70, state: 'running', src: 'drive', done: 1000, total: 1000, attempts: 0,
       speed: 0, name: '游戏.pkg.rar', dir: '/data/homebrew/Pandownload', exists: null,
-      extracting: true, ex_done: 420, ex_total: 1000, err: '' },
+      extracting: true, ex_done: 420, ex_total: 1000, err: '', dl_done: true },
   ],
 };
 route = (method, url, body) => {
@@ -1618,8 +1618,11 @@ requests.length = 0;
 nodeFor('clear').onclick();
 drain();
 let exText = allText(nodeFor('tasks'));
-check('解压提示不占用压缩包任务卡',
-      !/解压中/.test(exText) && /下载中/.test(exText), exText);
+check('下载完成进入解压阶段时任务行显示已完成（不再显示下载中）',
+      !/解压中/.test(exText) && /已完成/.test(exText) && !/下载中/.test(exText), exText);
+check('解压阶段任务行不再显示暂停/取消按钮',
+      nodeFor('tasks').getElementsByTagName('button')
+        .filter((b) => b.textContent === '暂停' || b.textContent === '取消').length === 0);
 check('解压进度显示在队列底部（含百分比与已解压/总量）',
       extNode('drive').style.display === 'block' &&
       /解压（游戏\.pkg\.rar）：解压中 42% · 420 B \/ 1000 B/.test(extNode('drive').textContent) &&
@@ -1642,6 +1645,22 @@ check('解压总量未知时底部显示「解压中…」并按来源显示',
       /解压（内置解压\.zip）：解压中…/.test(extNode('link').textContent) &&
       extNode('drive').style.display === 'none' &&
       !/解压中/.test(exText), extNode('link').textContent);
+
+/* 0.30.2：解压/安装收尾期间任务行显示已完成（下载完成），收尾进度只在底部提示。 */
+exListAnswer = Object.assign({}, exListAnswer, {
+  tasks: [
+    { id: 73, state: 'running', src: 'baidu', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '安装中.pkg', dir: '/data/homebrew/Pandownload', exists: null,
+      extracting: false, ex_done: 0, ex_total: 0, err: '', dl_done: true },
+  ],
+});
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+exText = allText(nodeFor('tasks3'));
+check('下载完成后的安装/收尾阶段任务行也显示已完成',
+      /已完成/.test(exText) && !/下载中/.test(exText) &&
+      extNode('baidu').style.display === 'none', exText);
 
 exListAnswer = Object.assign({}, exListAnswer, {
   tasks: [
