@@ -138,6 +138,32 @@
   .bar > i { display: block; height: 100%; background: #4f8cff; width: 0; transition: width .4s; }
   .bar.done > i { background: #4ade80; }
   .bar.failed > i { background: #f87171; }
+  /* 0.31.0 队列顶部进度：提示语加大加粗，解压/安装共用一个进度条（安装时替换）。
+   * 解压总量未知或等待 PS5 拉取时用 indeterminate 滑动条。 */
+  .qprog {
+    margin: 10px 0 6px; padding: 10px 12px; border: 1px solid #232a33;
+    border-radius: 10px; background: #141a22;
+  }
+  .qprog-text {
+    font-size: 16px; font-weight: 700; color: #e8ecf1; line-height: 1.55;
+    word-break: break-all;
+  }
+  .qprog-bar { height: 10px; margin-top: 8px; }
+  .qprog-bar > i { background: #4f8cff; }
+  .qprog-bar.inst > i { background: #4ade80; }
+  .qprog-bar.indet > i {
+    width: 35%; margin-left: -35%;
+    -webkit-animation: qprog-slide 1.3s linear infinite;
+    animation: qprog-slide 1.3s linear infinite;
+  }
+  @-webkit-keyframes qprog-slide {
+    from { margin-left: -35%; }
+    to { margin-left: 100%; }
+  }
+  @keyframes qprog-slide {
+    from { margin-left: -35%; }
+    to { margin-left: 100%; }
+  }
   /* 0.24.0 解压进度：解压器还没回报总量（内置回退解压等）时显示来回滑动的条。 */  /* A folder group in the queue: one collapsible header per top-level folder,
    * the files inside listed when opened. */
   .grp { border-top: 1px solid #232a33; }
@@ -381,10 +407,12 @@
         <p class="note">
           文件先写成 <code>.part</code>，校验落盘后才改名，中断了重新加同一个链接会接着下。
         </p>
+        <!-- 0.31.0：进度提示在队列顶部，提示语加大加粗；解压/安装共用一个进度条（安装时替换）。 -->
+        <div class="qprog" data-src="drive" style="display:none">
+          <div class="qprog-text" data-src="drive"></div>
+          <div class="bar qprog-bar" data-src="drive"><i class="qprog-fill" data-src="drive"></i></div>
+        </div>
         <div id="tasks"></div>
-        <p class="note ext-state" data-src="drive" style="display:none"></p>
-        <p class="note inst-state" data-src="drive" style="display:none"></p>
-        <p class="note res-state" data-src="drive" style="display:none"></p>
       </div>
     </section>
 
@@ -487,10 +515,12 @@
           <span class="muted" id="connState3"></span>
         </div>
         <p class="note" id="q3Info"></p>
+        <!-- 0.31.0：进度提示在队列顶部，提示语加大加粗；解压/安装共用一个进度条（安装时替换）。 -->
+        <div class="qprog" data-src="baidu" style="display:none">
+          <div class="qprog-text" data-src="baidu"></div>
+          <div class="bar qprog-bar" data-src="baidu"><i class="qprog-fill" data-src="baidu"></i></div>
+        </div>
         <div id="tasks3"></div>
-        <p class="note ext-state" data-src="baidu" style="display:none"></p>
-        <p class="note inst-state" data-src="baidu" style="display:none"></p>
-        <p class="note res-state" data-src="baidu" style="display:none"></p>
       </div>
     </section>
 
@@ -533,10 +563,12 @@
         </div>
         <!-- 直链任务只在这一页列出来；网盘页那份列表只放网盘任务。 -->
         <p class="note" id="q2Info"></p>
+        <!-- 0.31.0：进度提示在队列顶部，提示语加大加粗；解压/安装共用一个进度条（安装时替换）。 -->
+        <div class="qprog" data-src="link" style="display:none">
+          <div class="qprog-text" data-src="link"></div>
+          <div class="bar qprog-bar" data-src="link"><i class="qprog-fill" data-src="link"></i></div>
+        </div>
         <div id="tasks2"></div>
-        <p class="note ext-state" data-src="link" style="display:none"></p>
-        <p class="note inst-state" data-src="link" style="display:none"></p>
-        <p class="note res-state" data-src="link" style="display:none"></p>
       </div>
     </section>
 
@@ -574,7 +606,7 @@
    * Comparing the two is the only way to tell "the card is missing" from
    * "you are looking at last week's page". Kept in step with APP_VERSION by a
    * check in CI. */
-  var PAGE_V = '0.30.4';
+  var PAGE_V = '0.31.0';
   /* In the tab title as well: the tab is what a user looks at when they are
    * not sure whether they reloaded the right thing. */
   document.title = 'Pan-DL ' + PAGE_V;
@@ -747,8 +779,8 @@
       if (sp) line += ' · ' + sp;
     }
     /* 0.30.4：已完成/已安装任务的说明（跳过自动安装原因、分卷清理说明）不再
-     * 挤在大小行后面，改由队列底部 .res-state 与解压/安装进度同位置显示；
-     * 失败/取消/暂停等错误原因仍留在任务行上。 */
+     * 挤在大小行后面，改由队列顶部 .qprog 与解压/安装进度同位置显示（0.31.0 起
+     * 在队列顶部并加大加粗）；失败/取消/暂停等错误原因仍留在任务行上。 */
     var finalState = (t.state === 'done' || t.state === 'installed');
     meta.textContent = line + (!finalState && t.err ? ' · ' + t.err : '');
     box.appendChild(meta);
@@ -1134,65 +1166,118 @@
     }
     return instLastSrc;
   }
+  /* 0.31.0：进度提示统一显示在队列顶部（.qprog），字号加大加粗，并带一个进度条：
+   * 解压中显示解压百分比；安装开始（或 pkg 边下边装）后替换为安装进度条；
+   * PS5 已有游戏而跳过自动安装时不会发起安装，解压条不会被替换成安装条。 */
+  var instCur = null; /* {text, srcKey, pct, indet, bar} —— 当前安装提示（含安装测试错误） */
+
+  function bySrcNode(sel, srcKey) {
+    var nodes = document.querySelectorAll(sel);
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute('data-src') === srcKey) return nodes[i];
+    }
+    return null;
+  }
+  function renderQueueProgress() {
+    var nodes = document.querySelectorAll('.qprog');
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var srcKey = node.getAttribute('data-src');
+      var textNode = bySrcNode('.qprog-text', srcKey);
+      var barNode = bySrcNode('.qprog-bar', srcKey);
+      var fillNode = bySrcNode('.qprog-fill', srcKey);
+      var msg = '', pct = -1, indet = false, showBar = false, inst = false;
+      if (instCur && instCur.srcKey === srcKey && instCur.text) {
+        msg = instCur.text;
+        pct = instCur.pct;
+        indet = !!instCur.indet;
+        showBar = instCur.bar !== false;
+        inst = true;
+      } else {
+        var lines = [], sumD = 0, sumT = 0;
+        for (var j = 0; j < lastTasks.length; j++) {
+          var t = lastTasks[j];
+          if (!t.extracting || taskSrcKey(t) !== srcKey) continue;
+          var line = '解压（' + (t.name || '(未命名)') + '）：';
+          if (t.ex_total > 0) {
+            var ep = Math.min(100, Math.floor(t.ex_done * 100 / t.ex_total));
+            line += '解压中 ' + ep + '% · ' + fmtSize(t.ex_done) + ' / ' + fmtSize(t.ex_total);
+            sumD += t.ex_done;
+            sumT += t.ex_total;
+          } else {
+            line += '解压中…';
+          }
+          lines.push(line);
+        }
+        if (lines.length) {
+          msg = lines.join('；');
+          showBar = true;
+          if (sumT > 0) pct = Math.min(100, Math.floor(sumD * 100 / sumT));
+          else indet = true;
+        } else {
+          var notes = [], seen = {};
+          for (var k = 0; k < lastTasks.length; k++) {
+            var tk = lastTasks[k];
+            if (tk.state !== 'done' && tk.state !== 'installed') continue;
+            if (!tk.err || taskSrcKey(tk) !== srcKey) continue;
+            if (seen[tk.err]) continue;
+            seen[tk.err] = 1;
+            notes.push(tk.err);
+          }
+          if (notes.length) msg = notes.join('；');
+        }
+      }
+      if (!msg) {
+        node.style.display = 'none';
+        if (textNode) textNode.textContent = '';
+        if (barNode) barNode.style.display = 'none';
+        continue;
+      }
+      node.style.display = 'block';
+      if (textNode) textNode.textContent = msg;
+      if (!barNode) continue;
+      if (!showBar) {
+        barNode.style.display = 'none';
+        continue;
+      }
+      barNode.style.display = 'block';
+      var cls = 'bar qprog-bar';
+      if (inst) cls += ' inst';
+      if (indet) cls += ' indet';
+      else if (pct >= 100) cls += ' done';
+      barNode.className = cls;
+      if (fillNode) {
+        if (indet) {
+          fillNode.style.width = '';
+        } else {
+          if (pct < 0) pct = 0;
+          fillNode.style.width = Math.max(0, Math.min(100, pct)) + '%';
+        }
+      }
+    }
+  }
   function hideAllInstNotes() {
-    var nodes = document.querySelectorAll('.inst-state');
-    for (var i = 0; i < nodes.length; i++) nodes[i].style.display = 'none';
+    instCur = null;
+    renderQueueProgress();
   }
   function instNote(msg, srcKey) {
-    var nodes = document.querySelectorAll('.inst-state');
-    for (var i = 0; i < nodes.length; i++) {
-      var nsrc = nodes[i].getAttribute('data-src');
-      if (srcKey && nsrc === srcKey) {
-        nodes[i].style.display = 'block';
-        nodes[i].textContent = msg;
-      } else {
-        nodes[i].style.display = 'none';
-      }
-    }
+    instCur = { text: msg, srcKey: srcKey, pct: -1, indet: false, bar: false };
+    renderQueueProgress();
   }
-  /* 0.24.0：解压提示跟安装提示一样放在队列最下面，不占压缩包任务卡；
-   * 只显示本页正在解压的任务，多个并发时用分号连起来。 */
+  function instProgress(msg, srcKey, pct, indet, bar) {
+    instCur = { text: msg, srcKey: srcKey, pct: pct, indet: indet, bar: bar };
+    renderQueueProgress();
+  }
+  /* 0.24.0：解压提示不占压缩包任务卡；0.31.0 起与安装/完成提示统一由
+   * renderQueueProgress() 画在队列顶部，多个并发解压用分号连起来并按总量聚合进度条。 */
   function renderExtractNotes(tasks) {
-    var nodes = document.querySelectorAll('.ext-state');
-    for (var i = 0; i < nodes.length; i++) {
-      var srcKey = nodes[i].getAttribute('data-src');
-      var lines = [];
-      for (var j = 0; j < tasks.length; j++) {
-        var t = tasks[j];
-        if (!t.extracting || taskSrcKey(t) !== srcKey) continue;
-        var s = '解压（' + (t.name || '(未命名)') + '）：';
-        if (t.ex_total > 0) {
-          var pct = Math.min(100, Math.floor(t.ex_done * 100 / t.ex_total));
-          s += '解压中 ' + pct + '% · ' + fmtSize(t.ex_done) + ' / ' + fmtSize(t.ex_total);
-        } else {
-          s += '解压中…';
-        }
-        lines.push(s);
-      }
-      nodes[i].style.display = lines.length ? 'block' : 'none';
-      nodes[i].textContent = lines.join('；');
-    }
+    renderQueueProgress();
   }
   /* 0.30.4：已完成/已安装任务的收尾说明（如「游戏已安装（PPSA…），已跳过自动
    * 安装，解压出的安装包保留」「分卷压缩包已全部解压并清理，解压出的文件保留」）
-   * 显示在队列底部，与解压/安装进度同位置；同组多个分卷的同一句只显示一次。 */
+   * 与解压/安装进度同位置（0.31.0 起在队列顶部），同组多个分卷的同一句只显示一次。 */
   function renderDoneNotes(tasks) {
-    var nodes = document.querySelectorAll('.res-state');
-    for (var i = 0; i < nodes.length; i++) {
-      var srcKey = nodes[i].getAttribute('data-src');
-      var lines = [];
-      var seen = {};
-      for (var j = 0; j < tasks.length; j++) {
-        var t = tasks[j];
-        if (t.state !== 'done' && t.state !== 'installed') continue;
-        if (!t.err || taskSrcKey(t) !== srcKey) continue;
-        if (seen[t.err]) continue;
-        seen[t.err] = 1;
-        lines.push(t.err);
-      }
-      nodes[i].style.display = lines.length ? 'block' : 'none';
-      nodes[i].textContent = lines.join('；');
-    }
+    renderQueueProgress();
   }
   function pollInstall() {
     if (instPollBusy) return;
@@ -1233,8 +1318,9 @@
                   d.state === 'failed' ? '启动失败' :
                   d.state === 'aborted' ? '已中断' : '安装中';
       var s = (d.stream ? '边下边装' : '安装') + '（' + (d.name || '') + '）：' + label;
+      var pct = -1;
       if (d.total > 0 && d.requests > 0) {
-        var pct = Math.floor(d.served * 100 / d.total);
+        pct = Math.floor(d.served * 100 / d.total);
         if (pct > 100) pct = 100;
         s += ' · 进度 ' + fmtSize(d.served) + ' / ' + fmtSize(d.total) + '（' + pct + '%）';
       } else if (d.state === 'called') {
@@ -1246,7 +1332,11 @@
       if ((d.state === 'refused' || d.state === 'failed' || d.state === 'aborted') && d.msg) {
         s += ' · ' + d.msg;
       }
-      instNote(s, instLastSrc);
+      /* 0.31.0：只有真正在安装（starting/called，含边下边装）才显示安装进度条；
+       * 等待 PS5 拉取或进度未知时用不确定条；失败/被拒/中断只显示原因不带条。 */
+      var active = (d.state === 'starting' || d.state === 'called');
+      var indet = active && pct < 0;
+      instProgress(s, instLastSrc, pct, indet, active);
     });
   }
 

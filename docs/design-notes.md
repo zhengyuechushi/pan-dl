@@ -285,6 +285,23 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 队列顶部进度面板（0.31.0）
+
+- 三页队列底部原来的 `.ext-state` / `.inst-state` / `.res-state` 合并成队列顶部（`#tasks*` 之前）
+  的 `.qprog` 面板：`.qprog-text`（16px / 700 粗体）+ `.bar.qprog-bar`（`i.qprog-fill` 宽度百分比）。
+- `renderQueueProgress()`（`assets/index.html`）按来源页统一计算显示内容，优先级：
+  1. `instCur`（来自 `/api/install/status`，仅 `starting`/`called` 带进度条；`served/total`
+     计算百分比，等待拉取或进度未知时 `.indet` 不确定条，边下边装同样走这里）；
+  2. 本页 `extracting` 任务（多条用「；」连接，按 `Σex_done / Σex_total` 聚合百分比，`ex_total=0`
+     时不确定条）；
+  3. 本页 `done/installed` 任务的 `err` 完成说明（按文本去重，无进度条）。
+- 安装开始后由 `instCur` 覆盖解压条实现“替换”；安装回到 idle 时 `hideAllInstNotes()` 清空
+  `instCur`，若解压仍在自动恢复解压条。PS5 已有游戏跳过自动安装时后端不调 `inst_start_file`，
+  `/api/install/status` 保持 idle，因此解压条/完成说明不会被替换成安装条。
+- 不改后端接口与字段；`taskNode()` 仍不包含解压进度（CI 约定），失败/暂停等错误原因仍在任务行；
+  `renderExtractNotes()` / `renderDoneNotes()` 保留为调用 `renderQueueProgress()` 的入口。
+- 0.30.4 的完成说明位置改为该面板内（原 `.note.res-state` 不再存在）。
+
 ## 解压提示跟随当前分卷 + 完成说明移到队底（0.30.4）
 
 - **当前分卷**：`split_stream_frontier_locked(dir, me)`（需持 `g_lock`）按逻辑卷序找“已连续下载
@@ -294,7 +311,7 @@
 - **`dl_json()` 取值**：对每个任务先扫 `g_split_stream`，若存在 `used && state==RUNNING && !adopted &&
   anchor_id==t->id` 的流式任务，直接输出该任务的 `ex_done/ex_total` 且 `extracting=true`——刚下完
   的卷 worker 收尾的 `clear_archive_secret()` 会清掉任务字段，直接取 job 状态才不会闪掉/回退首卷。
-- **完成说明**：页面三页队列底部新增 `.note.res-state`（与 `.ext-state`/`.inst-state` 同位置），
+- **完成说明**：页面三页队列底部新增 `.note.res-state`（与 `.ext-state`/`.inst-state` 同位置；0.31.0 起合并为队列顶部 `.qprog` 面板），
   `renderDoneNotes()` 列出本页 `state` 为 `done`/`installed` 且 `err` 非空的任务说明（按文本去重，
   同组多卷的清理说明只显示一次）；`taskNode()` 只在非 `done`/`installed` 时把 `err` 拼在大小行后
   （失败/取消/暂停原因仍留在任务行）。

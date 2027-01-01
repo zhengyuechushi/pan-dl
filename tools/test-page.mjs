@@ -110,24 +110,31 @@ function nodeFor(id) {
   return byId.get(id);
 }
 
-const instStateNodes = ['drive', 'baidu', 'link'].map((key) => {
-  const n = makeNode('p');
-  n.style.display = 'none';
-  n.setAttribute('data-src', key);
-  return n;
-});
-const extStateNodes = ['drive', 'baidu', 'link'].map((key) => {
-  const n = makeNode('p');
-  n.style.display = 'none';
-  n.setAttribute('data-src', key);
-  return n;
-});
-const resStateNodes = ['drive', 'baidu', 'link'].map((key) => {
-  const n = makeNode('p');
-  n.style.display = 'none';
-  n.setAttribute('data-src', key);
-  return n;
-});
+/* 0.31.0：队列顶部的进度面板（每个来源页一份）：容器 + 文字 + 进度条 + 填充。
+ * 解压/安装/完成说明共用这一块，安装开始后替换解压进度条。 */
+const qprog = {};
+for (const key of ['drive', 'baidu', 'link']) {
+  const box = makeNode('div');
+  box.style.display = 'none';
+  box.setAttribute('data-src', key);
+  const text = makeNode('div');
+  text.setAttribute('data-src', key);
+  const bar = makeNode('div');
+  bar.style.display = 'none';
+  bar.setAttribute('data-src', key);
+  const fill = makeNode('i');
+  fill.setAttribute('data-src', key);
+  qprog[key] = { box, text, bar, fill };
+}
+const qprogNodes = ['drive', 'baidu', 'link'].map((k) => qprog[k].box);
+const qprogTextNodes = ['drive', 'baidu', 'link'].map((k) => qprog[k].text);
+const qprogBarNodes = ['drive', 'baidu', 'link'].map((k) => qprog[k].bar);
+const qprogFillNodes = ['drive', 'baidu', 'link'].map((k) => qprog[k].fill);
+const progShown = (key) => qprog[key].box.style.display === 'block';
+const progText = (key) => qprog[key].text;
+const progBar = (key) => qprog[key].bar;
+const progFill = (key) => qprog[key].fill;
+const allProgHidden = () => ['drive', 'baidu', 'link'].every((k) => !progShown(k));
 
 const document = {
   title: '',
@@ -142,9 +149,10 @@ const document = {
    * no HTML parser, so these return the elements the script binds to rather
    * than a real selector match. */
   querySelectorAll: (sel) => {
-    if (sel === '.inst-state') return instStateNodes.slice();
-    if (sel === '.ext-state') return extStateNodes.slice();
-    if (sel === '.res-state') return resStateNodes.slice();
+    if (sel === '.qprog') return qprogNodes.slice();
+    if (sel === '.qprog-text') return qprogTextNodes.slice();
+    if (sel === '.qprog-bar') return qprogBarNodes.slice();
+    if (sel === '.qprog-fill') return qprogFillNodes.slice();
     if (sel === '.nav-item') {
       const out = [];
       for (const name of ['status', 'drive', 'dl', 'log']) {
@@ -1318,30 +1326,28 @@ route = (method, url, body) => {
   }
   return prevInstRoute(method, url, body);
 };
-const instNodeBySrc = (key) => instStateNodes.find((n) => n.getAttribute('data-src') === key);
+const instNodeBySrc = (key) => qprog[key].box;
+const instTextBySrc = (key) => qprog[key].text;
 
 timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
 drain();
 check('百度任务安装进度只显示在百度页',
-      instNodeBySrc('baidu').style.display === 'block' &&
-      /B\.pkg/.test(instNodeBySrc('baidu').textContent) &&
-      instNodeBySrc('drive').style.display === 'none' &&
-      instNodeBySrc('link').style.display === 'none',
-      instStateNodes.map((n) => n.style.display).join(','));
+      progShown('baidu') &&
+      /B\.pkg/.test(instTextBySrc('baidu').textContent) &&
+      !progShown('drive') && !progShown('link'),
+      ['drive', 'baidu', 'link'].map((k) => qprog[k].box.style.display).join(','));
 
 instStatusAnswer = Object.assign({}, instStatusAnswer, { id: 303, name: 'C.pkg', path: '/dl-c/C.pkg' });
 timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
 drain();
 check('切到直链任务后进度只显示在直链页',
-      instNodeBySrc('link').style.display === 'block' &&
-      instNodeBySrc('baidu').style.display === 'none' &&
-      instNodeBySrc('drive').style.display === 'none');
+      progShown('link') && !progShown('baidu') && !progShown('drive'));
 
 instStatusAnswer = { ok: true, state: 'idle' };
 timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
 drain();
 check('安装状态回到 idle 后三页都不显示',
-      instStateNodes.every((n) => n.style.display === 'none'));
+      allProgHidden());
 
 console.log('\n安装提示精简与清掉已完成同步清除（0.16.3）');
 const runPollTick = () => {
@@ -1357,30 +1363,30 @@ instStatusAnswer = {
 };
 runPollTick();
 check('提示精简且保留进度百分比，不拼 rc=0 与重复说明',
-      /进度 1000 B \/ 1000 B（100%）/.test(instNodeBySrc('baidu').textContent) &&
-      !/rc=0x|init=0x|已请求|继续等待/.test(instNodeBySrc('baidu').textContent),
-      instNodeBySrc('baidu').textContent);
+      /进度 1000 B \/ 1000 B（100%）/.test(instTextBySrc('baidu').textContent) &&
+      !/rc=0x|init=0x|已请求|继续等待/.test(instTextBySrc('baidu').textContent),
+      instTextBySrc('baidu').textContent);
 
 nodeFor('clear').onclick();
 drain();
 check('清掉其它来源的已完成不会误关本页安装提示',
-      instNodeBySrc('baidu').style.display === 'block');
+      progShown('baidu'));
 
 listTasks.splice(listTasks.findIndex((t) => t.id === 202), 1);
 nodeFor('clear3').onclick();
 drain();
 check('本页点清掉已完成立即隐藏安装提示',
-      instStateNodes.every((n) => n.style.display === 'none'));
+      allProgHidden());
 runPollTick();
 check('清掉已完成后的后续轮询不会把同一次安装提示再画出来',
-      instStateNodes.every((n) => n.style.display === 'none'));
+      allProgHidden());
 
 instStatusAnswer = Object.assign({}, instStatusAnswer, { id: 101, gen: 23, name: 'A.pkg' });
 runPollTick();
 check('新一次安装（gen 变化）自动恢复显示进度',
-      instNodeBySrc('drive').style.display === 'block' &&
-      /A\.pkg/.test(instNodeBySrc('drive').textContent) &&
-      instNodeBySrc('baidu').style.display === 'none');
+      progShown('drive') &&
+      /A\.pkg/.test(instTextBySrc('drive').textContent) &&
+      !progShown('baidu'));
 
 instStatusAnswer = { ok: true, state: 'idle' };
 runPollTick();
@@ -1398,15 +1404,15 @@ instStatusAnswer = {
 runPollTick();
 runPollTick();
 check('安装所属任务仍在队列时显示安装提示',
-      instNodeBySrc('drive').style.display === 'block' &&
-      /安装（X\.pkg）：安装中/.test(instNodeBySrc('drive').textContent),
-      instNodeBySrc('drive').textContent);
+      progShown('drive') &&
+      /安装（X\.pkg）：安装中/.test(instTextBySrc('drive').textContent),
+      instTextBySrc('drive').textContent);
 listTasks.length = 0;
 runPollTick();
 runPollTick();
 check('安装所属任务被清出队列后旧提示消失（未点本页清除、刷新后同样）',
-      instStateNodes.every((n) => n.style.display === 'none'),
-      instStateNodes.map((n) => n.style.display).join(','));
+      allProgHidden(),
+      ['drive', 'baidu', 'link'].map((k) => qprog[k].box.style.display).join(','));
 instStatusAnswer = { ok: true, state: 'idle' };
 runPollTick();
 
@@ -1598,14 +1604,12 @@ check('永不休眠回显保留 2 并提示',
       /永不休眠/.test(nodeFor('standbyState').textContent),
       nodeFor('standbySel').value + ' / ' + nodeFor('standbyState').textContent);
 
-console.log('\n解压进度提示（0.24.0）');
+console.log('\n解压进度与队列顶部进度条（0.24.0 / 0.31.0）');
 /* 0.24.0：下载完成后的解压阶段，任务状态仍是 running、done==total，页面原来只显示
  * “下载中 100%”，用户没法判断后台是在解压还是卡住。按 extracting/ex_done/ex_total
- * 在队列底部（与安装提示同一位置）显示“解压（文件名）：解压中 xx% · 已解压 / 总量”；
- * 总量未知显示“解压中…”。提示不占用压缩包任务卡。 */
-function extNode(key) {
-  return extStateNodes.find((n) => n.getAttribute('data-src') === key);
-}
+ * 显示“解压（文件名）：解压中 xx% · 已解压 / 总量”；总量未知显示“解压中…”。
+ * 0.31.0：提示从队列底部移到队列顶部，字号加大加粗，并带一个跟随百分比的进度条；
+ * 安装开始后替换为安装进度条；PS5 已有游戏跳过重装时不替换。提示不占用压缩包任务卡。 */
 let exListAnswer = {
   ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1, bd_conns: 8,
   standby: 1, power_state: 1000, power_keep: 1, power_supported: 1,
@@ -1615,9 +1619,14 @@ let exListAnswer = {
       extracting: true, ex_done: 420, ex_total: 1000, err: '', dl_done: true },
   ],
 };
+let exInstAnswer = { ok: true, state: 'idle' };
 route = (method, url, body) => {
-  if (url.split('?')[0] === '/api/dl/list') {
+  const path = url.split('?')[0];
+  if (path === '/api/dl/list') {
     return { status: 200, text: JSON.stringify(exListAnswer) };
+  }
+  if (path === '/api/install/status') {
+    return { status: 200, text: JSON.stringify(exInstAnswer) };
   }
   return { status: 200, text: '{}' };
 };
@@ -1630,11 +1639,16 @@ check('下载完成进入解压阶段时任务行显示已完成（不再显示�
 check('解压阶段任务行不再显示暂停/取消按钮',
       nodeFor('tasks').getElementsByTagName('button')
         .filter((b) => b.textContent === '暂停' || b.textContent === '取消').length === 0);
-check('解压进度显示在队列底部（含百分比与已解压/总量）',
-      extNode('drive').style.display === 'block' &&
-      /解压（游戏\.pkg\.rar）：解压中 42% · 420 B \/ 1000 B/.test(extNode('drive').textContent) &&
-      extNode('link').style.display === 'none' && extNode('baidu').style.display === 'none',
-      extNode('drive').textContent);
+check('解压进度显示在队列顶部（含百分比与已解压/总量）',
+      progShown('drive') &&
+      /解压（游戏\.pkg\.rar）：解压中 42% · 420 B \/ 1000 B/.test(progText('drive').textContent) &&
+      !progShown('link') && !progShown('baidu'),
+      progText('drive').textContent);
+check('解压进度条跟随百分比（42%）',
+      progBar('drive').style.display === 'block' &&
+      progBar('drive').className === 'bar qprog-bar' &&
+      progFill('drive').style.width === '42%',
+      progBar('drive').className + ' width=' + progFill('drive').style.width);
 
 exListAnswer = Object.assign({}, exListAnswer, {
   tasks: [
@@ -1647,13 +1661,18 @@ requests.length = 0;
 nodeFor('clear').onclick();
 drain();
 exText = allText(nodeFor('tasks2'));
-check('解压总量未知时底部显示「解压中…」并按来源显示',
-      extNode('link').style.display === 'block' &&
-      /解压（内置解压\.zip）：解压中…/.test(extNode('link').textContent) &&
-      extNode('drive').style.display === 'none' &&
-      !/解压中/.test(exText), extNode('link').textContent);
+check('解压总量未知时顶部显示「解压中…」并按来源显示',
+      progShown('link') &&
+      /解压（内置解压\.zip）：解压中…/.test(progText('link').textContent) &&
+      !progShown('drive') && progText('drive').textContent === '' &&
+      !/解压中/.test(exText), progText('link').textContent);
+check('解压总量未知时显示不确定进度条',
+      progBar('link').style.display === 'block' &&
+      / indet/.test(progBar('link').className) &&
+      progFill('link').style.width === '',
+      progBar('link').className);
 
-/* 0.30.2：解压/安装收尾期间任务行显示已完成（下载完成），收尾进度只在底部提示。 */
+/* 0.30.2：解压/安装收尾期间任务行显示已完成（下载完成），收尾进度只在顶部提示。 */
 exListAnswer = Object.assign({}, exListAnswer, {
   tasks: [
     { id: 73, state: 'running', src: 'baidu', done: 1000, total: 1000, attempts: 0,
@@ -1667,7 +1686,7 @@ drain();
 exText = allText(nodeFor('tasks3'));
 check('下载完成后的安装/收尾阶段任务行也显示已完成',
       /已完成/.test(exText) && !/下载中/.test(exText) &&
-      extNode('baidu').style.display === 'none', exText);
+      !progShown('baidu'), exText);
 
 exListAnswer = Object.assign({}, exListAnswer, {
   tasks: [
@@ -1682,16 +1701,13 @@ drain();
 exText = allText(nodeFor('tasks'));
 check('非解压任务不显示解压提示',
       /已完成/.test(exText) && !/解压中/.test(exText) &&
-      extNode('drive').style.display === 'none' && extNode('drive').textContent === '',
+      !progShown('drive') && progText('drive').textContent === '',
       exText);
 
-console.log('\n完成说明位置（0.30.4）');
+console.log('\n完成说明位置（0.30.4 / 0.31.0）');
 /* 0.30.4：已完成/已安装任务的收尾说明（跳过自动安装原因、分卷清理说明）不再
- * 接在任务行大小后面，改到队列底部（与解压/安装进度同一位置）显示；同一句
- * 在多卷上重复时只显示一次；失败任务的错误原因仍留在任务行上。 */
-function resNode(key) {
-  return resStateNodes.find((n) => n.getAttribute('data-src') === key);
-}
+ * 接在任务行大小后面，改到与解压/安装进度同一位置显示；同一句在多卷上重复时
+ * 只显示一次；失败任务的错误原因仍留在任务行上。0.31.0 起该位置在队列顶部。 */
 exListAnswer = Object.assign({}, exListAnswer, {
   tasks: [
     { id: 81, state: 'done', src: 'drive', done: 1000, total: 1000, attempts: 0,
@@ -1719,17 +1735,131 @@ let resText = allText(nodeFor('tasks'));
 check('完成说明不再挤在任务行大小后面',
       !/游戏已安装/.test(resText) && !/分卷压缩包已全部解压并清理/.test(resText),
       resText);
-check('完成说明显示在队列底部（与解压/安装进度同位置）',
-      resNode('drive').style.display === 'block' &&
-      /游戏已安装（PPSA30553），已跳过自动安装，解压出的安装包保留/.test(resNode('drive').textContent) &&
-      /分卷压缩包已全部解压并清理，解压出的文件保留/.test(resNode('drive').textContent) &&
-      resNode('link').style.display === 'none' && resNode('baidu').style.display === 'none',
-      resNode('drive').textContent);
+check('完成说明显示在队列顶部（与解压/安装进度同位置）',
+      progShown('drive') &&
+      /游戏已安装（PPSA30553），已跳过自动安装，解压出的安装包保留/.test(progText('drive').textContent) &&
+      /分卷压缩包已全部解压并清理，解压出的文件保留/.test(progText('drive').textContent) &&
+      !progShown('link') && !progShown('baidu'),
+      progText('drive').textContent);
 check('同组多个分卷的同一句清理说明只显示一次',
-      resNode('drive').textContent.split('分卷压缩包已全部解压并清理，解压出的文件保留').length === 2,
-      resNode('drive').textContent);
+      progText('drive').textContent.split('分卷压缩包已全部解压并清理，解压出的文件保留').length === 2,
+      progText('drive').textContent);
 check('失败任务的错误原因仍显示在任务行上',
       /失败（4 次尝试）/.test(resText), resText);
+check('完成说明没有百分比时不显示进度条',
+      progBar('drive').style.display === 'none',
+      progBar('drive').style.display);
+
+console.log('\n队列顶部进度条替换与跳过重装（0.31.0）');
+/* 0.31.0：解压中显示解压进度条，安装开始后替换为安装进度条；PS5 已有游戏而
+ * 不需要重装时不会发起安装，不替换（只显示完成说明，不出现安装进度条）；
+ * pkg 边下边装没有解压阶段，直接显示安装进度条。 */
+let progListAnswer = {
+  ok: true, limit_drive: 2, limit_link: 2, limit_baidu: 1, bd_conns: 8,
+  tasks: [
+    { id: 90, state: 'running', src: 'drive', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '已安装游戏.pkg.rar', dir: '/d', exists: null,
+      extracting: true, ex_done: 420, ex_total: 1000, err: '', dl_done: true },
+  ],
+};
+let progInstAnswer = { ok: true, state: 'idle' };
+route = (method, url, body) => {
+  const path = url.split('?')[0];
+  if (path === '/api/dl/list') {
+    return { status: 200, text: JSON.stringify(progListAnswer) };
+  }
+  if (path === '/api/install/status') {
+    return { status: 200, text: JSON.stringify(progInstAnswer) };
+  }
+  return { status: 200, text: '{}' };
+};
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+check('解压中顶部显示解压提示与 42% 进度条',
+      progShown('drive') &&
+      /解压（已安装游戏\.pkg\.rar）：解压中 42% · 420 B \/ 1000 B/.test(progText('drive').textContent) &&
+      progBar('drive').style.display === 'block' &&
+      progBar('drive').className === 'bar qprog-bar' &&
+      progFill('drive').style.width === '42%',
+      progText('drive').textContent + ' / ' + progFill('drive').style.width);
+
+progInstAnswer = {
+  ok: true, state: 'called', state_text: '安装中', id: 90, gen: 5,
+  name: '已安装游戏.pkg', path: '/d/已安装游戏.pkg', total: 1000, served: 500, requests: 2,
+};
+timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
+drain();
+check('安装开始后替换为安装提示与 50% 安装进度条',
+      progShown('drive') &&
+      /^安装（已安装游戏\.pkg）：安装中 · 进度 500 B \/ 1000 B（50%）$/.test(progText('drive').textContent) &&
+      progBar('drive').style.display === 'block' &&
+      / inst/.test(progBar('drive').className) &&
+      progFill('drive').style.width === '50%',
+      progText('drive').textContent + ' / ' + progFill('drive').style.width);
+
+progInstAnswer = { ok: true, state: 'idle' };
+timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
+drain();
+check('安装结束回到 idle 后恢复显示解压进度条',
+      progShown('drive') &&
+      /解压（已安装游戏\.pkg\.rar）：解压中 42%/.test(progText('drive').textContent) &&
+      progFill('drive').style.width === '42%' &&
+      progBar('drive').className === 'bar qprog-bar',
+      progText('drive').textContent);
+
+progListAnswer = Object.assign({}, progListAnswer, {
+  tasks: [
+    { id: 90, state: 'done', src: 'drive', done: 1000, total: 1000, attempts: 0,
+      speed: 0, name: '已安装游戏.pkg.rar', dir: '/d', exists: false,
+      extracting: false, ex_done: 0, ex_total: 0, dl_done: false,
+      err: '游戏已安装（PPSA30553），已跳过自动安装，解压出的安装包保留' },
+  ],
+});
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+check('PS5 已有游戏跳过重装时不替换为安装进度条（只显示完成说明）',
+      progShown('drive') &&
+      /游戏已安装（PPSA30553），已跳过自动安装，解压出的安装包保留/.test(progText('drive').textContent) &&
+      !/^安装（|边下边装|安装中/.test(progText('drive').textContent) &&
+      progBar('drive').style.display === 'none',
+      progText('drive').textContent + ' / bar=' + progBar('drive').style.display);
+
+progListAnswer = Object.assign({}, progListAnswer, {
+  tasks: [
+    { id: 91, state: 'running', src: 'link', done: 250, total: 1000, attempts: 0,
+      speed: 0, name: '直链.pkg', dir: '/d', exists: null,
+      extracting: false, ex_done: 0, ex_total: 0, err: '', dl_done: false },
+  ],
+});
+progInstAnswer = {
+  ok: true, state: 'called', state_text: '安装中', id: 91, gen: 6,
+  name: '直链.pkg', path: '/d/直链.pkg', stream: true, total: 1000, served: 250, requests: 3,
+};
+requests.length = 0;
+nodeFor('clear').onclick();
+drain();
+check('pkg 边下边装直接显示安装进度条（25%）',
+      progShown('link') &&
+      /^边下边装（直链\.pkg）：安装中 · 进度 250 B \/ 1000 B（25%）$/.test(progText('link').textContent) &&
+      progBar('link').style.display === 'block' &&
+      / inst/.test(progBar('link').className) &&
+      progFill('link').style.width === '25%',
+      progText('link').textContent + ' / ' + progFill('link').style.width);
+
+progInstAnswer = {
+  ok: true, state: 'called', state_text: '安装中', id: 91, gen: 7,
+  name: '直链.pkg', path: '/d/直链.pkg', stream: true, total: 1000, served: 0, requests: 0,
+};
+timers.filter((tm) => tm.ms === 2000 && !tm.cleared).forEach((tm) => tm.fn());
+drain();
+check('等待 PS5 拉取时显示不确定进度条',
+      progShown('link') &&
+      /边下边装（直链\.pkg）：安装中 · 等待 PS5 拉取/.test(progText('link').textContent) &&
+      / indet/.test(progBar('link').className) &&
+      progFill('link').style.width === '',
+      progText('link').textContent + ' / ' + progBar('link').className);
 
 console.log('');
 if (failures) {
