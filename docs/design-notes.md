@@ -285,6 +285,17 @@
   q_peak_bps`；阈值宏 `QRL_*` 与 `g_q_relink` 定义在一起；开关 `q_relink=` 的读写在
   `load_settings` / `save_settings`。
 
+## 状态页卡片顺序调整（0.31.3）
+
+- `assets/index.html` 的 `#pane-status` 内六个 `.card` 块按新顺序重排：
+  运行状态 → 网络自检 → 待机 → 安装方式 → 保存位置 → 结束运行。
+- 只移动 DOM 顺序与随块注释（顶部状态页说明、待机 0.19.0 说明、保存路径 0.28.2 说明），
+  控件 id 与 JS 查询方式（`getElementById`）均不依赖位置；保存路径仍只有 `#dir` / `#saveDir`
+  一个入口，三页入队共用。
+- 顺序断言：`tools/test-page.mjs` 检查六个标题/卡片的相对位置，安装方式卡片切片终点由
+  `<h2>网络自检</h2>` 改为 `id="saveDirCard"`；CI 中保存位置两处断言改为新顺序并新增
+  `Reorder status page cards (0.31.3)`。
+
 ## 网络自检明细默认折叠（0.31.2）
 
 - 网络自检卡片保持原来的 `<div class="card">`；`probeRun` 不再把整段文本写进 `#probeOut`，

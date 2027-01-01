@@ -381,13 +381,16 @@ jobs:
           i_qtasks = qpane.index('id="tasks"')
           assert i_qlist < i_qqueue < min(i_qclear, i_qpause, i_qlast) < i_qtasks, \
               '夸克下载队列应单独一张卡，批量按钮和并发在其下'
-          # 0.28.2：保存路径统一到状态页「保存位置」卡片，夹在「安装方式」与「待机」之间；
+          # 0.31.3：状态页卡片顺序固定为 运行状态 → 网络自检 → 待机 → 安装方式 → 保存位置 → 结束运行；
           # 夸克 / 百度 / 直链三页都不再出现保存到输入框。
+          i_run = s.index('<h2>运行状态</h2>')
+          i_probe = s.index('<h2>网络自检</h2>')
+          i_standby = s.index('<h2>待机</h2>')
           i_inst = s.index('<h2>安装方式</h2>')
           i_savecard = s.index('id="saveDirCard"')
-          i_standby = s.index('<h2>待机</h2>')
-          assert i_inst < i_savecard < i_standby, \
-              '保存位置卡片应在安装方式与待机之间'
+          i_exit = s.index('<h2>结束运行</h2>')
+          assert i_run < i_probe < i_standby < i_inst < i_savecard < i_exit, \
+              '状态页卡片顺序应为运行状态、网络自检、待机、安装方式、保存位置、结束运行'
           assert s.count('id="dir"') == 1 and s.count('id="saveDir"') == 1, \
               '保存路径输入框应只有一个'
           segs = {
@@ -576,7 +579,7 @@ jobs:
                       'sceSystemStateMgrRequestToKeepMainOnStandby',
                       'sceSystemStateMgrGetCurrentState'):
               assert sym in power, '%s is not called (guessed API only)' % sym
-          assert 'APP_VERSION := 0.31.2' in mk, 'version is not 0.31.2'
+          assert 'APP_VERSION := 0.31.3' in mk, 'version is not 0.31.3'
           assert 'src/power.c src/storage.c' in mk, \
               'power/storage are not built'
           assert '#define POWER_STATE_MAIN_ON_STANDBY 500' in powerh, \
@@ -758,7 +761,7 @@ jobs:
           assert 'if(s.valid && !s.nickname[0]) {' in api and \
                  'quark_refresh_nickname(&s)' in api, \
               'empty nickname on an existing session is not backfilled'
-          assert 'PAGE_V = \'0.31.2\'' in page, 'page version is not 0.31.2'
+          assert 'PAGE_V = \'0.31.3\'' in page, 'page version is not 0.31.3'
           # 0.23.0: 14.xx firmware support comes from the pinned SDK commit
           # (crt kernel-offset table includes 14.00-14.42); v0.43/v0.50 return
           # -ENOSYS at payload_init on newer firmware.
@@ -1151,7 +1154,7 @@ jobs:
                  'var finalState = (t.state === \'done\' || t.state === \'installed\');' in page and \
                  '!finalState && t.err' in page, \
                 'done notes are not moved to the queue-top progress area'
-          assert "var PAGE_V = '0.31.2';" in page, 'page version is not 0.31.2'
+          assert "var PAGE_V = '0.31.3';" in page, 'page version is not 0.31.3'
           print('ok')
           PY
       # 0.31.0: 进度提示从队列底部移到队列顶部、字号加大加粗，并带一个跟随百分比的
@@ -1280,6 +1283,27 @@ jobs:
                  '标题行只显示 ✓/✗ 与目标地址，明细收在折叠体内' in test and \
                  '结果条目折叠样式：可点标题行、隐藏默认三角、展开时箭头旋转' in test, \
               'page tests for the collapsed self-check details are missing'
+          print('ok')
+          PY
+
+      # 0.31.3: 状态页卡片顺序调整为 运行状态 → 网络自检 → 待机 → 安装方式 → 保存位置 → 结束运行。
+      - name: Reorder status page cards (0.31.3)
+        run: |
+          set -e
+          python3 - <<'PY'
+          import io
+          page = io.open('assets/index.html', encoding='utf-8').read()
+          test = io.open('tools/test-page.mjs', encoding='utf-8').read()
+          heads = ['<h2>运行状态</h2>', '<h2>网络自检</h2>', '<h2>待机</h2>',
+                   '<h2>安装方式</h2>', 'id="saveDirCard"', '<h2>结束运行</h2>']
+          start = page.index('id="pane-status"')
+          end = page.index('id="pane-drive"')
+          pane = page[start:end]
+          pos = [pane.index(h) for h in heads]
+          assert all(pos[i] < pos[i + 1] for i in range(len(pos) - 1)), \
+              '状态页卡片顺序不是 运行状态/网络自检/待机/安装方式/保存位置/结束运行: %s' % pos
+          assert '状态页卡片顺序为运行状态、网络自检、待机、安装方式、保存位置、结束运行' in test, \
+              'page test for the status card order is missing'
           print('ok')
           PY
 
@@ -1533,12 +1557,13 @@ jobs:
           python3 - <<'PY'
           import io
           page = io.open('assets/index.html', encoding='utf-8').read()
-          i_inst = page.index('<h2>安装方式</h2>')
           i_card = page.index('id="saveDirCard"')
+          i_exit = page.index('<h2>结束运行</h2>')
+          i_inst = page.index('<h2>安装方式</h2>')
           i_stand = page.index('<h2>待机</h2>')
-          assert i_inst < i_card < i_stand, \
-              '保存位置卡片不在安装方式与待机之间'
-          assert '<h2>保存位置</h2>' in page[i_card:i_stand], \
+          assert i_stand < i_inst < i_card < i_exit, \
+              '安装方式 / 保存位置卡片顺序不对（应为 待机 → 安装方式 → 保存位置 → 结束运行）'
+          assert '<h2>保存位置</h2>' in page[i_card:i_exit], \
               '保存位置卡片没有标题'
           assert page.count('id="dir"') == 1 and page.count('id="saveDir"') == 1, \
               '保存路径输入框/按钮应各只有一个'

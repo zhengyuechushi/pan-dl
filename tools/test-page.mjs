@@ -850,14 +850,18 @@ check('百度入队带上状态页那个保存目录',
 drain();
 
 console.log('\n保存路径只在状态页有一个入口');
-/* 0.28.2：夸克 / 百度 / 直链三页的保存路径合并到状态页「保存位置」卡片，
- * 夹在「安装方式」与「待机」之间。 */
+/* 0.31.3：状态页卡片顺序固定为 运行状态 → 网络自检 → 待机 → 安装方式 → 保存位置 → 结束运行；
+ * 夸克 / 百度 / 直链三页的保存路径合并到状态页「保存位置」卡片。 */
+const iRun = html.indexOf('<h2>运行状态</h2>');
+const iProbe = html.indexOf('<h2>网络自检</h2>');
+const iStandby = html.indexOf('<h2>待机</h2>');
 const iInst = html.indexOf('<h2>安装方式</h2>');
 const iSaveCard = html.indexOf('id="saveDirCard"');
-const iStandby = html.indexOf('<h2>待机</h2>');
-check('保存位置卡片在安装方式与待机之间',
-      iInst >= 0 && iInst < iSaveCard && iSaveCard < iStandby,
-      iInst + ',' + iSaveCard + ',' + iStandby);
+const iExit = html.indexOf('<h2>结束运行</h2>');
+check('状态页卡片顺序为运行状态、网络自检、待机、安装方式、保存位置、结束运行',
+      iRun >= 0 && iRun < iProbe && iProbe < iStandby && iStandby < iInst &&
+      iInst < iSaveCard && iSaveCard < iExit,
+      [iRun, iProbe, iStandby, iInst, iSaveCard, iExit].join(','));
 check('页面只有一个保存路径输入框',
       (html.match(/id="dir"/g) || []).length === 1 &&
       !/id="(dir2|bDir|saveDir2|bSaveDir|dirState2|bDirState)"/.test(html),
@@ -1206,7 +1210,7 @@ pollInstallSettings();
   /* 两个安装方式（自动选择 / 先下后装）合为一个 .opt-item、共用一条提示
    * #instModeState；省空间在自己的行下方有单独提示，不再统一堆在卡片底部。 */
   const cardStart = htmlSrc.indexOf('id="instOptCard"');
-  const cardEnd = htmlSrc.indexOf('<h2>网络自检</h2>');
+  const cardEnd = htmlSrc.indexOf('id="saveDirCard"');
   const cardHtml = cardStart >= 0 && cardEnd > cardStart ? htmlSrc.slice(cardStart, cardEnd) : '';
   const ids = ['streamOn', 'instAfterOn', 'instModeState', 'trimOn', 'trimState'];
   const pos = ids.map((id) => cardHtml.indexOf(`id="${id}"`));
